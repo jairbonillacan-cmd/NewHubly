@@ -13,15 +13,15 @@
     "build-storybook": "storybook build -o storybook-static"
   },
   "dependencies": {
-    "@heroui/react": "3.2.7",
-    "@heroui/styles": "3.2.7",
+    "@heroui/react": "3.2.8",
+    "@heroui/styles": "3.2.8",
     "@internationalized/date": "3.12.4",
     "@react-aria/ssr": "3.10.1",
     "@react-aria/utils": "3.34.1",
     "react-aria": "3.53.1",
     "react-aria-components": "1.22.1",
     "tailwind-variants": "3.3.1",
-    "tailwindcss": "4.3.3"
+    "tailwindcss": "4.3.5"
   },
   "devDependencies": {
     "@hubly/config": "workspace:*",
