@@ -254,8 +254,30 @@ export async function commitChatAttachmentUploads(params: {
     throw error;
   }
   // Registro correcto: la copia sin sanear se borra por la API de Storage (la política permite borrar la
-  // cuarentena de un adjunto ya registrado). Si falla, no se pierde el adjunto; queda para limpieza posterior.
-  await bucket.remove(quarantinePaths).catch(() => undefined);
+  // cuarentena de un adjunto ya registrado). Storage resuelve con { error } o filtra objetos silenciosamente
+  // en { data } si la política no los borra: ambos casos se registran; el adjunto ya está a salvo (#260).
+  await bucket.remove(quarantinePaths).then(
+    (result: { data?: Array<{ name?: string }> | null; error?: { message?: string } | null }) => {
+      if (result?.error) {
+        console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
+          message: result.error.message ?? "Storage no borró la cuarentena", paths: quarantinePaths.length,
+        });
+        return;
+      }
+      const removed = new Set((result?.data ?? []).map((o) => o.name));
+      const pending = quarantinePaths.filter((p) => !removed.has(p));
+      if (pending.length > 0) {
+        console.error("[chat-attachments] cuarentena no borrada por completo tras registrar", {
+          pending: pending.length, paths: quarantinePaths.length,
+        });
+      }
+    },
+    (error: unknown) => {
+      console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
+        name: (error as Error | null)?.name, paths: quarantinePaths.length,
+      });
+    },
+  );
   const results: SignedChatAttachment[] = [];
   for (const item of prepared) {
     const signed = await signAttachmentObject(item.finalPath, item.fileName);

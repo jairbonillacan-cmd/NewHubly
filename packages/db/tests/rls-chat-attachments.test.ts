@@ -160,4 +160,36 @@ describe("Chat: adjuntos en bucket privado, cuarentena y retiro inmediato (Issue
     expect(await as(owner, sql`select p from private.chat_expired_reservation_paths(${agency}::uuid, ${general}::uuid, ${msg}::uuid) as p`)).toHaveLength(0);
     expect(await canDelete(editor, stale!.quarantine_path)).toBe(true);
   });
+
+  it("un directo que deja de ser escribible no permite purgar adjuntos en Storage (issue 260)", async () => {
+    const [{ id: direct }] = await as<{ id: string }>(owner, sql`select private.chat_open_direct(${agency}::uuid, ${third}::uuid) as id`);
+    const [{ id: dmMsg }] = await as<{ id: string }>(owner, sql`select private.chat_send_message(${agency}::uuid, ${direct}::uuid, ${crypto.randomUUID()}::uuid, 'Directo con adjunto') as id`);
+    const [dmRes] = await as<{ id: string; final_path: string }>(owner, sql`select id, final_path from private.chat_reserve_attachment_upload(${agency}::uuid, ${direct}::uuid, ${dmMsg}::uuid, 'contrato.pdf', 'application/pdf', 2048)`);
+    await as(owner, sql`insert into storage.objects (bucket_id, name, owner) values ('chat-attachments', ${dmRes!.final_path}, ${owner}::uuid)`);
+    await as(owner, sql`select private.chat_register_attachment(${agency}::uuid, ${direct}::uuid, ${dmMsg}::uuid, ${dmRes!.id}::uuid, 'contrato.pdf', 'application/pdf', 2048, null, null)`);
+
+    const canPurge = async () => (await as<{ ok: boolean }>(owner, sql`select private.chat_can_purge_message_attachments(${agency}::uuid, ${direct}::uuid, ${dmMsg}::uuid) as ok`))[0]?.ok;
+    const canDelete = async () => (await as<{ ok: boolean }>(owner, sql`select private.chat_can_delete_attachment_object(${dmRes!.final_path}) as ok`))[0]?.ok;
+
+    expect(await canPurge()).toBe(true);
+    expect(await canDelete()).toBe(true);
+    try {
+      // Si el otro participante pasa a viewer, el directo deja de ser escribible y la purga se niega con 42501.
+      await db.execute(sql`update public.workspace_members set role = 'viewer' where workspace_id = ${agency}::uuid and user_id = ${third}::uuid`);
+      expect(await canPurge()).toBe(false);
+      expect(await canDelete()).toBe(false);
+      await expect(as(owner, sql`select object_path from private.chat_message_attachment_paths(${agency}::uuid, ${direct}::uuid, ${dmMsg}::uuid)`))
+        .rejects.toMatchObject({ cause: { code: "42501" } });
+
+      // Si el otro participante sale de la agencia, tampoco se puede purgar.
+      await db.execute(sql`delete from public.workspace_members where workspace_id = ${agency}::uuid and user_id = ${third}::uuid`);
+      expect(await canPurge()).toBe(false);
+      expect(await canDelete()).toBe(false);
+      await expect(as(owner, sql`select object_path from private.chat_message_attachment_paths(${agency}::uuid, ${direct}::uuid, ${dmMsg}::uuid)`))
+        .rejects.toMatchObject({ cause: { code: "42501" } });
+    } finally {
+      await db.execute(sql`insert into public.workspace_members (workspace_id, user_id, role) values (${agency}::uuid, ${third}::uuid, 'editor') on conflict (workspace_id, user_id) do update set role = 'editor'`);
+    }
+    expect(await canPurge()).toBe(true);
+  });
 });
