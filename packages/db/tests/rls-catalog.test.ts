@@ -14,7 +14,7 @@ const EXPECTED_SECURITY_DEFINER_FUNCTIONS = [
   "chat_send_message", "chat_change_message", "chat_mark_read", "chat_directory",
   "has_workspace_role", "can_read_workspace_item", "can_write_workspace",
   "can_update_workspace_item", "can_delete_workspace_item",
-  "enforce_brand_write", "enforce_content_piece_write", "record_content_piece_events",
+  "enforce_brand_write", "enforce_content_piece_write", "unlink_content_pieces_on_brand_privatized", "record_content_piece_events",
 ];
 
 describe("Catálogo RLS y Seguridad (ADR 0004, ADR 0007, ADR 0011, Issue #23, #62 & #191)", () => {
@@ -68,7 +68,7 @@ describe("Catálogo RLS y Seguridad (ADR 0004, ADR 0007, ADR 0011, Issue #23, #6
   it("las funciones internas del chat y triggers de contenido no las ejecuta ni authenticated", async () => {
     for (const fn of [
       "private.chat_lock_agency_role(uuid)", "private.chat_require_direct_writers(uuid,uuid,uuid)", "private.chat_lock_writable(uuid,uuid)",
-      "private.enforce_brand_write()", "private.enforce_content_piece_write()", "private.record_content_piece_events()",
+      "private.enforce_brand_write()", "private.enforce_content_piece_write()", "private.unlink_content_pieces_on_brand_privatized()", "private.record_content_piece_events()",
     ]) {
       const [fa] = await sql<Array<{ p: boolean }>>`select has_function_privilege('authenticated', ${fn}, 'execute') as p;`;
       expect(fa?.p, `authenticated no ejecuta ${fn}`).toBe(false);

@@ -105,29 +105,31 @@ end; $$;
 
 create or replace function private.enforce_content_piece_write() returns trigger
 language plpgsql security definer set search_path = '' as $$
+declare
+  v_brand_visibility text;
+  v_brand_created_by uuid;
 begin
   -- Sin persona en contexto (rol de servicio) la marca no se puede validar: se exige withUserContext (#228).
   if new.brand_id is not null and (tg_op = 'INSERT' or new.brand_id is distinct from old.brand_id)
       and (select auth.uid()) is null then
     raise exception 'content_piece_brand_requires_user_context' using errcode = '23514';
   end if;
-  if new.brand_id is not null and (tg_op = 'INSERT' or new.brand_id is distinct from old.brand_id) and not exists (
-    select 1 from public.brands b
-    where b.id = new.brand_id
-      and b.workspace_id = new.workspace_id
-      and private.can_read_workspace_item(b.workspace_id, b.created_by, b.visibility)
-  ) then
-    raise exception 'brand_workspace_mismatch' using errcode = '23514';
-  end if;
-  -- Una pieza visible para toda la agencia no puede señalar una marca privada que el resto no ve:
-  -- se liga solo con marcas de visibilidad workspace (o sin marca) (#228).
-  if new.visibility = 'workspace' and new.brand_id is not null
-      and (tg_op = 'INSERT' or new.brand_id is distinct from old.brand_id or new.visibility is distinct from old.visibility)
-      and not exists (
-    select 1 from public.brands b
-    where b.id = new.brand_id and b.workspace_id = new.workspace_id and b.visibility = 'workspace'
-  ) then
-    raise exception 'workspace_piece_requires_workspace_brand' using errcode = '23514';
+  -- Bloqueo FOR SHARE sobre la marca para evitar carreras TOCTOU con una privatización concurrente (#228).
+  if new.brand_id is not null
+      and (tg_op = 'INSERT' or new.brand_id is distinct from old.brand_id or new.visibility is distinct from old.visibility) then
+    select b.visibility, b.created_by into v_brand_visibility, v_brand_created_by
+    from public.brands b
+    where b.id = new.brand_id and b.workspace_id = new.workspace_id
+    for share;
+    if (tg_op = 'INSERT' or new.brand_id is distinct from old.brand_id)
+        and (not found or not private.can_read_workspace_item(new.workspace_id, v_brand_created_by, v_brand_visibility)) then
+      raise exception 'brand_workspace_mismatch' using errcode = '23514';
+    end if;
+    -- Una pieza visible para toda la agencia no puede señalar una marca privada que el resto no ve:
+    -- se liga solo con marcas de visibilidad workspace (o sin marca) (#228).
+    if new.visibility = 'workspace' and (not found or v_brand_visibility <> 'workspace') then
+      raise exception 'workspace_piece_requires_workspace_brand' using errcode = '23514';
+    end if;
   end if;
   if new.assignee_id is not null and (tg_op = 'INSERT' or new.assignee_id is distinct from old.assignee_id) and not exists (
     select 1 from public.workspace_members wm where wm.workspace_id = new.workspace_id and wm.user_id = new.assignee_id
@@ -163,6 +165,19 @@ begin
     end if;
     new.updated_at := now();
   end if;
+  return new;
+end; $$;
+
+create or replace function private.unlink_content_pieces_on_brand_privatized() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  -- Al privatizar una marca se desvinculan las piezas de agencia y las privadas ajenas,
+  -- evitando referencias ilegibles bajo RLS sin revelar la existencia de piezas privadas ajenas (#228).
+  update public.content_pieces
+    set brand_id = null
+  where workspace_id = new.workspace_id
+    and brand_id = new.id
+    and (visibility = 'workspace' or created_by <> new.created_by);
   return new;
 end; $$;
 
@@ -214,11 +229,16 @@ to authenticated;
 revoke all on function
   private.enforce_brand_write(),
   private.enforce_content_piece_write(),
+  private.unlink_content_pieces_on_brand_privatized(),
   private.record_content_piece_events()
 from public, anon, authenticated;
 
 create trigger trg_brands_enforce_write before insert or update on public.brands
   for each row execute function private.enforce_brand_write();
+
+create trigger trg_brands_unlink_pieces_on_privatized after update of visibility on public.brands
+  for each row when (old.visibility = 'workspace' and new.visibility = 'private')
+  execute function private.unlink_content_pieces_on_brand_privatized();
 
 create trigger trg_content_pieces_enforce_write before insert or update on public.content_pieces
   for each row execute function private.enforce_content_piece_write();
@@ -248,7 +268,7 @@ create policy content_pieces_update on public.content_pieces for update to authe
   using (private.can_update_workspace_item(workspace_id, created_by, visibility))
   with check (private.can_update_workspace_item(workspace_id, created_by, visibility));
 create policy content_pieces_delete on public.content_pieces for delete to authenticated
-  using (private.can_delete_workspace_item(workspace_id, created_by));
+  using (private.can_read_workspace_item(workspace_id, created_by, visibility) and private.can_delete_workspace_item(workspace_id, created_by));
 
 create policy content_piece_events_select on public.content_piece_events for select to authenticated
   using (exists (

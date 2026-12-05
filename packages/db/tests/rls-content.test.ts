@@ -267,5 +267,45 @@ describe("Fase 2 · Marcas, piezas y eventos del calendario editorial con RLS (A
       db.execute(sql`insert into public.content_pieces (workspace_id, brand_id, created_by, title, planned_date)
         values (${agencyAId}::uuid, ${brandAId}::uuid, ${ownerA}::uuid, 'Pieza de servicio', '2026-11-26')`),
     /content_piece_brand_requires_user_context/, "23514");
+
+    // Privatizar una marca workspace desvincula piezas workspace y piezas privadas ajenas,
+    // manteniendo el vínculo solo en las piezas privadas del propio creador de la marca.
+    const [sharedBrand] = await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.insert(brands).values({ workspaceId: agencyAId, createdBy: ownerA, name: "Marca Compartida 228", visibility: "workspace" }).returning());
+    const [wsPiece] = await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.insert(contentPieces).values({
+        workspaceId: agencyAId, brandId: sharedBrand!.id, createdBy: ownerA,
+        title: "Pieza agencia con marca a privatizar", plannedDate: "2026-11-27", visibility: "workspace",
+      }).returning());
+    const [ownPrivWithShared] = await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.insert(contentPieces).values({
+        workspaceId: agencyAId, brandId: sharedBrand!.id, createdBy: ownerA,
+        title: "Pieza privada del creador de la marca", plannedDate: "2026-11-27", visibility: "private",
+      }).returning());
+    const [otherPrivWithShared] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
+      tx.insert(contentPieces).values({
+        workspaceId: agencyAId, brandId: sharedBrand!.id, createdBy: editorA,
+        title: "Pieza privada de editor con marca compartida", plannedDate: "2026-11-27", visibility: "private",
+      }).returning());
+
+    await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.update(brands).set({ visibility: "private" }).where(eq(brands.id, sharedBrand!.id)));
+
+    const [wsAfter] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
+      tx.select().from(contentPieces).where(eq(contentPieces.id, wsPiece!.id)));
+    const [ownPrivAfter] = await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.select().from(contentPieces).where(eq(contentPieces.id, ownPrivWithShared!.id)));
+    const [otherPrivAfter] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
+      tx.select().from(contentPieces).where(eq(contentPieces.id, otherPrivWithShared!.id)));
+    expect(wsAfter?.brandId).toBeNull();
+    expect(ownPrivAfter?.brandId).toBe(sharedBrand!.id);
+    expect(otherPrivAfter?.brandId).toBeNull();
+
+    // Un admin/owner no puede borrar con DELETE sin RETURNING una pieza privada de otro miembro.
+    await withUserContext({ sub: adminA, role: "authenticated" }, (tx) =>
+      tx.execute(sql`delete from public.content_pieces where id = ${otherPrivWithShared!.id}::uuid`));
+    const [stillExists] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
+      tx.select().from(contentPieces).where(eq(contentPieces.id, otherPrivWithShared!.id)));
+    expect(stillExists?.id).toBe(otherPrivWithShared!.id);
   });
 });
