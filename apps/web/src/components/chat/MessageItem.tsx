@@ -274,7 +274,8 @@ export function MessageItem({
     data-mentions-viewer={mentionsMe ? "true" : undefined}
     onPointerDown={(event) => {
       pointerType.current = event.pointerType;
-      if (mode === null && (event.pointerType === "touch" || event.pointerType === "pen")) {
+      const inEditable = event.target instanceof Element && Boolean(event.target.closest("input, textarea, select, [contenteditable]"));
+      if (mode === null && entry.body !== null && !inEditable && (event.pointerType === "touch" || event.pointerType === "pen")) {
         longPress.current.start();
         setPressing(true);
       }
@@ -282,8 +283,13 @@ export function MessageItem({
     onPointerUp={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerCancel={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerLeave={() => { longPress.current.cancel(); setPressing(false); }}
-    // En táctil la pulsación larga abre nuestra barra: sin el menú nativo del sistema (salvo editando texto, #264).
-    onContextMenu={(event) => { if (mode === null && (pointerType.current === "touch" || pointerType.current === "pen")) event.preventDefault(); }}
+    // En táctil la pulsación larga abre nuestra barra: sin el menú nativo del sistema (salvo en campos de texto o retirados, #264).
+    onContextMenu={(event) => {
+      const inEditable = event.target instanceof Element && Boolean(event.target.closest("input, textarea, select, [contenteditable]"));
+      if (mode === null && entry.body !== null && !inEditable && (pointerType.current === "touch" || pointerType.current === "pen")) {
+        event.preventDefault();
+      }
+    }}
     onKeyDown={(event) => {
       if (event.key !== "Escape" || !(showPicker || actionsOpen)) return;
       // Al cerrar la barra con Escape, el foco vuelve a «Más acciones del mensaje» en vez de perderse en el body.

@@ -100,16 +100,16 @@ export function MessageList({
 
   useEffect(() => {
     if (openActionsId === null) return;
-    // Se usa click (no pointerdown) para no desplazar controles inferiores antes de pointerup,
-    // y se ignoran clics dentro del propio mensaje o del hilo abierto para conservar el foco (#264).
+    // Fase de captura: corre antes de los listeners delegados de React en document (Next.js App Router)
+    // y recibe clics aunque un Button detenga la burbuja; la actualización funcional no pisa abrir otro mensaje (#264).
     const close = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("li[data-message-id]")?.getAttribute("data-message-id") === openActionsId) return;
       if (target?.closest('aside[aria-labelledby="chat-thread-title"]')) return;
-      setOpenActionsId(null);
+      setOpenActionsId((current) => (current === openActionsId ? null : current));
     };
-    document.addEventListener("click", close);
-    return () => document.removeEventListener("click", close);
+    document.addEventListener("click", close, true);
+    return () => document.removeEventListener("click", close, true);
   }, [openActionsId]);
 
   if (!loading && baselineMax.current === null) {
@@ -217,7 +217,7 @@ export function MessageList({
               quotedMessage={quoted} reactions={reactionsByMessage?.[entry.id] ?? entry.reactions}
               reactionError={reactionErrorsByMessage?.[entry.id]} now={now} onCommand={onCommand}
               actionsOpen={openActionsId === entry.id}
-              onActionsOpenChange={(open) => setOpenActionsId(open ? entry.id : null)}
+              onActionsOpenChange={(open) => setOpenActionsId((current) => (open ? entry.id : current === entry.id ? null : current))}
               onReply={onReply} onOpenThread={onOpenThread} onJumpToMessage={handleJump}
               onToggleReaction={onToggleReaction} />
           </React.Fragment>;

@@ -431,11 +431,14 @@ describe("Remates de interacción y foco del chat 2.0 (issue 264)", () => {
     expect(html).toContain('data-actions-open="true"');
   });
 
-  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón ni edición", () => {
+  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón ni campos editables", () => {
     const source = readFileSync(resolve(__dirname, "../src/components/chat/MessageItem.tsx"), "utf8");
-    expect(source).toMatch(/if \(mode === null && \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)\)/);
+    expect(source).toMatch(/mode === null && entry\.body !== null && !inEditable && \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)/);
     expect(source).toMatch(/\$\{pressing \? "select-none" : ""\}/);
-    expect(source).toMatch(/onContextMenu=\{\(event\) => \{ if \(mode === null && \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\)\) event\.preventDefault\(\); \}\}/);
+    expect(source).toMatch(/onContextMenu=\{\(event\) => \{[\s\S]*?!inEditable && \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\)[\s\S]*?event\.preventDefault\(\)/);
+    const listSource = readFileSync(resolve(__dirname, "../src/components/chat/MessageList.tsx"), "utf8");
+    expect(listSource).toContain('document.addEventListener("click", close, true)');
+    expect(listSource).toContain("setOpenActionsId((current) => (current === openActionsId ? null : current))");
   });
 
   it("cerrar la barra controlada oculta también el selector de emojis para no dejar dos barras abiertas", () => {

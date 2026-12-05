@@ -54,8 +54,8 @@ export const FOCUSABLE = [
  * el propio elemento y sus ancestros para descartar hidden, display:none y visibility:hidden.
  */
 export function isVisibleForFocus(el: HTMLElement): boolean {
-  const check = (el as HTMLElement & { checkVisibility?: (options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }) => boolean }).checkVisibility;
-  if (typeof check === "function") return check.call(el, { checkOpacity: false, checkVisibilityCSS: true });
+  const check = (el as HTMLElement & { checkVisibility?: (options?: { checkOpacity?: boolean; visibilityProperty?: boolean; checkVisibilityCSS?: boolean }) => boolean }).checkVisibility;
+  if (typeof check === "function") return check.call(el, { checkOpacity: false, visibilityProperty: true, checkVisibilityCSS: true });
   const view = el.ownerDocument?.defaultView;
   let current: HTMLElement | null = el;
   while (current) {
