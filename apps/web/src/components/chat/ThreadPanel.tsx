@@ -1,14 +1,18 @@
 "use client";
 
-import type { ChatParticipant } from "@hubly/contracts";
+import type { ChatMessageAttachment, ChatParticipant } from "@hubly/contracts";
 import { Button, TextArea } from "@hubly/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { ChatAvatar, personName } from "./MemberList";
-import { ChatAttachmentList, type ChatAttachmentItem } from "./ChatAttachmentView";
+import { ChatAttachmentList, ChatAttachmentSkeleton, type ChatAttachmentItem } from "./ChatAttachmentView";
 import { formatMessageTime, type ChatMessageView } from "./MessageItem";
 
 const control = "min-h-11";
-export type ThreadMessageView = ChatMessageView & { attachments?: readonly ChatAttachmentItem[] | undefined };
+/** Los metadatos del contrato se sustituyen por los adjuntos firmados que trae la vista (#259). */
+export type ThreadMessageView = Omit<ChatMessageView, "attachments"> & {
+  attachments?: readonly ChatAttachmentItem[] | undefined;
+  pendingAttachments?: readonly ChatMessageAttachment[] | undefined;
+};
 
 export interface ThreadPanelProps {
   rootMessage: ThreadMessageView; replies: readonly ThreadMessageView[];
@@ -113,7 +117,13 @@ export function ThreadPanel({
             <time dateTime={rootMessage.sentAt} className="text-xs text-(--text-muted)" suppressHydrationWarning>{formatMessageTime(rootMessage.sentAt, now)}</time>
           </div>
           <p className={`mt-1 text-sm wrap-anywhere whitespace-pre-wrap ${rootMessage.body === null ? "text-(--text-muted) italic" : ""}`}>{rootMessage.body ?? "Mensaje eliminado"}</p>
-          {rootMessage.body !== null && <ChatAttachmentList attachments={rootMessage.attachments} />}
+          {rootMessage.body !== null && (
+            rootMessage.attachments?.length
+              ? <ChatAttachmentList attachments={rootMessage.attachments} />
+              : rootMessage.pendingAttachments?.length
+                ? <ChatAttachmentSkeleton items={rootMessage.pendingAttachments} />
+                : null
+          )}
         </div>
       </article>
       {replies.length > 0 ? <ol aria-label="Respuestas del hilo" className="space-y-2">
@@ -128,7 +138,13 @@ export function ThreadPanel({
                 <time dateTime={reply.sentAt} className="text-xs text-(--text-muted)" suppressHydrationWarning>{formatMessageTime(reply.sentAt, now)}</time>
               </div>
               <p className={`mt-0.5 text-sm wrap-anywhere whitespace-pre-wrap ${reply.body === null ? "text-(--text-muted) italic" : ""}`}>{reply.body ?? "Mensaje eliminado"}</p>
-              {reply.body !== null && <ChatAttachmentList attachments={reply.attachments} />}
+              {reply.body !== null && (
+                reply.attachments?.length
+                  ? <ChatAttachmentList attachments={reply.attachments} />
+                  : reply.pendingAttachments?.length
+                    ? <ChatAttachmentSkeleton items={reply.pendingAttachments} />
+                    : null
+              )}
             </div>
           </li>;
         })}
