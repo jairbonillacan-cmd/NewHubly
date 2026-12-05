@@ -102,7 +102,7 @@ export function MessageList({
     if (openActionsId === null) return;
     const close = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target : null;
-      if (target?.closest(`li[data-message-id="${openActionsId}"]`)) return;
+      if (target?.closest("li[data-message-id]")?.getAttribute("data-message-id") === openActionsId) return;
       setOpenActionsId(null);
     };
     document.addEventListener("pointerdown", close);

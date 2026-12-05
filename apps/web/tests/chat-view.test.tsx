@@ -431,8 +431,9 @@ describe("Remates de interacción y foco del chat 2.0 (issue 264)", () => {
     expect(html).toContain('data-actions-open="true"');
   });
 
-  it("la pulsación larga no selecciona texto y en táctil no abre el menú nativo del sistema", () => {
+  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón", () => {
     const source = readFileSync(resolve(__dirname, "../src/components/chat/MessageItem.tsx"), "utf8");
+    expect(source).toMatch(/if \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)/);
     expect(source).toMatch(/\$\{pressing \? "select-none" : ""\}/);
     expect(source).toMatch(/onContextMenu=\{\(event\) => \{ if \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\) event\.preventDefault\(\); \}\}/);
   });

@@ -224,7 +224,9 @@ export function MessageItem({
   const item = useRef<HTMLLIElement>(null);
   const returnFocus = useRef(false);
   const removedHere = useRef(false);
-  const longPress = useRef(createLongPressController(() => { setActionsOpen(true); }));
+  const longPressAction = useRef<() => void>(() => {});
+  longPressAction.current = () => setActionsOpen(true);
+  const longPress = useRef(createLongPressController(() => { longPressAction.current(); }));
 
   useEffect(() => { setLocalReactions(reactions ?? entry.reactions ?? []); }, [reactions, entry.reactions]);
   useEffect(() => () => longPress.current.cancel(), []);
@@ -268,7 +270,13 @@ export function MessageItem({
   return <li ref={item} id={`chat-msg-${entry.id}`} data-message-id={entry.id} tabIndex={-1}
     data-grouped={grouped ? "true" : undefined} data-highlighted={highlighted ? "true" : undefined}
     data-mentions-viewer={mentionsMe ? "true" : undefined}
-    onPointerDown={(event) => { pointerType.current = event.pointerType; longPress.current.start(); setPressing(true); }}
+    onPointerDown={(event) => {
+      pointerType.current = event.pointerType;
+      if (event.pointerType === "touch" || event.pointerType === "pen") {
+        longPress.current.start();
+        setPressing(true);
+      }
+    }}
     onPointerUp={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerCancel={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerLeave={() => { longPress.current.cancel(); setPressing(false); }}
