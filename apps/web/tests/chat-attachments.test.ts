@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 let messageRetired = false;
+let conversationDenied = false;
 let purgeDenied = false;
 const expiredPaths: string[] = [];
 const calls: string[] = [];
@@ -46,6 +47,8 @@ vi.mock("@hubly/db", () => ({
           storedRows.push({ id, message_id: msgId, object_path: `${wsId}/${convId}/${id}`, file_name: fileName, mime_type: mimeType, byte_size: byteSize, width, height });
           return [{ id }];
         }
+        if (text.includes("from private.chat_conversations")) return conversationDenied ? [] : [{ id: CONV_ID }];
+        if (text.includes("from private.chat_attachments")) return messageRetired ? [] : storedRows;
         if (messageRetired) return [];
         return storedRows.length > 0 ? storedRows : [{ id: "33333333-3333-4333-8333-333333333333" }];
       },
@@ -130,7 +133,7 @@ function seedStoredAttachment(id = "55555555-5555-4555-8555-555555555555"): stri
 describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (Issue 205, ADR 0012)", () => {
   afterEach(() => {
     setSupabaseServerClientFactoryForTests(null); storedRows.length = 0; reservedRows.clear(); bucketFiles.clear();
-    messageRetired = false; purgeDenied = false; removeFails = false; expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear();
+    messageRetired = false; conversationDenied = false; purgeDenied = false; removeFails = false; expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear();
   });
 
   it("valida firma binaria real, conserva apóstrofos, limpia metadatos y rechaza PDFs con escapes hex o acciones", () => {
@@ -248,7 +251,7 @@ describe("Adjuntos por lote para pintar el historial (issue 259)", () => {
 
   afterEach(() => {
     setSupabaseServerClientFactoryForTests(null); storedRows.length = 0; reservedRows.clear(); bucketFiles.clear();
-    messageRetired = false; purgeDenied = false; removeFails = false; expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear();
+    messageRetired = false; conversationDenied = false; purgeDenied = false; removeFails = false; expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear();
   });
 
   it("GET con messageIds devuelve en una sola respuesta los adjuntos firmados agrupados por mensaje", async () => {
@@ -270,10 +273,27 @@ describe("Adjuntos por lote para pintar el historial (issue 259)", () => {
     expect(body.attachmentsByMessage[MSG_ID_2]![0]).toMatchObject({ fileName: "plan d'action.pdf", mimeType: "application/pdf" });
   });
 
-  it("rechaza lotes con ids inválidos o con más de 50 mensajes", async () => {
+  it("rechaza lotes con ids inválidos (incluidos mixtos) o con más de 50 mensajes", async () => {
     installStorageStub();
     expect((await GET(batchGet("no-es-uuid"))).status).toBe(400);
+    expect((await GET(batchGet(`${MSG_ID},no-es-uuid`))).status).toBe(400);
     const many = Array.from({ length: 51 }, (_, i) => `33333333-3333-4333-8333-${String(i).padStart(12, "0")}`).join(",");
     expect((await GET(batchGet(many))).status).toBe(400);
+  });
+
+  it("niega con 404 si la sesión no accede a la conversación y omite objetos ya purgados sin romper el lote", async () => {
+    installStorageStub();
+    seedStoredAttachment();
+    const missingPath = `${WS_ID}/${CONV_ID}/${MSG_ID_2}`;
+    storedRows.push({ id: MSG_ID_2, message_id: MSG_ID_2, object_path: missingPath, file_name: "retirado.pdf", mime_type: "application/pdf", byte_size: 2048, width: null, height: null });
+    // missingPath no está en bucketFiles: se omite sin tumbar los adjuntos del primer mensaje.
+    const partial = await GET(batchGet(`${MSG_ID},${MSG_ID_2}`));
+    expect(partial.status).toBe(200);
+    const body = await partial.json() as { attachmentsByMessage: Record<string, Array<{ fileName: string }>> };
+    expect(body.attachmentsByMessage[MSG_ID]?.[0]?.fileName).toBe("foto.png");
+    expect(body.attachmentsByMessage[MSG_ID_2]).toBeUndefined();
+
+    conversationDenied = true;
+    expect((await GET(batchGet(MSG_ID))).status).toBe(404);
   });
 });

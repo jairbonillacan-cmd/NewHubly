@@ -159,6 +159,7 @@ export function ChatScreen({
   const attachmentRequests = useRef(new Set<string>());
   const attachmentsFetchedAt = useRef(0);
   const attachmentRetryAt = useRef(0);
+  const uploadingAttachments = useRef(false);
   const announced = useRef(0);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const readRetryAt = useRef(new Map<string, number>());
@@ -260,6 +261,7 @@ export function ChatScreen({
     setSignedAttachments({});
     attachmentRequests.current.clear();
     attachmentsFetchedAt.current = 0;
+    attachmentRetryAt.current = 0;
     setUploadProgress(null);
     setAttachmentError(null);
     setFailedUpload(null);
@@ -329,6 +331,7 @@ export function ChatScreen({
 
   const revokeConversation = useCallback((id: string, reason: string) => {
     setDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
+    setAttachmentDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
     readThrough.current.delete(id);
     select(null);
     setActionError(reason);
@@ -437,11 +440,14 @@ export function ChatScreen({
         setLoading(false);
         setConnectionError(null);
         // Las URLs firmadas caducan a la hora; con la conversación abierta se renuevan antes.
+        // Además se reintentan lotes fallidos o pendientes (>50 mensajes) en los ciclos de sondeo.
         if (attachmentsFetchedAt.current > 0 && Date.now() - attachmentsFetchedAt.current > ATTACHMENT_URLS_REFRESH_MS
           && messagesRef.current.some((entry) => entry.attachments?.length)) {
           attachmentsFetchedAt.current = Date.now();
           attachmentRequests.current.clear();
-          if (currentId) void ensureSignedAttachments(currentId, messagesRef.current);
+        }
+        if (currentId && messagesRef.current.some((entry) => entry.attachments?.length && !attachmentRequests.current.has(entry.id))) {
+          void ensureSignedAttachments(currentId, messagesRef.current);
         }
         if (Date.now() - directoryAt.current >= 30_000 && !document.hidden) {
           void loadDirectory(signal);
@@ -498,6 +504,7 @@ export function ChatScreen({
 
   /** Sube los adjuntos del compositor contra el mensaje ya enviado y guarda sus URLs firmadas (#259). */
   async function uploadMessageAttachments(conversationId: string, messageId: string, drafts: readonly ComposerAttachmentDraft[]) {
+    uploadingAttachments.current = true;
     setUploadProgress(0);
     setAttachmentError(null);
     try {
@@ -522,6 +529,7 @@ export function ChatScreen({
         setFailedUpload({ conversationId, messageId, drafts: [...drafts] });
       }
     } finally {
+      uploadingAttachments.current = false;
       if (active.current === conversationId) setUploadProgress(null);
     }
   }
@@ -544,7 +552,7 @@ export function ChatScreen({
     const id = currentId;
     const body = draft.text.trim();
     const pendingAttachments = id ? attachmentDrafts[id] ?? [] : [];
-    if (!id || active.current !== id || sending.current.has(id)) return;
+    if (!id || active.current !== id || sending.current.has(id) || uploadingAttachments.current) return;
     if (!body) {
       const notice = sendWithoutBodyNotice(pendingAttachments.length);
       if (notice) setActionError(notice);
@@ -697,7 +705,7 @@ export function ChatScreen({
   return <ChatView workspaceName={workspaceName} userId={userId} canManage={role === "owner" || role === "admin"}
     canSend={role !== "viewer"} unreadOnly={unreadOnly} conversations={conversations} people={people} currentId={currentId}
     listLoading={!listReady} messages={mainMessages} loading={loading} hasOlder={before !== null} loadingOlder={loadingOlder}
-    draft={draft.text} sending={draft.sending} failedSend={draft.failed} error={actionError ?? connectionError}
+    draft={draft.text} sending={draft.sending || uploadProgress !== null} failedSend={draft.failed} error={actionError ?? connectionError}
     directoryError={directoryError} onRetryDirectory={() => void loadDirectory()} notice={notice}
     unreadMentionsCount={unreadMentionsCount} unreadMentionMessageIds={mentionIds}
     reactionsByMessage={reactionsByMessage} attachmentsByMessage={signedAttachments}
@@ -714,7 +722,15 @@ export function ChatScreen({
     typingUserIds={typingUserIds} onTyping={sendTyping} attachmentsEnabled
     attachments={currentId ? attachmentDrafts[currentId] ?? [] : []}
     onAttachmentsChange={(next) => {
-      if (currentId) setAttachmentDrafts((previous) => ({ ...previous, [currentId]: next }));
+      if (!currentId) return;
+      setAttachmentDrafts((previous) => ({ ...previous, [currentId]: next }));
+      if (failedUpload && failedUpload.conversationId === currentId) {
+        const remainingIds = new Set(next.map((item) => item.id));
+        if (!failedUpload.drafts.some((item) => remainingIds.has(item.id))) {
+          setFailedUpload(null);
+          setAttachmentError(null);
+        }
+      }
     }}
     uploadProgress={uploadProgress} attachmentError={attachmentError}
     onRetryAttachmentUpload={retryAttachmentUpload}

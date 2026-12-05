@@ -108,9 +108,12 @@ function ConversationView({ props, conversation, people }: {
 
   const replyingTo = replyingToId ? props.messages.find((item) => item.id === replyingToId) ?? null : null;
   const threadRoot = threadRootId ? props.messages.find((item) => item.id === threadRootId) ?? null : null;
-  // En el hilo los adjuntos se muestran con su URL firmada cuando ya se cargó (#259).
-  const withSignedAttachments = (view: ChatMessageView): ThreadMessageView =>
-    props.attachmentsByMessage?.[view.id] ? { ...view, attachments: props.attachmentsByMessage[view.id] } : { ...view, attachments: undefined };
+  // En el hilo los adjuntos se muestran con su URL firmada cuando ya se cargó, o con aviso de carga (#259).
+  const withSignedAttachments = (view: ChatMessageView): ThreadMessageView => {
+    const signed = props.attachmentsByMessage?.[view.id];
+    const loadingAttachments = Boolean(view.attachments?.length && !signed?.length);
+    return { ...view, attachments: signed, loadingAttachments };
+  };
   const threadReplies: ThreadMessageView[] = threadRoot
     ? (props.threadMessages ?? props.messages.filter((item) => item.threadRootId === threadRoot.id)).map(withSignedAttachments)
     : [];

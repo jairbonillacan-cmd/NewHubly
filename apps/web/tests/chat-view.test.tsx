@@ -437,7 +437,7 @@ describe("Adjuntos visibles en los mensajes (issue 259)", () => {
     expect(html).not.toContain('src=""');
   });
 
-  it("el hilo recibe los adjuntos firmados de la raíz y de las respuestas", () => {
+  it("el hilo recibe los adjuntos firmados de la raíz y de las respuestas, y avisa mientras cargan", () => {
     const root = { ...msgWithAttachments, threadReplyCount: 1, threadLastReplyAt: null };
     const reply = { ...msgWithAttachments, id: "m-reply", threadRootId: "m-att", number: 4, change: 4 };
     const html = renderToStaticMarkup(
@@ -446,6 +446,11 @@ describe("Adjuntos visibles en los mensajes (issue 259)", () => {
     );
     // Uno en el mensaje principal del hilo y otro en la respuesta, además del historial.
     expect(html.match(/data-attachment-kind="image"/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+
+    const loadingHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[root, reply]} activeThreadRootId="m-att" />,
+    );
+    expect(loadingHtml.match(/Cargando adjuntos…/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
   });
 
   it("pide las URLs firmadas de varios mensajes en una sola petición y traduce el error", async () => {

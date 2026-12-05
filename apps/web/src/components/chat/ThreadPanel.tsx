@@ -9,7 +9,10 @@ import { formatMessageTime, type ChatMessageView } from "./MessageItem";
 
 const control = "min-h-11";
 /** Los metadatos del contrato se sustituyen por los adjuntos firmados que trae la vista (#259). */
-export type ThreadMessageView = Omit<ChatMessageView, "attachments"> & { attachments?: readonly ChatAttachmentItem[] | undefined };
+export type ThreadMessageView = Omit<ChatMessageView, "attachments"> & {
+  attachments?: readonly ChatAttachmentItem[] | undefined;
+  loadingAttachments?: boolean | undefined;
+};
 
 export interface ThreadPanelProps {
   rootMessage: ThreadMessageView; replies: readonly ThreadMessageView[];
@@ -114,7 +117,13 @@ export function ThreadPanel({
             <time dateTime={rootMessage.sentAt} className="text-xs text-(--text-muted)" suppressHydrationWarning>{formatMessageTime(rootMessage.sentAt, now)}</time>
           </div>
           <p className={`mt-1 text-sm wrap-anywhere whitespace-pre-wrap ${rootMessage.body === null ? "text-(--text-muted) italic" : ""}`}>{rootMessage.body ?? "Mensaje eliminado"}</p>
-          {rootMessage.body !== null && <ChatAttachmentList attachments={rootMessage.attachments} />}
+          {rootMessage.body !== null && (
+            rootMessage.attachments?.length
+              ? <ChatAttachmentList attachments={rootMessage.attachments} />
+              : rootMessage.loadingAttachments
+                ? <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>
+                : null
+          )}
         </div>
       </article>
       {replies.length > 0 ? <ol aria-label="Respuestas del hilo" className="space-y-2">
@@ -129,7 +138,13 @@ export function ThreadPanel({
                 <time dateTime={reply.sentAt} className="text-xs text-(--text-muted)" suppressHydrationWarning>{formatMessageTime(reply.sentAt, now)}</time>
               </div>
               <p className={`mt-0.5 text-sm wrap-anywhere whitespace-pre-wrap ${reply.body === null ? "text-(--text-muted) italic" : ""}`}>{reply.body ?? "Mensaje eliminado"}</p>
-              {reply.body !== null && <ChatAttachmentList attachments={reply.attachments} />}
+              {reply.body !== null && (
+                reply.attachments?.length
+                  ? <ChatAttachmentList attachments={reply.attachments} />
+                  : reply.loadingAttachments
+                    ? <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>
+                    : null
+              )}
             </div>
           </li>;
         })}
