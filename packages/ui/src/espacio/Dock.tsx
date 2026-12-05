@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Chip, Kbd, Popover, Slider, Switch, ToggleButton } from "@heroui/react";
-import { forwardRef, useId, useState, type FormEvent, type ReactNode } from "react";
+import { forwardRef, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ColorArea, ColorField, ColorPicker, ColorSlider, ColorSwatch, ColorSwatchPicker, ColorSwatchPickerItem, ColorThumb, FileTrigger, Input, Radio, RadioGroup, SliderTrack, parseColor, type Color } from "react-aria-components";
 import { HubiFace } from "../components/brand/HublyLogo";
 import { HUBLY_ACCENTS, HUBLY_ESTILOS, HUBLY_HUD, setAccentColor, useHublyAccent, useHublyAccentColor, useHublyEstilo, useHublyHud, useHublyTheme, type HublyAccent, type HublyEstilo, type HublyHud } from "../landing/ThemeToggle";
@@ -129,20 +129,32 @@ export function conSaturacionMinima(next: Color, anterior: Color | null): Color 
   return hsb.withChannelValue("hue", tono).withChannelValue("saturation", SATURACION_MINIMA_ACENTO);
 }
 
+/** Sincroniza el estado local del selector libre cuando otra pestaña cambia `valor`; conserva `subido` si es el mismo color local. */
+export function sincronizarEstadoSelectorColor(
+  actual: { color: Color | null; subido: boolean },
+  valor: string,
+): { color: Color | null; subido: boolean } {
+  const next = aColor(valor);
+  if (!next) return actual;
+  if (actual.color && actual.color.toString("hex").toLowerCase() === next.toString("hex").toLowerCase()) return actual;
+  return { color: next, subido: false };
+}
+
 /** Acento libre: área de saturación y brillo, tono, hexadecimal y sugeridos, con vista previa del texto encima. */
 function SelectorColor({ seleccionado, valor }: { seleccionado: boolean; valor: string }) {
   const inicial = aColor(valor) ?? aColor(leerToken("--accent-personalizado-inicial"));
-  const [color, setColor] = useState<Color | null>(inicial);
-  // El tono se ajusta para que se lea en el tema (acentoAccesible): se lee el que quedó aplicado para decírselo a la persona.
-  const [aplicado, setAplicado] = useState(() => (seleccionado ? leerToken("--accent-custom") : ""));
-  const [subido, setSubido] = useState(false);
+  const [picker, setPicker] = useState<{ color: Color | null; subido: boolean }>(() => ({ color: inicial, subido: false }));
+  useEffect(() => {
+    setPicker((actual) => sincronizarEstadoSelectorColor(actual, valor));
+  }, [valor]);
+  const { color, subido } = picker;
+  // El tono se ajusta para que se lea en el tema/estilo actual (acentoAccesible): se lee en vivo del token al re-renderizar.
+  const aplicado = seleccionado ? leerToken("--accent-custom") : "";
   const aplicar = (next: Color | null) => {
     if (!next) return;
     const final = conSaturacionMinima(next, color);
-    setSubido(final !== next);
-    setColor(final);
+    setPicker({ color: final, subido: final !== next });
     setAccentColor(final.toString("hex"));
-    setAplicado(leerToken("--accent-custom"));
   };
   const ajustado = seleccionado && aplicado.startsWith("#") && color !== null && aplicado.toLowerCase() !== color.toString("hex").toLowerCase();
   const nota = subido

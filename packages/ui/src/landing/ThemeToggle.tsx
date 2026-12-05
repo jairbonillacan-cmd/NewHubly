@@ -59,6 +59,7 @@ function ensureInitialized(): void {
   // Otra pestaña cambió la apariencia (issues 271 y 273): se muestra aquí también, sin volver a guardarla en este
   // navegador ni en la cuenta, que ya lo hizo la otra. Los borrados y los valores no válidos se ignoran.
   window.addEventListener?.("storage", (event) => {
+    if (event.storageArea && event.storageArea !== window.localStorage) return;
     const value = event.newValue;
     if (event.key === THEME_STORAGE_KEY && isThemePreference(value) && value !== preference) {
       apply(value);
@@ -331,6 +332,16 @@ export function subscribeToAccent(listener: () => void): () => void {
   return () => { accentListeners.delete(listener); };
 }
 
+export function getHublyAccentColor(): string {
+  ensureInitialized();
+  return readAccentColor();
+}
+
+export function getHublyAccent(): HublyAccent {
+  ensureInitialized();
+  return readAccent();
+}
+
 export function useHublyAccentColor() {
   return useSyncExternalStore(
     subscribeToAccent,
@@ -401,6 +412,11 @@ export function subscribeToEstilo(listener: () => void): () => void {
   return () => { estiloListeners.delete(listener); };
 }
 
+export function getHublyEstilo(): HublyEstilo | null {
+  ensureInitialized();
+  return readEstilo();
+}
+
 /** Estilo elegido; si no hay uno guardado, el original que corresponde a la preferencia de tema. */
 export function useHublyEstilo() {
   const [preference] = useHublyThemePreference();
@@ -454,6 +470,11 @@ export function subscribeToHud(listener: () => void): () => void {
   ensureInitialized();
   hudListeners.add(listener);
   return () => { hudListeners.delete(listener); };
+}
+
+export function getHublyHud(): HublyHud {
+  ensureInitialized();
+  return readHud();
 }
 
 export function useHublyHud() {
