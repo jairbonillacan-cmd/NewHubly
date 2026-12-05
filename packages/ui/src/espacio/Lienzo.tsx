@@ -31,8 +31,8 @@ const FIT_PADDING_PANTALLA = 112;
 const LG_PX = 1024;
 const fitPadding = () => (typeof window !== "undefined" && window.innerWidth >= LG_PX ? FIT_PADDING_PANTALLA : FIT_PADDING);
 const MAPA = { w: 176, h: 112, margen: 160 };
-/** Lo que dura el asentamiento del panel al soltarlo; coincide con la animación hubly-asentar. */
-const ASENTAR_MS = 520;
+/** Lo que dura el asentamiento del panel al soltarlo; coincide con --motion-space (240 ms, #252). */
+const ASENTAR_MS = 240;
 const BORDES: readonly LienzoBorde[] = ["n", "s", "e", "w", "ne", "nw", "se", "sw"];
 
 export const clampZoom = (zoom: number) => Math.min(LIENZO_ZOOM_MAX, Math.max(LIENZO_ZOOM_MIN, zoom));
@@ -345,6 +345,7 @@ export function Lienzo({ items, barra, menu }: LienzoProps) {
       const borde = event.target.closest<HTMLElement>("[data-lienzo-borde]")?.dataset.lienzoBorde as LienzoBorde | undefined;
       if (borde) {
         gesture.current = { kind: "borde", id, borde, startX: event.clientX, startY: event.clientY, rect: rectOf(item) };
+        clearTimeout(asentarTimer.current);
         setActivo({ id, modo: "borde" });
       } else if (event.target.closest("[data-lienzo-asa]") && !event.target.closest(NOT_DRAG)) {
         // Si el panel está en la selección se mueve todo el grupo; si no, la selección pasa a ser ese panel.

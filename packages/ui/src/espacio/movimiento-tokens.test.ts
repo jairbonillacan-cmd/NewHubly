@@ -33,5 +33,16 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     // Enfoque usa scaleX y token de producto (<= 300 ms, nunca --motion-base/--motion-slow de landing) y respeta reduced-motion.
     expect(css).toMatch(/\.hubly-widget-avance\s*\{[^}]*transition:\s*transform\s+var\(--motion-space\)\s+linear/);
     expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.hubly-widget-avance\s*\{\s*transition:\s*none;/);
+    // Lienzo usa curva ease-out (--motion-ease), sombras desde tokens y quita transform en movimiento reducido.
+    expect(css).toMatch(/\.hubly-lienzo-item\s*\{[^}]*transition:\s*transform\s+var\(--motion-space\)\s+var\(--motion-ease\)/);
+    expect(css).toContain("--lienzo-sombra-flotando");
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.hubly-lienzo-item\[data-estado\]\s*\{[^}]*transform:\s*none;/);
+    // Lienzo.tsx y Carril.tsx sincronizados con tokens y movimiento reducido.
+    const lienzo = readFileSync(new URL("./Lienzo.tsx", import.meta.url), "utf8");
+    const carril = readFileSync(new URL("./Carril.tsx", import.meta.url), "utf8");
+    expect(lienzo).toContain("const ASENTAR_MS = 240;");
+    expect(carril).not.toContain("duration-300");
+    expect(carril).toContain("motion-reduce:transition-none");
+    expect(carril).toContain('data-carril-final="true"');
   });
 });
