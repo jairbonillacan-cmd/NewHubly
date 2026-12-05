@@ -19,6 +19,8 @@ const systemTheme = (): HublyTheme => {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 };
 
+const isThemePreference = (value: unknown): value is HublyThemePreference => value === "light" || value === "dark" || value === "system";
+
 const storedPreference = (): HublyThemePreference => {
   if (typeof window === "undefined") return "light";
   try {
@@ -54,6 +56,12 @@ function ensureInitialized(): void {
     apply("system");
     notify();
   });
+  // Otra pestaña eligió tema (issue 271): se aplica aquí también, sin volver a guardarlo en la cuenta, que ya lo guardó la otra.
+  window.addEventListener?.("storage", (event) => {
+    if (event.key !== THEME_STORAGE_KEY || !isThemePreference(event.newValue) || event.newValue === preference) return;
+    apply(event.newValue);
+    notify();
+  });
 }
 
 function subscribe(listener: () => void): () => void {
@@ -61,6 +69,9 @@ function subscribe(listener: () => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+
+/** Avisa cuando cambia el tema que se ve, venga de donde venga; es la misma suscripción que usan los hooks del tema. */
+export const subscribeToTheme = subscribe;
 
 /** Quienes guardan el tema en la cuenta: solo se enteran de lo que elige la persona, nunca de la carga ni de la hidratación. */
 const choiceListeners = new Set<(next: HublyThemePreference) => void>();
