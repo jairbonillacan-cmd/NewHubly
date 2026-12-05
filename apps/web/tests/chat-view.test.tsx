@@ -11,7 +11,7 @@ import {
 import { daySeparatorLabel, shouldGroupMessages } from "../src/components/chat/MessageList";
 import { ThreadPanel, trapTab } from "../src/components/chat/ThreadPanel";
 import { fetchChatAttachmentsByMessage } from "../src/components/chat/ChatAttachmentView";
-import { sendWithoutBodyNotice } from "../src/components/chat/ChatScreen";
+import { sendWithoutBodyNotice, setConversationUploadProgress } from "../src/components/chat/ChatScreen";
 import { agencyExportHref } from "../src/components/chat/transport";
 
 const channel: ChatConversation = {
@@ -476,13 +476,23 @@ describe("Adjuntos visibles en los mensajes (issue 259)", () => {
     })).rejects.toThrow("Chat no disponible.");
   });
 
-  it("muestra de inmediato los adjuntos recién subidos antes del siguiente sondeo y los oculta si el mensaje se retiró", () => {
+  it("muestra de inmediato los adjuntos recién subidos, detiene el esqueleto si se resolvió vacío y oculta si el mensaje se retiró", () => {
     const justSent: ChatMessage = { ...entry, id: "m-fresh", body: "Recién subido", number: 5, change: 5, attachments: [] };
     const html = renderToStaticMarkup(
       <ChatView {...props} messages={[justSent]} attachmentsByMessage={{ "m-fresh": signed }} />,
     );
     expect(html).toContain('data-attachment-kind="image"');
     expect(html).toContain("Descargar planos.png");
+    expect(html).toContain("bg-(--surface-subtle)");
+    expect(html).not.toContain("bg-(--surface-sunken)");
+    expect(html).toContain("min-h-11");
+
+    // Si la firma terminó con [] (objeto purgado en carrera), no se queda en «Cargando adjuntos…» indefinidamente.
+    const emptyResolvedHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[msgWithAttachments]} attachmentsByMessage={{ "m-att": [] }} />,
+    );
+    expect(emptyResolvedHtml).not.toContain("Cargando adjuntos…");
+    expect(emptyResolvedHtml).not.toContain("data-attachment-skeleton");
 
     const retired: ChatMessage = { ...msgWithAttachments, body: null };
     const retiredHtml = renderToStaticMarkup(
@@ -490,6 +500,16 @@ describe("Adjuntos visibles en los mensajes (issue 259)", () => {
     );
     expect(retiredHtml).not.toContain("data-attachment-kind");
     expect(retiredHtml).not.toContain("Cargando adjuntos…");
+  });
+
+  it("el progreso de subida se aísla por conversación para no bloquear otra al cambiar", () => {
+    const started = setConversationUploadProgress({}, "conv-a", 0);
+    expect(started["conv-a"]).toBe(0);
+    expect(started["conv-b"]).toBeUndefined();
+    const updated = setConversationUploadProgress(started, "conv-a", 65);
+    expect(updated["conv-a"]).toBe(65);
+    const cleared = setConversationUploadProgress(updated, "conv-a", null);
+    expect(cleared).toEqual({});
   });
 
   it("sin texto, el aviso explica que los adjuntos necesitan un mensaje", () => {

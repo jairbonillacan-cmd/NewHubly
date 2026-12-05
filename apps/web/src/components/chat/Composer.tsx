@@ -154,7 +154,7 @@ export async function uploadComposerAttachments(options: {
     error?: string;
   } | null;
   if (!commitRes.ok || !commitJson?.attachments) {
-    throw new Error(commitJson?.error ?? "No se pudo registrar los archivos adjuntos.");
+    throw new Error(commitJson?.error ?? "No se pudieron registrar los archivos adjuntos.");
   }
   onProgress?.(100);
   return commitJson.attachments;
@@ -248,7 +248,10 @@ export function Composer({
     composer.current?.focus();
   }
 
+  const attachmentsLocked = sending || (uploadProgress !== null && uploadProgress !== undefined);
+
   function handleFiles(incoming: readonly File[]) {
+    if (attachmentsLocked) return;
     const result = validateAndAddAttachments(activeAttachments, incoming);
     setLocalError(result.error);
     if (!result.error) {
@@ -258,12 +261,14 @@ export function Composer({
   }
 
   function removeAttachment(id: string) {
+    if (attachmentsLocked) return;
     const removed = activeAttachments.find((item) => item.id === id);
     if (removed) revokeAttachmentPreview(removed);
     const next = activeAttachments.filter((item) => item.id !== id);
     setLocalAttachments(next);
     setLocalError(null);
     onAttachmentsChange?.(next);
+    composer.current?.focus();
   }
 
   function handleDraftChange(nextValue: string) {
@@ -298,12 +303,12 @@ export function Composer({
 
   return <div data-dragging={dragging ? "true" : undefined}
     // preventDefault siempre, para que el navegador no abra el archivo; sin adjuntos activos no se resalta ni se añade.
-    onDragOver={(event) => { event.preventDefault(); if (attachmentsEnabled) setDragging(true); }}
+    onDragOver={(event) => { event.preventDefault(); if (attachmentsEnabled && !attachmentsLocked) setDragging(true); }}
     onDragLeave={() => setDragging(false)}
     onDrop={(event) => {
       event.preventDefault();
       setDragging(false);
-      if (attachmentsEnabled) handleFiles(Array.from(event.dataTransfer?.files ?? []));
+      if (attachmentsEnabled && !attachmentsLocked) handleFiles(Array.from(event.dataTransfer?.files ?? []));
     }}
     className={`hubly-corto-compacto relative shrink-0 border-t border-(--border-default) p-3 ${dragging ? "bg-(--accent-primary-subtle)" : ""}`}>
     {typingText && <div role="status" aria-live="polite" className="mb-1.5 flex items-center gap-2 text-xs text-(--text-secondary)">
@@ -337,7 +342,7 @@ export function Composer({
     </div>}
     {attachmentsEnabled && activeAttachments.length > 0 && <ul aria-label="Archivos adjuntos pendientes" className="mb-2 flex flex-wrap gap-2">
       {activeAttachments.map((item) => (
-        <li key={item.id} className="flex items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--surface-sunken) px-2.5 py-1.5 text-xs">
+        <li key={item.id} className="flex items-center gap-2 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) px-2.5 py-1 text-xs">
           {item.mimeType.startsWith("image/") ? (
             <img src={item.previewUrl ?? ""} alt={`Vista previa de ${item.fileName}`} width={40} height={40}
               className="size-10 shrink-0 rounded-lg bg-(--surface-canvas) object-cover" />
@@ -348,22 +353,24 @@ export function Composer({
             <p className="max-w-36 truncate font-medium text-(--text-primary)">{item.fileName}</p>
             <p className="text-(--text-muted)">{formatAttachmentBytes(item.byteSize)}</p>
           </div>
-          <Button type="button" size="sm" variant="ghost" aria-label={`Quitar adjunto ${item.fileName}`}
-            className="min-h-8 px-2 text-xs" onPress={() => removeAttachment(item.id)}>Quitar</Button>
+          <Button type="button" size="sm" variant="ghost" isDisabled={attachmentsLocked}
+            aria-label={`Quitar adjunto ${item.fileName}`}
+            className="min-h-11 px-2.5 text-xs" onPress={() => removeAttachment(item.id)}>Quitar</Button>
         </li>
       ))}
     </ul>}
     {uploadProgress !== null && uploadProgress !== undefined && (
       <div role="progressbar" aria-label="Subiendo archivos adjuntos" aria-valuemin={0} aria-valuemax={100}
         aria-valuenow={Math.max(0, Math.min(100, Math.round(uploadProgress)))}
-        className="mb-2 rounded-xl border border-(--border-subtle) bg-(--surface-sunken) px-3 py-1.5 text-xs text-(--text-secondary)">
+        className="mb-2 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) px-3 py-1.5 text-xs text-(--text-secondary)">
         <span>{`Subiendo adjuntos… ${Math.max(0, Math.min(100, Math.round(uploadProgress)))}%`}</span>
       </div>
     )}
     {displayedError && <p role="alert" className="mb-2 flex flex-wrap items-center gap-2 rounded-xl bg-(--status-danger-bg) px-3 py-1.5 text-xs text-(--status-danger-text)">
       <span>{displayedError}</span>
       {!localError && attachmentError && onRetryAttachmentUpload && (
-        <Button type="button" size="sm" variant="ghost" className="min-h-8 text-xs" onPress={onRetryAttachmentUpload}>Reintentar subida</Button>
+        <Button type="button" size="sm" variant="ghost" className="min-h-11 text-xs"
+          onPress={() => { composer.current?.focus(); onRetryAttachmentUpload(); }}>Reintentar subida</Button>
       )}
     </p>}
     <form className="grid gap-2 sm:grid-cols-[1fr_auto] sm:items-end"
@@ -389,7 +396,7 @@ export function Composer({
           onChange={(event) => handleDraftChange(event.target.value)}
           onKeyDown={handleKeyDown}
           onPaste={(event) => {
-            const pasted = attachmentsEnabled ? Array.from(event.clipboardData?.files ?? []) : [];
+            const pasted = attachmentsEnabled && !attachmentsLocked ? Array.from(event.clipboardData?.files ?? []) : [];
             if (pasted.length > 0) {
               event.preventDefault();
               handleFiles(pasted);
@@ -405,7 +412,7 @@ export function Composer({
               handleFiles(Array.from(event.target.files ?? []));
               event.target.value = "";
             }} />
-          <Button type="button" variant="ghost" size="sm" aria-label="Adjuntar archivo"
+          <Button type="button" variant="ghost" size="sm" isDisabled={attachmentsLocked} aria-label="Adjuntar archivo"
             className={control} onPress={() => fileInput.current?.click()}>📎</Button>
         </>}
         <Button type="button" variant="ghost" size="sm" aria-label="Insertar emoji" aria-expanded={emojiOpen}

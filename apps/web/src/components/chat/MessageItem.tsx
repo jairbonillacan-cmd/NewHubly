@@ -4,7 +4,7 @@ import type { ChatMessage, ChatParticipant } from "@hubly/contracts";
 import { Button, EmojiPicker, Icon, TextArea } from "@hubly/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { ChatAvatar, personName, type ChatViewCommand } from "./MemberList";
-import { ChatAttachmentList, type ChatAttachmentItem } from "./ChatAttachmentView";
+import { ChatAttachmentList, ChatAttachmentSkeleton, type ChatAttachmentItem } from "./ChatAttachmentView";
 
 const control = "min-h-11";
 // Hora en la zona del navegador, como el resto de la app.
@@ -302,10 +302,12 @@ export function MessageItem({
           </mark>
         ) : seg.text)}
       </p>}
-      {entry.body !== null && ((signedAttachments?.length ?? 0) > 0 || (entry.attachments?.length ?? 0) > 0) && (
+      {entry.body !== null && (
         signedAttachments?.length
           ? <ChatAttachmentList attachments={signedAttachments} />
-          : <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>
+          : signedAttachments === undefined && entry.attachments?.length
+            ? <ChatAttachmentSkeleton items={entry.attachments} />
+            : null
       )}
       {localReactions.length > 0 && entry.body !== null && <div role="group" aria-label={`Reacciones del mensaje de ${name}`} className="mt-1.5 flex flex-wrap items-center gap-1.5">
         {localReactions.map(({ emoji, userIds }) => {

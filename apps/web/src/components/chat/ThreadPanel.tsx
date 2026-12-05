@@ -1,17 +1,17 @@
 "use client";
 
-import type { ChatParticipant } from "@hubly/contracts";
+import type { ChatMessageAttachment, ChatParticipant } from "@hubly/contracts";
 import { Button, TextArea } from "@hubly/ui";
 import React, { useEffect, useRef, useState } from "react";
 import { ChatAvatar, personName } from "./MemberList";
-import { ChatAttachmentList, type ChatAttachmentItem } from "./ChatAttachmentView";
+import { ChatAttachmentList, ChatAttachmentSkeleton, type ChatAttachmentItem } from "./ChatAttachmentView";
 import { formatMessageTime, type ChatMessageView } from "./MessageItem";
 
 const control = "min-h-11";
 /** Los metadatos del contrato se sustituyen por los adjuntos firmados que trae la vista (#259). */
 export type ThreadMessageView = Omit<ChatMessageView, "attachments"> & {
   attachments?: readonly ChatAttachmentItem[] | undefined;
-  loadingAttachments?: boolean | undefined;
+  pendingAttachments?: readonly ChatMessageAttachment[] | undefined;
 };
 
 export interface ThreadPanelProps {
@@ -120,8 +120,8 @@ export function ThreadPanel({
           {rootMessage.body !== null && (
             rootMessage.attachments?.length
               ? <ChatAttachmentList attachments={rootMessage.attachments} />
-              : rootMessage.loadingAttachments
-                ? <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>
+              : rootMessage.pendingAttachments?.length
+                ? <ChatAttachmentSkeleton items={rootMessage.pendingAttachments} />
                 : null
           )}
         </div>
@@ -141,8 +141,8 @@ export function ThreadPanel({
               {reply.body !== null && (
                 reply.attachments?.length
                   ? <ChatAttachmentList attachments={reply.attachments} />
-                  : reply.loadingAttachments
-                    ? <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>
+                  : reply.pendingAttachments?.length
+                    ? <ChatAttachmentSkeleton items={reply.pendingAttachments} />
                     : null
               )}
             </div>
