@@ -4,6 +4,7 @@ import type { ChatConversation, ChatMessage, ChatParticipant } from "@hubly/cont
 import { Button } from "@hubly/ui";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { personName, type ChatViewCommand } from "./MemberList";
+import type { ChatAttachmentItem } from "./ChatAttachmentView";
 import {
   MessageItem, jumpToQuotedMessage, messageMentionsViewer, type ChatMessageView, type ChatReactionSummary,
 } from "./MessageItem";
@@ -71,13 +72,14 @@ export function shouldGroupMessages(previous: GroupedFields | undefined, current
 
 export function MessageList({
   conversation, messages, people, userId, loading, hasOlder, loadingOlder, freshMessageIds,
-  highlightedMessageId, reactionsByMessage, reactionErrorsByMessage, unreadMentionMessageIds, now,
+  highlightedMessageId, reactionsByMessage, attachmentsByMessage, reactionErrorsByMessage, unreadMentionMessageIds, now,
   onOlder, onVisible, onMarkMentionsRead, onCommand, onReply, onOpenThread, onJumpToMessage, onToggleReaction,
 }: {
   conversation: ChatConversation; messages: readonly ChatMessageView[]; people: Map<string, ChatParticipant>; userId: string;
   loading: boolean; hasOlder: boolean; loadingOlder: boolean; freshMessageIds?: ReadonlySet<string> | undefined;
   highlightedMessageId?: string | null | undefined;
   reactionsByMessage?: Readonly<Record<string, readonly ChatReactionSummary[]>> | undefined;
+  attachmentsByMessage?: Readonly<Record<string, readonly ChatAttachmentItem[]>> | undefined;
   reactionErrorsByMessage?: Readonly<Record<string, string | null | undefined>> | undefined;
   unreadMentionMessageIds?: ReadonlySet<string> | undefined;
   now?: Date | undefined; onOlder: () => void; onVisible: (conversationId: string, number: number) => void;
@@ -95,6 +97,22 @@ export function MessageList({
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportedMentionIds = useRef<Set<string>>(new Set());
   const [localHighlightId, setLocalHighlightId] = useState<string | null>(null);
+  // Una sola barra de acciones abierta en la conversación (#264): la abre la última y se cierra por clic fuera.
+  const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (openActionsId === null) return;
+    // Fase de captura: corre antes de los listeners delegados de React en document (Next.js App Router)
+    // y recibe clics aunque un Button detenga la burbuja; la actualización funcional no pisa abrir otro mensaje (#264).
+    const close = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("li[data-message-id]")?.getAttribute("data-message-id") === openActionsId) return;
+      if (target?.closest('aside[aria-labelledby="chat-thread-title"]')) return;
+      setOpenActionsId((current) => (current === openActionsId ? null : current));
+    };
+    document.addEventListener("click", close, true);
+    return () => document.removeEventListener("click", close, true);
+  }, [openActionsId]);
 
   if (!loading && baselineMax.current === null) {
     baselineMax.current = messages.reduce((max, item) => Math.max(max, item.number), 0);
@@ -199,7 +217,10 @@ export function MessageList({
               writable={conversation.writable} canEdit={conversation.writable && isOwn}
               grouped={grouped} isNew={isNew} highlighted={activeHighlight === entry.id}
               quotedMessage={quoted} reactions={reactionsByMessage?.[entry.id] ?? entry.reactions}
+              signedAttachments={attachmentsByMessage?.[entry.id]}
               reactionError={reactionErrorsByMessage?.[entry.id]} now={now} onCommand={onCommand}
+              actionsOpen={openActionsId === entry.id}
+              onActionsOpenChange={(open) => setOpenActionsId((current) => (open ? entry.id : current === entry.id ? null : current))}
               onReply={onReply} onOpenThread={onOpenThread} onJumpToMessage={handleJump}
               onToggleReaction={onToggleReaction} />
           </React.Fragment>;

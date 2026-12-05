@@ -1,4 +1,6 @@
 import type { ChatConversation, ChatMessage, ChatParticipant } from "@hubly/contracts";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { EMOJI_CATEGORIES, EmojiPicker, EquipoDialog, filterEmojis } from "@hubly/ui";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -9,7 +11,9 @@ import {
   executeOptimisticReaction, formatReactorNames, jumpToQuotedMessage, type ChatMessageView, type ChatReactionSummary,
 } from "../src/components/chat/MessageItem";
 import { daySeparatorLabel, shouldGroupMessages } from "../src/components/chat/MessageList";
-import { ThreadPanel, trapTab } from "../src/components/chat/ThreadPanel";
+import { FOCUSABLE, ThreadPanel, isVisibleForFocus, trapTab } from "../src/components/chat/ThreadPanel";
+import { fetchChatAttachmentsByMessage } from "../src/components/chat/ChatAttachmentView";
+import { sendWithoutBodyNotice, setConversationUploadProgress } from "../src/components/chat/ChatScreen";
 import { agencyExportHref } from "../src/components/chat/transport";
 
 const channel: ChatConversation = {
@@ -315,7 +319,7 @@ describe("Revisión de Prisma del PR 261", () => {
           viewerId="actor" isOwn writable canEdit onCommand={vi.fn()} />
       </ul>,
     );
-    expect(html).toContain('aria-label="Acciones del mensaje de Tú" aria-expanded="false"');
+    expect(html).toContain('aria-label="Más acciones del mensaje de Tú" aria-expanded="false"');
     const toolbar = html.match(/<div role="toolbar"[^>]*>/)?.[0] ?? "";
     // Cerrada no se pinta (ni flota sobre el texto): solo se abre en línea, bajo el mensaje.
     expect(toolbar).toMatch(/class="[^"]*\bhidden\b/);
@@ -406,5 +410,188 @@ describe("Hilo como capa modal en pantallas estrechas", () => {
     trapTab(event, middle.container);
     expect(event.preventDefault).not.toHaveBeenCalled();
     expect(middle.focused).toEqual([]);
+  });
+});
+
+describe("Remates de interacción y foco del chat 2.0 (issue 264)", () => {
+  it("el botón «Acciones» se distingue de la barra, anuncia su estado y mide objetivo táctil de 40 px", () => {
+    const html = renderToStaticMarkup(
+      <ul><MessageItem entry={{ ...entry, body: "Propuesta lista" }} name="Ana" viewerId="actor" canEdit onCommand={vi.fn()} /></ul>,
+    );
+    expect(html).toContain('aria-label="Más acciones del mensaje de Ana" aria-expanded="false"');
+    expect(html).toContain('aria-label="Acciones del mensaje de Ana"');
+    const button = html.match(/<button[^>]*aria-label="Más acciones del mensaje de Ana"[^>]*>/)?.[0] ?? "";
+    expect(button).toMatch(/min-h-10/);
+  });
+
+  it("con la barra abierta el chevron gira y la barra se pinta expandida", () => {
+    const html = renderToStaticMarkup(
+      <ul><MessageItem entry={{ ...entry, body: "Hola" }} name="Ana" viewerId="actor" canEdit onCommand={vi.fn()}
+        actionsOpen onActionsOpenChange={() => {}} /></ul>,
+    );
+    expect(html).toMatch(/rotate-180/);
+    expect(html).toContain('data-actions-open="true"');
+  });
+
+  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón ni campos editables", () => {
+    const source = readFileSync(resolve(__dirname, "../src/components/chat/MessageItem.tsx"), "utf8");
+    expect(source).toMatch(/mode === null && entry\.body !== null && !inEditable && \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)/);
+    expect(source).toMatch(/\$\{pressing \? "select-none" : ""\}/);
+    expect(source).toMatch(/onContextMenu=\{\(event\) => \{[\s\S]*?!inEditable && \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\)[\s\S]*?event\.preventDefault\(\)/);
+    const listSource = readFileSync(resolve(__dirname, "../src/components/chat/MessageList.tsx"), "utf8");
+    expect(listSource).toContain('document.addEventListener("click", close, true)');
+    expect(listSource).toContain("setOpenActionsId((current) => (current === openActionsId ? null : current))");
+  });
+
+  it("cerrar la barra controlada oculta también el selector de emojis para no dejar dos barras abiertas", () => {
+    const html = renderToStaticMarkup(
+      <ul><MessageItem entry={{ ...entry, body: "Hola" }} name="Ana" viewerId="actor" canEdit onCommand={vi.fn()}
+        initialPickerOpen actionsOpen={false} onActionsOpenChange={() => {}} /></ul>,
+    );
+    expect(html).not.toContain('data-actions-open="true"');
+    expect(html).not.toContain('aria-label="Selector de emojis"');
+  });
+
+  it("la trampa de foco filtra lo invisible con checkVisibility o hidden/display/visibility en ancestros", () => {
+    const plain = { hasAttribute: () => false, hidden: false, focus: vi.fn() } as unknown as HTMLElement;
+    expect(isVisibleForFocus(plain)).toBe(true);
+    const hidden = {
+      hasAttribute: () => false, hidden: false, focus: vi.fn(),
+      ownerDocument: { defaultView: { getComputedStyle: () => ({ display: "block", visibility: "hidden" }) } },
+    } as unknown as HTMLElement;
+    expect(isVisibleForFocus(hidden)).toBe(false);
+    const displayNoneParent = {
+      hasAttribute: () => false, hidden: false, focus: vi.fn(),
+      parentElement: { hidden: false },
+      ownerDocument: { defaultView: { getComputedStyle: (node: unknown) => ({ display: node === displayNoneParent ? "block" : "none", visibility: "visible" }) } },
+    } as unknown as HTMLElement;
+    expect(isVisibleForFocus(displayNoneParent)).toBe(false);
+    const attrHidden = { hasAttribute: () => false, hidden: true, focus: vi.fn() } as unknown as HTMLElement;
+    expect(isVisibleForFocus(attrHidden)).toBe(false);
+    const checked = { hasAttribute: () => false, focus: vi.fn(), checkVisibility: () => false } as unknown as HTMLElement;
+    expect(isVisibleForFocus(checked)).toBe(false);
+  });
+
+  it("el selector de foco suma summary y contenteditable y excluye tabindex -1 en todas las ramas", () => {
+    expect(FOCUSABLE).toContain('summary:not([disabled]):not([tabindex="-1"])');
+    expect(FOCUSABLE).toContain('[contenteditable]:not([contenteditable="false"]):not([tabindex="-1"])');
+    for (const branch of FOCUSABLE.split(",").map((part) => part.trim())) {
+      expect(branch).toContain(':not([tabindex="-1"])');
+    }
+  });
+
+  it("el hilo a pantalla completa fija el alto del visor real y congela el fondo", () => {
+    const source = readFileSync(resolve(__dirname, "../src/components/chat/ThreadPanel.tsx"), "utf8");
+    expect(source).toContain("--visual-viewport-height");
+    expect(source).toMatch(/document\.body\.style\.overflow = "hidden"/);
+    // Al cambiar de hilo sin cerrar el anterior, el foco no vuelve al mensaje equivocado.
+    expect(source).toMatch(/panelElement\.contains\(document\.activeElement\)/);
+  });
+});
+
+describe("Adjuntos visibles en los mensajes (issue 259)", () => {
+  const msgWithAttachments: ChatMessage = {
+    ...entry, id: "m-att", body: "Los planos del cliente", number: 3, change: 3,
+    attachments: [{ id: "att-1", fileName: "planos.png", mimeType: "image/png", byteSize: 2048, width: 320, height: 240 }],
+  };
+  const signed = [{
+    id: "att-1", messageId: "m-att", fileName: "planos.png", mimeType: "image/png", byteSize: 2048,
+    width: 320, height: 240, url: "https://storage.test/planos.png", downloadUrl: "https://storage.test/planos.png?download=1",
+  }];
+
+  it("muestra el adjunto firmado bajo el mensaje, con descarga", () => {
+    const html = renderToStaticMarkup(
+      <ChatView {...props} messages={[msgWithAttachments]} attachmentsByMessage={{ "m-att": signed }} />,
+    );
+    expect(html).toContain('data-attachment-kind="image"');
+    expect(html).toContain('src="https://storage.test/planos.png"');
+    expect(html).toContain("Descargar planos.png");
+  });
+
+  it("con metadatos sin firmar muestra el aviso de carga y no pinta imágenes vacías", () => {
+    const html = renderToStaticMarkup(<ChatView {...props} messages={[msgWithAttachments]} />);
+    expect(html).toContain("Cargando adjuntos…");
+    expect(html).not.toContain("data-attachment-kind");
+    expect(html).not.toContain('src=""');
+  });
+
+  it("el hilo recibe los adjuntos firmados de la raíz y de las respuestas, y avisa mientras cargan", () => {
+    const root = { ...msgWithAttachments, threadReplyCount: 1, threadLastReplyAt: null };
+    const reply = { ...msgWithAttachments, id: "m-reply", threadRootId: "m-att", number: 4, change: 4 };
+    const html = renderToStaticMarkup(
+      <ChatView {...props} messages={[root, reply]} activeThreadRootId="m-att"
+        attachmentsByMessage={{ "m-att": signed, "m-reply": signed }} />,
+    );
+    // Uno en el mensaje principal del hilo y otro en la respuesta, además del historial.
+    expect(html.match(/data-attachment-kind="image"/g)?.length ?? 0).toBeGreaterThanOrEqual(2);
+
+    const loadingHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[root, reply]} activeThreadRootId="m-att" />,
+    );
+    expect(loadingHtml.match(/Cargando adjuntos…/g)?.length ?? 0).toBeGreaterThanOrEqual(3);
+  });
+
+  it("pide las URLs firmadas de varios mensajes en una sola petición y traduce el error", async () => {
+    const urls: string[] = [];
+    const fetchMock = vi.fn(async (input: string | URL | Request) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("conversationId=falla")) {
+        return { ok: false, json: async () => ({ error: "Chat no disponible." }) };
+      }
+      return { ok: true, json: async () => ({ attachmentsByMessage: { "m-1": [{ id: "att-1", fileName: "f.png", mimeType: "image/png", byteSize: 10 }] } }) };
+    });
+    const byMessage = await fetchChatAttachmentsByMessage({
+      workspaceId: "ws-1", conversationId: "conv-1", messageIds: ["m-1", "m-2"],
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    });
+    expect(urls).toHaveLength(1);
+    expect(urls[0]).toContain("/api/chat/attachments?");
+    expect(urls[0]).toContain("messageIds=m-1%2Cm-2");
+    expect(byMessage["m-1"]).toHaveLength(1);
+    await expect(fetchChatAttachmentsByMessage({
+      workspaceId: "ws-1", conversationId: "falla", messageIds: ["m-1"], fetchImpl: fetchMock as unknown as typeof fetch,
+    })).rejects.toThrow("Chat no disponible.");
+  });
+
+  it("muestra de inmediato los adjuntos recién subidos, detiene el esqueleto si se resolvió vacío y oculta si el mensaje se retiró", () => {
+    const justSent: ChatMessage = { ...entry, id: "m-fresh", body: "Recién subido", number: 5, change: 5, attachments: [] };
+    const html = renderToStaticMarkup(
+      <ChatView {...props} messages={[justSent]} attachmentsByMessage={{ "m-fresh": signed }} />,
+    );
+    expect(html).toContain('data-attachment-kind="image"');
+    expect(html).toContain("Descargar planos.png");
+    expect(html).toContain("bg-(--surface-subtle)");
+    expect(html).not.toContain("bg-(--surface-sunken)");
+    expect(html).toContain("min-h-11");
+
+    // Si la firma terminó con [] (objeto purgado en carrera), no se queda en «Cargando adjuntos…» indefinidamente.
+    const emptyResolvedHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[msgWithAttachments]} attachmentsByMessage={{ "m-att": [] }} />,
+    );
+    expect(emptyResolvedHtml).not.toContain("Cargando adjuntos…");
+    expect(emptyResolvedHtml).not.toContain("data-attachment-skeleton");
+
+    const retired: ChatMessage = { ...msgWithAttachments, body: null };
+    const retiredHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[retired]} attachmentsByMessage={{ "m-att": signed }} />,
+    );
+    expect(retiredHtml).not.toContain("data-attachment-kind");
+    expect(retiredHtml).not.toContain("Cargando adjuntos…");
+  });
+
+  it("el progreso de subida se aísla por conversación para no bloquear otra al cambiar", () => {
+    const started = setConversationUploadProgress({}, "conv-a", 0);
+    expect(started["conv-a"]).toBe(0);
+    expect(started["conv-b"]).toBeUndefined();
+    const updated = setConversationUploadProgress(started, "conv-a", 65);
+    expect(updated["conv-a"]).toBe(65);
+    const cleared = setConversationUploadProgress(updated, "conv-a", null);
+    expect(cleared).toEqual({});
+  });
+
+  it("sin texto, el aviso explica que los adjuntos necesitan un mensaje", () => {
+    expect(sendWithoutBodyNotice(2)).toBe("Escribe un mensaje para enviar los archivos adjuntos.");
+    expect(sendWithoutBodyNotice(0)).toBeNull();
   });
 });
