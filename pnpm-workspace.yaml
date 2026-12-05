@@ -4,5 +4,7 @@ packages:
 allowBuilds:
   esbuild: false
 overrides:
-  glob: "14.0.2"
-  minimatch: "11.0.3"
+  glob: "14.0.7"
+  minimatch: "11.0.10"
+  cross-spawn: "7.1.2"
+  ws: "8.23.1"
