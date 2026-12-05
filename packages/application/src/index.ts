@@ -88,7 +88,9 @@ export class InMemoryAgencyWorkspaceRepository implements AgencyWorkspaceReposit
   async saveInvitation(inv: WorkspaceInvitationEntity) { this.invitations.set(inv.id, inv); }
 }
 
-const KNOWN_ROLES: readonly string[] = ['owner', 'admin', 'editor', 'viewer'] satisfies WorkspaceRole[];
+// Record exhaustivo: un rol nuevo en WorkspaceRole no compila hasta que se añada aquí (revisión de #311).
+const ROLE_SET: Record<WorkspaceRole, true> = { owner: true, admin: true, editor: true, viewer: true };
+const KNOWN_ROLES: readonly string[] = Object.keys(ROLE_SET);
 /** Falla cerrado: sin un rol conocido no hay permisos (antes se suponía `owner`). */
 const roleOf = (ctx: AppContext): WorkspaceRole => {
   if (!KNOWN_ROLES.includes(ctx.role)) throw new ForbiddenWorkspaceActionError('Falta el rol de la persona en el espacio');
