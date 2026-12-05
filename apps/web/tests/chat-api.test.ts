@@ -41,6 +41,17 @@ describe("API privada de chat", () => {
     });
     expect((await POST(request)).status).toBe(200);
     expect(send).toHaveBeenCalledWith(command);
+
+    const proxied = new Request("http://127.0.0.1:3100/api/chat", {
+      method: "POST", body: JSON.stringify(command),
+      headers: {
+        origin: "https://hubly.mx",
+        host: "hubly.mx",
+        "x-forwarded-proto": "https, http",
+        "content-type": "APPLICATION/JSON; charset=utf-8",
+      },
+    });
+    expect((await POST(proxied)).status).toBe(200);
   });
 
   it("distingue sesión caducada y falta de acceso sin exponer el recurso", async () => {
@@ -60,12 +71,31 @@ describe("API privada de chat", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual(value);
     expect(sync).toHaveBeenCalledWith(workspaceId, conversationId, 5);
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: true });
+  });
+
+  it("solo el sondeo y las lecturas usan la validación ligera; exportar y escribir no (issue 312)", async () => {
+    const exportAgency = vi.fn().mockResolvedValue([]);
+    const send = vi.fn().mockResolvedValue({ conversationId });
+    const history = vi.fn().mockResolvedValue({ conversation: null, messages: [], before: null });
+    const directory = vi.fn().mockResolvedValue([]);
+    vi.mocked(signCoworkerAvatars).mockResolvedValue(new Map());
+    vi.mocked(getChatService).mockResolvedValue({ exportAgency, command: send, history, directory } as unknown as Awaited<ReturnType<typeof getChatService>>);
+    for (const query of [`op=history&conversationId=${conversationId}`, "op=directory"]) {
+      await GET(makeGet(query));
+      expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: true });
+    }
+    await GET(makeGet("op=export&format=json"));
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: false });
+    await POST(makePost(command));
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId);
   });
 
   it("conserva la clave de reintento, sanitiza los errores y sirve exportaciones del owner como descargas", async () => {
     const send = vi.fn().mockRejectedValueOnce({ cause: { code: "P0429" } });
     const exportAgency = vi.fn().mockResolvedValue([sampleMessage]);
-    vi.mocked(getChatService).mockResolvedValue({ command: send, exportAgency } as unknown as Awaited<ReturnType<typeof getChatService>>);
+    const list = vi.fn().mockResolvedValue([]);
+    vi.mocked(getChatService).mockResolvedValue({ command: send, exportAgency, list } as unknown as Awaited<ReturnType<typeof getChatService>>);
     expect((await POST(makePost(command))).status).toBe(429);
     expect(send).toHaveBeenCalledWith(command);
 
@@ -81,6 +111,38 @@ describe("API privada de chat", () => {
 
     exportAgency.mockRejectedValueOnce(new ChatAccessError());
     expect((await GET(makeGet("op=export&format=json"))).status).toBe(404);
+  });
+
+  it("rotula el Markdown exportado con el canal o «Mensaje directo» y deja el id si la conversación no se conoce (issue 305)",async () => {
+    const direct = randomUUID();
+    const unknown = randomUUID();
+    const conversation = { peerId: null, archived: false, writable: true, unread: false, changeCursor: 0 };
+    const exportAgency = vi.fn().mockResolvedValue([
+      sampleMessage,
+      { ...sampleMessage, id: randomUUID(), conversationId: direct, body: "Directo" },
+      { ...sampleMessage, id: randomUUID(), conversationId: unknown, body: "Huérfano" },
+    ]);
+    const list = vi.fn().mockResolvedValue([
+      { ...conversation, id: conversationId, kind: "channel", slug: "campanas" },
+      { ...conversation, id: direct, kind: "direct", slug: null, peerId: randomUUID() },
+    ]);
+    vi.mocked(getChatService).mockResolvedValue({ exportAgency, list } as unknown as Awaited<ReturnType<typeof getChatService>>);
+    const text = await (await GET(makeGet("op=export&format=md"))).text();
+    expect(text).toContain("## 2026-11-05T18:00:00.000Z · #campanas");
+    expect(text).toContain("## 2026-11-05T18:00:00.000Z · Mensaje directo");
+    expect(text).toContain(`## 2026-11-05T18:00:00.000Z · ${unknown}`);
+    expect(text).not.toContain(`· ${conversationId}`);
+    expect(list).toHaveBeenCalledWith(workspaceId);
+
+    list.mockClear();
+    await GET(makeGet("op=export&format=json"));
+    expect(list).not.toHaveBeenCalled();
+
+    // Si la lista falla, la descarga sigue y cae al id.
+    list.mockRejectedValueOnce(new Error("fallo transitorio"));
+    const fallback = await GET(makeGet("op=export&format=md"));
+    expect(fallback.status).toBe(200);
+    expect(await fallback.text()).toContain(`## 2026-11-05T18:00:00.000Z · ${conversationId}`);
   });
 
   it("firma solo los avatares de compañeros con foto en el directorio", async () => {
