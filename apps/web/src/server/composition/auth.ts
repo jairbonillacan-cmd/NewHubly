@@ -106,6 +106,20 @@ export class SessionExpiredError extends Error {
 }
 export const isSessionExpiredError = (err: unknown): boolean => err instanceof SessionExpiredError || (err instanceof Error && err.message === "Sesión caducada");
 
+/**
+ * Identidad para lecturas frecuentes (sondeo del chat, issue 312): verifica la firma del JWT con `getClaims()`, en local
+ * si el proyecto usa claves asimétricas. A diferencia de `getUser()`, un token revocado vale hasta su `exp`; por eso
+ * las mutaciones, las páginas y las exportaciones siguen usando `getVerifiedServerSession`.
+ */
+export async function getVerifiedServerClaims(): Promise<{ claims: UserClaims }> {
+  const client = await createSupabaseServerClient();
+  // getClaims solo envuelve los AuthError: un JWT manipulado (alg o payload inválidos) lanza otros errores y sería un 500.
+  const { data, error } = await client.auth.getClaims().catch(() => ({ data: null, error: new SessionExpiredError() }));
+  const sub = data?.claims?.sub;
+  if (error || typeof sub !== "string" || !sub || data?.claims?.role !== "authenticated") throw new SessionExpiredError();
+  return { claims: { sub, role: "authenticated" } };
+}
+
 export async function getVerifiedServerSession(): Promise<{ claims: UserClaims; email: string | null; displayName: string | null }> {
   const { data, error } = await (await createSupabaseServerClient()).auth.getUser();
   if (error || !data?.user?.id) throw new SessionExpiredError();

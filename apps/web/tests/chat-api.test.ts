@@ -71,6 +71,24 @@ describe("API privada de chat", () => {
     expect(response.headers.get("cache-control")).toBe("private, no-store");
     expect(await response.json()).toEqual(value);
     expect(sync).toHaveBeenCalledWith(workspaceId, conversationId, 5);
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: true });
+  });
+
+  it("solo el sondeo y las lecturas usan la validación ligera; exportar y escribir no (issue 312)", async () => {
+    const exportAgency = vi.fn().mockResolvedValue([]);
+    const send = vi.fn().mockResolvedValue({ conversationId });
+    const history = vi.fn().mockResolvedValue({ conversation: null, messages: [], before: null });
+    const directory = vi.fn().mockResolvedValue([]);
+    vi.mocked(signCoworkerAvatars).mockResolvedValue(new Map());
+    vi.mocked(getChatService).mockResolvedValue({ exportAgency, command: send, history, directory } as unknown as Awaited<ReturnType<typeof getChatService>>);
+    for (const query of [`op=history&conversationId=${conversationId}`, "op=directory"]) {
+      await GET(makeGet(query));
+      expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: true });
+    }
+    await GET(makeGet("op=export&format=json"));
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId, { readOnly: false });
+    await POST(makePost(command));
+    expect(getChatService).toHaveBeenLastCalledWith(workspaceId);
   });
 
   it("conserva la clave de reintento, sanitiza los errores y sirve exportaciones del owner como descargas", async () => {

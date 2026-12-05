@@ -15,6 +15,7 @@ import {
   GENERIC_MAGIC_LINK_MESSAGE, createHttpOnlyCookieMethods, enforceHttpOnlyCookieOptions, getVerifiedServerSession,
   resolveSiteUrl, resolveSupabaseConfig, setSupabaseServerClientFactoryForTests, setWorkspaceDbForTests,
 } from "../src/server/composition";
+import { SessionExpiredError, getVerifiedServerClaims } from "../src/server/composition/auth";
 
 type LoginNode = React.ReactElement<Record<string, unknown>>;
 
@@ -82,6 +83,30 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("getVerifiedServerClaims valida con getClaims, sin getUser, y rechaza tokens sin sujeto, anónimos o con error (issue 312)", async () => {
+    const getUser = vi.fn();
+    const getClaims = vi.fn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser, getClaims } }) as any);
+    getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-a", role: "authenticated" } }, error: null });
+    await expect(getVerifiedServerClaims()).resolves.toEqual({ claims: { sub: "user-a", role: "authenticated" } });
+    for (const result of [
+      { data: null, error: new Error("firma inválida") },
+      { data: { claims: { role: "authenticated" } }, error: null },
+      { data: { claims: { sub: "", role: "authenticated" } }, error: null },
+      { data: { claims: { sub: "user-a", role: "anon" } }, error: null },
+    ]) {
+      getClaims.mockResolvedValueOnce(result);
+      await expect(getVerifiedServerClaims()).rejects.toThrow("Sesión caducada");
+    }
+    // Un JWT manipulado hace que getClaims lance errores que no son AuthError: deben ser 401, no 500.
+    for (const thrown of [new Error("Invalid alg claim"), new SyntaxError("payload")]) {
+      getClaims.mockRejectedValueOnce(thrown);
+      await expect(getVerifiedServerClaims()).rejects.toBeInstanceOf(SessionExpiredError);
+    }
+    expect(getUser).not.toHaveBeenCalled();
   });
 
   it("Server Actions exigen sesión verificada ('Sesión caducada') y bloquean acceso cruzado al espacio o datos de otro usuario", async () => {
