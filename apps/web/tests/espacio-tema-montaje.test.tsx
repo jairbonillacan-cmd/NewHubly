@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+// Precalentar la transformación de @hubly/ui fuera de los it() evita timeouts bajo carga paralela; beforeEach sigue aislando con vi.resetModules().
+import "@hubly/ui";
 import type { EspacioHoyProps } from "@hubly/ui";
 import React, { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -55,6 +57,7 @@ describe("Montar EspacioHoy en modo estricto no guarda el tema (issues 265 y 267
     localStorage.setItem("hubly-theme", "dark");
     const onThemeChange = vi.fn();
     await mount({ onThemeChange });
+    expect(document.documentElement.getAttribute("data-theme")).toBe("dark");
     expect(onThemeChange).not.toHaveBeenCalled();
   });
 
