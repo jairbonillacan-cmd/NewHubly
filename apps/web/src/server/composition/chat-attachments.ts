@@ -144,8 +144,10 @@ export function sanitizeChatAttachment(input: Uint8Array, rawName = "adjunto"): 
   return { bytes, mimeType, fileName, byteSize: bytes.length, width: null, height: null };
 }
 
-async function signAttachmentObject(objectPath: string, fileName: string): Promise<{ url: string; downloadUrl: string } | null> {
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
+type StorageBucket = ReturnType<Awaited<ReturnType<typeof createSupabaseServerClient>>["storage"]["from"]>;
+
+async function signAttachmentObject(objectPath: string, fileName: string, existingBucket?: StorageBucket): Promise<{ url: string; downloadUrl: string } | null> {
+  const bucket = existingBucket ?? (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
   const [viewRes, dlRes] = await Promise.all([
     bucket.createSignedUrl(objectPath, CHAT_ATTACHMENT_SIGNED_URL_SECONDS),
     bucket.createSignedUrl(objectPath, CHAT_ATTACHMENT_SIGNED_URL_SECONDS, { download: fileName }),
@@ -252,8 +254,30 @@ export async function commitChatAttachmentUploads(params: {
     throw error;
   }
   // Registro correcto: la copia sin sanear se borra por la API de Storage (la política permite borrar la
-  // cuarentena de un adjunto ya registrado). Si falla, no se pierde el adjunto; queda para limpieza posterior.
-  await bucket.remove(quarantinePaths).catch(() => undefined);
+  // cuarentena de un adjunto ya registrado). Storage resuelve con { error } o filtra objetos silenciosamente
+  // en { data } si la política no los borra: ambos casos se registran; el adjunto ya está a salvo (#260).
+  await bucket.remove(quarantinePaths).then(
+    (result: { data?: Array<{ name?: string }> | null; error?: { message?: string } | null }) => {
+      if (result?.error) {
+        console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
+          message: result.error.message ?? "Storage no borró la cuarentena", paths: quarantinePaths.length,
+        });
+        return;
+      }
+      const removed = new Set((result?.data ?? []).map((o) => o.name));
+      const pending = quarantinePaths.filter((p) => !removed.has(p));
+      if (pending.length > 0) {
+        console.error("[chat-attachments] cuarentena no borrada por completo tras registrar", {
+          pending: pending.length, paths: quarantinePaths.length,
+        });
+      }
+    },
+    (error: unknown) => {
+      console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
+        name: (error as Error | null)?.name, paths: quarantinePaths.length,
+      });
+    },
+  );
   const results: SignedChatAttachment[] = [];
   for (const item of prepared) {
     const signed = await signAttachmentObject(item.finalPath, item.fileName);
@@ -290,6 +314,53 @@ export async function purgeMessageAttachmentsFromStorage(workspaceId: string, co
   const removed = new Set((data ?? []).map((o: { name?: string }) => o.name));
   if (required.some((p) => !removed.has(p))) throw new ChatAttachmentPurgeError();
   return paths;
+}
+
+export const CHAT_ATTACHMENTS_BATCH_MAX = 50;
+
+/**
+ * URLs firmadas de los adjuntos de varios mensajes de una conversación en una sola consulta (#259):
+ * evita una petición por mensaje al pintar el historial. La política `chat_attachments_read` limita
+ * la lectura a los mensajes que la sesión puede ver y no están retirados.
+ */
+export async function listSignedChatAttachmentsForMessages(params: {
+  workspaceId: string; conversationId: string; messageIds: readonly string[];
+}): Promise<Record<string, SignedChatAttachment[]>> {
+  const { workspaceId, conversationId, messageIds } = params;
+  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  const ids = [...new Set(messageIds)];
+  if (ids.length === 0 || ids.length > CHAT_ATTACHMENTS_BATCH_MAX || ids.some((id) => !UUID_RE.test(id))) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  const { claims } = await getVerifiedServerSession();
+  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
+  // Los UUID ya vienen validados con UUID_RE; el literal de arreglo de Postgres es seguro, como en command().
+  const messageIdsLiteral = `{${ids.join(",")}}`;
+  const rows = await withUserContext(claims, async (tx) => {
+    // Autorización explícita sobre la conversación antes de leer adjuntos (evita 200 {} ante terceros y oráculos).
+    const [conversation] = await tx.execute<{ id: string }>(sql`
+      select id from private.chat_conversations
+      where workspace_id = ${workspaceId}::uuid and id = ${conversationId}::uuid
+    `);
+    if (!conversation) throw new ChatAccessError();
+    return tx.execute<{ message_id: string; id: string; object_path: string; file_name: string; mime_type: ChatAttachmentMimeType; byte_size: number; width: number | null; height: number | null }>(sql`
+      select a.message_id, a.id, a.object_path, a.file_name, a.mime_type, a.byte_size, a.width, a.height
+      from private.chat_attachments a
+      where a.workspace_id = ${workspaceId}::uuid and a.conversation_id = ${conversationId}::uuid
+        and a.message_id = any(${messageIdsLiteral}::uuid[])
+      order by a.created_at, a.id
+    `);
+  });
+  const out: Record<string, SignedChatAttachment[]> = {};
+  if (rows.length === 0) return out;
+  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
+  const signedRows = await Promise.all([...rows].map(async (r) => ({ row: r, signed: await signAttachmentObject(r.object_path, r.file_name, bucket) })));
+  for (const { row: r, signed } of signedRows) {
+    // Si un objeto individual ya fue purgado durante una carrera de retiro, se omite sin tumbar el resto del lote.
+    if (!signed) continue;
+    (out[r.message_id] ??= []).push({ id: r.id, messageId: r.message_id, fileName: r.file_name, mimeType: r.mime_type, byteSize: r.byte_size, width: r.width, height: r.height, ...signed });
+  }
+  return out;
 }
 
 export async function listSignedChatMessageAttachments(params: { workspaceId: string; conversationId: string; messageId: string }): Promise<SignedChatAttachment[]> {

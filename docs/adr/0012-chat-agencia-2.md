@@ -68,6 +68,10 @@ Las menciones se resuelven íntegramente dentro de la aplicación (sin push exte
 - **Borrado por la API de Storage:** nunca se borran filas de `storage.objects` por SQL, porque eso deja el archivo físico huérfano. Al retirar un mensaje, la ruta del chat borra sus archivos con `bucket.remove` **antes** de retirarlo; si la purga falla, el mensaje no se retira y se devuelve un error. Puede purgar exactamente quien puede retirar el mensaje: su autor, con rol de escritura y en una conversación que se puede escribir. Mientras no exista moderación, un `owner`/`admin` no borra adjuntos ajenos. La purga se puede repetir: un adjunto que ya no está en Storage cuenta como borrado. El disparador SQL queda como red de seguridad y solo borra las filas de catálogo y reservas.
 - **PDF rechazados:** se admiten enlaces normales (`/URI`). Se rechazan, también ocultos con escapes `#xx`, los PDF con acciones automáticas o scripts (`/JavaScript`, `/JS`, `/Launch`, `/OpenAction`, `/AA`, `/SubmitForm`, `/ImportData`, `/GoToR`, `/GoToE`), archivos o medios incrustados (`/EmbeddedFile(s)`, `/RichMedia`), formularios XFA y flujos de objetos comprimidos (`/ObjStm`, que no podemos revisar). Esto incluye muchos PDF exportados desde procesadores de texto; el mensaje de error pide exportarlo de nuevo como PDF sencillo.
 - **Riesgo aceptado:** las URL firmadas ya emitidas siguen válidas hasta 1 hora aunque a la persona le bajen el rol o salga de la agencia, porque Storage no las revoca. Las URL nuevas sí respetan los permisos vigentes.
+- **Riesgo propuesto, pendiente de que el dueño lo acepte en #312:**
+  - Las lecturas del sondeo (`sync`, `history`, `directory`) validan la sesión con `getClaims()` (firma del JWT) y no con `getUser()`. Por eso un access token revocado, por cierre de sesión global o cuenta borrada, puede seguir *leyendo* el chat hasta su `exp`, que por defecto es 1 hora.
+  - La membresía y el rol se releen en cada petición, así que retirar o degradar a alguien surte efecto al momento.
+  - Escribir, exportar, las páginas y las Server Actions siguen usando `getUser()`.
 
 ### 6. Exportación exclusiva del propietario (`owner`)
 

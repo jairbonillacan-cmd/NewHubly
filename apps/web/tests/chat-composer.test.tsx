@@ -288,6 +288,28 @@ describe("Adjuntos ocultos mientras los mensajes no los muestran (Constitución:
     expect(html).not.toContain("foto.png");
     expect(html).toMatch(/<button[^>]*type="submit"[^>]*disabled/);
   });
+
+  it("con adjuntos activos y error de subida ofrece reintentar la subida con objetivo de 44 px y bloquea controles al subir (issue 259)", () => {
+    const html = renderToStaticMarkup(
+      <Composer writable loading={false} draft="" sending={false} failedSend={false}
+        attachmentError="El mensaje se envió, pero ocurrió un error con los adjuntos." onRetryAttachmentUpload={() => {}}
+        onDraft={vi.fn()} onSend={vi.fn()} />,
+    );
+    expect(html).toContain("El mensaje se envió, pero ocurrió un error con los adjuntos.");
+    expect(html).toContain("Reintentar subida");
+    expect(html).toContain("min-h-11");
+
+    const uploadingHtml = renderToStaticMarkup(
+      <Composer writable loading={false} draft="" sending uploadProgress={45} failedSend={false}
+        attachments={[{ id: "d1", file: new File([new Uint8Array([1])], "doc.pdf", { type: "application/pdf" }), fileName: "doc.pdf", mimeType: "application/pdf", byteSize: 1024 }]}
+        onDraft={vi.fn()} onSend={vi.fn()} />,
+    );
+    expect(uploadingHtml).toContain("Subiendo adjuntos… 45%");
+    expect(uploadingHtml).toContain("bg-(--surface-subtle)");
+    expect(uploadingHtml).not.toContain("bg-(--surface-sunken)");
+    expect(uploadingHtml).toMatch(/aria-label="Quitar adjunto doc\.pdf"[^>]*disabled|disabled[^>]*aria-label="Quitar adjunto doc\.pdf"/);
+    expect(uploadingHtml).toMatch(/aria-label="Adjuntar archivo"[^>]*disabled|disabled[^>]*aria-label="Adjuntar archivo"/);
+  });
 });
 
 describe("Menciones guardadas con el borrador de ChatScreen (issue 207)", () => {
