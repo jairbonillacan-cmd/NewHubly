@@ -1,12 +1,13 @@
 import { ChatAccessError } from "@hubly/application";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SessionExpiredError, getVerifiedServerSession } from "../src/server/composition/auth";
+import { SessionExpiredError, getVerifiedServerClaims, getVerifiedServerSession } from "../src/server/composition/auth";
 import { getChatService, isChatEnabled } from "../src/server/composition/chat";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../src/server/composition/auth", async (original) => ({
   ...await original<typeof import("../src/server/composition/auth")>(),
   getVerifiedServerSession: vi.fn(),
+  getVerifiedServerClaims: vi.fn(),
 }));
 // Sustituto sin importar @hubly/db: las pruebas de web no pueden depender de infraestructura (ADR 0002).
 const { listUserWorkspaces } = vi.hoisted(() => ({ listUserWorkspaces: vi.fn() }));
@@ -51,6 +52,23 @@ describe("Composición autenticada del chat", () => {
     await expect(getChatService(personal)).rejects.toBeInstanceOf(ChatAccessError);
     listUserWorkspaces.mockResolvedValue([]);
     await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
+  });
+
+  it("las lecturas validan con getClaims y lo demás con getUser, y ambas exigen sesión (issue 312)", async () => {
+    vi.mocked(getVerifiedServerClaims).mockResolvedValue({ claims: session.claims });
+    await getChatService(agency, { readOnly: true });
+    expect(getVerifiedServerClaims).toHaveBeenCalledTimes(1);
+    expect(getVerifiedServerSession).not.toHaveBeenCalled();
+
+    vi.mocked(getVerifiedServerSession).mockResolvedValue(session);
+    await getChatService(agency);
+    expect(getVerifiedServerSession).toHaveBeenCalledTimes(1);
+    expect(getVerifiedServerClaims).toHaveBeenCalledTimes(1);
+
+    listUserWorkspaces.mockClear();
+    vi.mocked(getVerifiedServerClaims).mockRejectedValue(new SessionExpiredError());
+    await expect(getChatService(agency, { readOnly: true })).rejects.toBeInstanceOf(SessionExpiredError);
+    expect(listUserWorkspaces).not.toHaveBeenCalled();
   });
 
   it("compone el servicio con el rol que viene de la membresía", async () => {
