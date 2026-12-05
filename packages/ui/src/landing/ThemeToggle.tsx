@@ -19,6 +19,8 @@ const systemTheme = (): HublyTheme => {
   return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
 };
 
+const isThemePreference = (value: unknown): value is HublyThemePreference => value === "light" || value === "dark" || value === "system";
+
 const storedPreference = (): HublyThemePreference => {
   if (typeof window === "undefined") return "light";
   try {
@@ -54,6 +56,12 @@ function ensureInitialized(): void {
     apply("system");
     notify();
   });
+  // Otra pestaña eligió tema (issue 271): se aplica aquí también, sin volver a guardarlo en la cuenta, que ya lo guardó la otra.
+  window.addEventListener?.("storage", (event) => {
+    if (event.key !== THEME_STORAGE_KEY || !isThemePreference(event.newValue) || event.newValue === preference) return;
+    apply(event.newValue);
+    notify();
+  });
 }
 
 function subscribe(listener: () => void): () => void {
@@ -62,8 +70,13 @@ function subscribe(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-/** Cambia el tema y lo guarda para esta persona en el navegador; «system» sigue al sistema operativo. */
-export function setThemePreference(next: HublyThemePreference): void {
+/** Avisa cuando cambia el tema que se ve, venga de donde venga; es la misma suscripción que usan los hooks del tema. */
+export const subscribeToTheme = subscribe;
+
+/** Quienes guardan el tema en la cuenta: solo se enteran de lo que elige la persona, nunca de la carga ni de la hidratación. */
+const choiceListeners = new Set<(next: HublyThemePreference) => void>();
+
+function storeAndApply(next: HublyThemePreference): void {
   ensureInitialized();
   if (typeof window !== "undefined") {
     try { window.localStorage.setItem(THEME_STORAGE_KEY, next); } catch { /* sin almacenamiento: solo esta visita */ }
@@ -72,29 +85,23 @@ export function setThemePreference(next: HublyThemePreference): void {
   notify();
 }
 
-/**
- * Aplica la preferencia que llega del servidor. Hace lo mismo que setThemePreference; el nombre aclara la intención:
- * quien la llama (EspacioHoy) recuerda este valor como ya guardado y no lo vuelve a enviar a la cuenta.
- */
-export const hydrateThemePreference = setThemePreference;
+/** La persona elige un tema; se guarda en el navegador y se avisa para guardarlo en su cuenta. «system» sigue al sistema operativo. */
+export function setThemePreference(next: HublyThemePreference): void {
+  ensureInitialized();
+  const changed = next !== preference;
+  storeAndApply(next);
+  if (changed) choiceListeners.forEach((listener) => listener(next));
+}
 
-/**
- * Decide si un cambio de preferencia hay que guardarlo en la cuenta. El primer valor que se observa (el del navegador
- * antes de hidratar) y la preferencia que llegó del servidor nunca se reenvían; solo los cambios posteriores (issue 105).
- */
-export function createThemePersistenceTracker(initial: HublyThemePreference | null) {
-  let last = initial;
-  let first = true;
-  return (current: HublyThemePreference): boolean => {
-    if (first) {
-      first = false;
-      if (last === null) last = current;
-      return false;
-    }
-    if (current === last) return false;
-    last = current;
-    return true;
-  };
+/** Aplica la preferencia que llega del servidor al entrar. No es una elección de la persona: no se vuelve a guardar en la cuenta (issue 265). */
+export function hydrateThemePreference(next: HublyThemePreference): void {
+  storeAndApply(next);
+}
+
+/** Avisa cada vez que la persona elige otro tema (menú, paleta, apariencia o el botón del landing). Devuelve cómo dejar de escuchar. */
+export function onThemePreferenceChosen(listener: (next: HublyThemePreference) => void): () => void {
+  choiceListeners.add(listener);
+  return () => { choiceListeners.delete(listener); };
 }
 
 export function getThemePreference(): HublyThemePreference {

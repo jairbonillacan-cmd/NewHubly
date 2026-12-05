@@ -37,7 +37,7 @@ function Item({ herramienta, activa, expandido, ficha, onSelect }: { herramienta
       </span>
       {expandido && <span className="hubly-carril-texto grow text-left text-sm font-semibold">{herramienta.nombre}</span>}
       {expandido && ficha && (
-        <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${activa ? "bg-(--icon-fill-active)" : herramienta.disponible ? "bg-(--accent-primary-subtle) text-(--accent-primary)" : "bg-(--glass-hover) text-(--text-secondary)"}`}>{ficha}</span>
+        <span className={`hubly-carril-texto rounded-full px-2 py-0.5 text-xs font-semibold ${activa ? "bg-(--icon-fill-active)" : herramienta.disponible ? "bg-(--accent-primary-subtle) text-(--accent-primary)" : "bg-(--glass-hover) text-(--text-secondary)"}`}>{ficha}</span>
       )}
     </Button>
   );
@@ -78,7 +78,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
             <>
               {" "}
               <span data-carril-mentions={mentions} aria-label={mentionText}
-                className={`rounded-full px-2 py-0.5 text-xs font-semibold ${chat.active ? "bg-(--icon-fill-active)" : "bg-(--accent-primary-subtle) text-(--accent-primary)"}`}>
+                className={`hubly-carril-texto rounded-full px-2 py-0.5 text-xs font-semibold ${chat.active ? "bg-(--icon-fill-active)" : "bg-(--accent-primary-subtle) text-(--accent-primary)"}`}>
                 {mentions}
               </span>
             </>
@@ -94,7 +94,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
           </li>
         ))}
       </ul>
-      <Button variant="ghost" isDisabled aria-label="Agregar una herramienta, muy pronto"
+      <Button variant="ghost" isDisabled data-carril-final="true" aria-label="Agregar una herramienta, muy pronto"
         className={`${ITEM} mt-0.5 border border-dashed border-(--glass-line-strong) bg-transparent text-(--text-secondary) ${FORMA(expandido)}`}>
         <Icon name="mas" className="size-5" />
         {expandido && <span className="hubly-carril-texto min-w-0 grow truncate text-left text-sm">Agregar</span>}
@@ -105,7 +105,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
       {/* Botón redondo sobre el borde derecho del carril (issues 142 y 150): mismo cristal y borde; sale solo lo que mide el hueco. */}
       <Button variant="ghost" aria-expanded={expandido} aria-label={expandido ? "Contraer el carril" : "Expandir el carril"} onPress={onToggleExpandido}
         className="hubly-carril-asa hubly-zona-tactil absolute z-10 flex size-6 min-w-6 items-center justify-center rounded-full p-0 text-(--text-secondary) data-[hovered]:text-(--text-primary)">
-        <Icon name="chevron" className={`size-3.5 transition-transform duration-300 ${expandido ? "rotate-180" : ""}`} />
+        <Icon name="chevron" className={`size-3.5 transition-transform duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none ${expandido ? "rotate-180" : ""}`} />
       </Button>
     </div>
   );

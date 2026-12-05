@@ -7,7 +7,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-import { createTodoAction, exportWorkspaceAction, listNotesAction, toggleTodoAction } from "../src/actions";
+import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
 import { signInWithMagicLinkAction, signInWithPasswordAction, signUpWithPasswordAction } from "../src/actions/auth";
 import { LoginScreen } from "../src/app/(public)/login/page";
 import { middleware } from "../src/middleware";
@@ -15,6 +15,7 @@ import {
   GENERIC_MAGIC_LINK_MESSAGE, createHttpOnlyCookieMethods, enforceHttpOnlyCookieOptions, getVerifiedServerSession,
   resolveSiteUrl, resolveSupabaseConfig, setSupabaseServerClientFactoryForTests, setWorkspaceDbForTests,
 } from "../src/server/composition";
+import { SessionExpiredError, getVerifiedServerClaims } from "../src/server/composition/auth";
 
 type LoginNode = React.ReactElement<Record<string, unknown>>;
 
@@ -84,6 +85,30 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     }
   });
 
+  it("getVerifiedServerClaims valida con getClaims, sin getUser, y rechaza tokens sin sujeto, anónimos o con error (issue 312)", async () => {
+    const getUser = vi.fn();
+    const getClaims = vi.fn();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser, getClaims } }) as any);
+    getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-a", role: "authenticated" } }, error: null });
+    await expect(getVerifiedServerClaims()).resolves.toEqual({ claims: { sub: "user-a", role: "authenticated" } });
+    for (const result of [
+      { data: null, error: new Error("firma inválida") },
+      { data: { claims: { role: "authenticated" } }, error: null },
+      { data: { claims: { sub: "", role: "authenticated" } }, error: null },
+      { data: { claims: { sub: "user-a", role: "anon" } }, error: null },
+    ]) {
+      getClaims.mockResolvedValueOnce(result);
+      await expect(getVerifiedServerClaims()).rejects.toThrow("Sesión caducada");
+    }
+    // Un JWT manipulado hace que getClaims lance errores que no son AuthError: deben ser 401, no 500.
+    for (const thrown of [new Error("Invalid alg claim"), new SyntaxError("payload")]) {
+      getClaims.mockRejectedValueOnce(thrown);
+      await expect(getVerifiedServerClaims()).rejects.toBeInstanceOf(SessionExpiredError);
+    }
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
   it("Server Actions exigen sesión verificada ('Sesión caducada') y bloquean acceso cruzado al espacio o datos de otro usuario", async () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("No session") }) } }) as any);
@@ -99,8 +124,21 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
       execute: vi.fn().mockResolvedValue([]),
       select: vi.fn().mockImplementation(() => ({
         from: (table: unknown) => ({
-          where: () => {
-            const rows = nameOf(table) === "workspace_members" ? members : [];
+          where: (cond?: unknown) => {
+            const n = nameOf(table);
+            if (n === "notes") {
+              const seen = new Set<unknown>();
+              const stack: unknown[] = [cond];
+              while (stack.length > 0) {
+                const cur = stack.pop();
+                if (typeof cur === "string") noteWhereParams.push(cur);
+                else if (cur && typeof cur === "object" && !seen.has(cur)) {
+                  seen.add(cur);
+                  stack.push(...Object.values(cur as Record<string, unknown>));
+                }
+              }
+            }
+            const rows = n === "workspace_members" ? members : [];
             return { limit: async (c: number) => rows.slice(0, c), orderBy: async () => rows };
           },
         }),
@@ -112,10 +150,18 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "user-a", email: "a@agencia.es" } }, error: null }) } }) as any);
 
     members.length = 0;
+    const noteWhereParams: string[] = [];
     await expect(listNotesAction(undefined, "ws-user-b")).rejects.toThrow("No autorizado en el espacio de trabajo: ws-user-b");
+    await expect(listNotesAction(undefined, "ws-1\nINJECTED")).rejects.toThrow(/Identificador inválido/);
     await expect(exportWorkspaceAction("ws-user-b")).rejects.toThrow("No autorizado en el espacio de trabajo: ws-user-b");
     members.push({ workspaceId: "ws-user-a", userId: "user-a", role: "owner" });
+    await listNotesAction({ query: "100%_test" }, "ws-user-a");
+    expect(noteWhereParams).toContain("%100\\%\\_test%");
+    await expect(saveNoteAction({ id: "nota-1\nINJECTED", expectedVersion: 1 }, "ws-user-a")).rejects.toThrow(/ID/);
+    await expect(changeNoteVisibilityAction({ noteId: "nota-1\nINJECTED", visibility: "private" }, "ws-user-a")).rejects.toThrow(/Identificador inválido/);
+    expect(await acceptWorkspaceInvitationAction({ token: 123 as unknown as string })).toMatchObject({ ok: false, code: "INVALIDA" });
     await expect(toggleTodoAction("todo-b", "ws-user-a")).rejects.toThrow();
+    await expect(toggleTodoAction("bad\nid", "ws-user-a")).rejects.toThrow(/Identificador inválido/);
     expect(todosB[0]?.isDone).toBe(false);
   });
 

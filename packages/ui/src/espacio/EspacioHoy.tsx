@@ -4,7 +4,7 @@ import { Button, Dropdown } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HubiFace } from "../components/brand/HublyLogo";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
-import { createThemePersistenceTracker, hydrateThemePreference, useHublyTheme, useHublyThemePreference, type HublyThemePreference } from "../landing/ThemeToggle";
+import { hydrateThemePreference, onThemePreferenceChosen, useHublyTheme, type HublyThemePreference } from "../landing/ThemeToggle";
 import { CommandPalette, type PaletteAction } from "./CommandPalette";
 import { useFondoMovimiento } from "./fondoMovimiento";
 import { Bandeja, WIDGETS, WIDGET_INICIAL, WidgetPanel, WidgetsCajon, toggleWidget, useWidgets, type WidgetDatos } from "./widgets";
@@ -32,6 +32,26 @@ import { Wallpaper } from "./Wallpaper";
 const TOAST_MS = 5000;
 const BACK_TO_HUB_LABEL = "Volver al Hub";
 const CHAT_PALETTE_EXAMPLES = [BACK_TO_HUB_LABEL, "Equipo e invitaciones", "Editar perfil"] as const;
+
+/** Calcula qué pendientes aparecieron después de cargar el espacio activo; al cambiar de espacio devuelve vacío. */
+export function computeFreshTodoIds(
+  todos: readonly Pick<EspacioTodo, "id">[],
+  initialIds: ReadonlySet<string>,
+  sameWorkspace: boolean,
+): Set<string> {
+  if (!sameWorkspace) return new Set();
+  return new Set(todos.filter((todo) => !initialIds.has(todo.id)).map((todo) => todo.id));
+}
+
+/** Registra un único listener `keydown` estable delegando siempre al manejador más reciente. */
+export function attachStableKeydownListener(
+  target: Pick<Window, "addEventListener" | "removeEventListener">,
+  getHandler: () => (event: KeyboardEvent) => void,
+): () => void {
+  const onKeyDown = (event: KeyboardEvent) => getHandler()(event);
+  target.addEventListener("keydown", onKeyDown);
+  return () => target.removeEventListener("keydown", onKeyDown);
+}
 /** Ancho a partir del cual se usa la distribución de escritorio (coincide con el punto «lg» de Tailwind). */
 const DESKTOP_MIN_WIDTH = 1024;
 
@@ -154,7 +174,6 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [teamMode, setTeamMode] = useState<EquipoDialogMode | null>(null);
   const [prefs, setPrefs] = useEspacioPreferencias(props.initialPreferences, props.onPreferencesChange);
   const [theme, setTheme] = useHublyTheme();
-  const [themePreference] = useHublyThemePreference();
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(props.wallpaperImageUrl ?? null);
   const imagenControls: WallpaperImageControls | undefined = props.onUploadWallpaper && props.onRemoveWallpaper
     ? {
@@ -176,16 +195,13 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const onThemeChangeRef = useRef(props.onThemeChange);
   onThemeChangeRef.current = props.onThemeChange;
   const initialPreference = props.initialThemePreference ?? null;
-  const [shouldPersistTheme] = useState(() => createThemePersistenceTracker(initialPreference));
 
-  // El tema guardado en el servidor manda al entrar; después, cada cambio de preferencia se guarda una sola vez.
+  // El tema guardado en el servidor manda al entrar, sin volver a guardarse; en la cuenta solo se guarda lo que elige la persona.
   useEffect(() => {
     if (initialPreference) hydrateThemePreference(initialPreference);
     // Solo al montar: initialPreference es el valor con el que se cargó la página.
   }, []);
-  useEffect(() => {
-    if (shouldPersistTheme(themePreference)) onThemeChangeRef.current?.(themePreference);
-  }, [themePreference]);
+  useEffect(() => onThemePreferenceChosen((next) => onThemeChangeRef.current?.(next)), []);
   const [filter, setFilter] = useState<HoyFilter>(null);
   const [openNoteId, setOpenNoteId] = useState<string | null>(() => notes.find((n) => n.isPinned && !n.isArchived)?.id ?? notes.find((n) => !n.isArchived)?.id ?? null);
   const [linkedNoteId, setLinkedNoteId] = useState<string | null>(null);
@@ -231,8 +247,19 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const desktopCapture = useRef<HTMLInputElement>(null);
   const mobileCapture = useRef<HTMLInputElement>(null);
-  const initialIds = useRef(new Set(todos.map((todo) => todo.id)));
-  const freshIds = useMemo(() => new Set(todos.filter((todo) => !initialIds.current.has(todo.id)).map((todo) => todo.id)), [todos]);
+  const [initialIdsState, setInitialIdsState] = useState<{ wsId: string; ids: ReadonlySet<string> }>(() => ({
+    wsId: activeWorkspace.id,
+    ids: new Set(todos.map((todo) => todo.id)),
+  }));
+  useEffect(() => {
+    if (initialIdsState.wsId !== activeWorkspace.id) {
+      setInitialIdsState({ wsId: activeWorkspace.id, ids: new Set(todos.map((todo) => todo.id)) });
+    }
+  }, [activeWorkspace.id, initialIdsState.wsId, todos]);
+  const freshIds = useMemo(
+    () => computeFreshTodoIds(todos, initialIdsState.ids, initialIdsState.wsId === activeWorkspace.id),
+    [todos, initialIdsState, activeWorkspace.id],
+  );
 
   // La opacidad elegida se aplica como variable CSS del contenedor; es un valor calculado en tiempo de ejecución.
   useEffect(() => {
@@ -392,14 +419,13 @@ export function EspacioHoy(props: EspacioHoyProps) {
     ...(dock ? [{ key: dock.entry.shortcut, label: "Escribir un pendiente", run: focusCapture }, ...dock.actions] : []),
   ];
 
-  // Un solo oyente de teclado durante toda la visita; en cada render solo cambia el registro al que apunta.
-  const dispatchShortcut = useRef<(event: KeyboardEvent) => void>(noop);
-  dispatchShortcut.current = createShortcutRegistry(shortcuts);
+  const shortcutHandler = createShortcutRegistry(shortcuts);
+  const shortcutHandlerRef = useRef(shortcutHandler);
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => dispatchShortcut.current(event);
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
+    shortcutHandlerRef.current = shortcutHandler;
+  });
+
+  useEffect(() => attachStableKeydownListener(window, () => shortcutHandlerRef.current), []);
 
   const hoyPanel = (className: string) => (
     <HoyPanel
