@@ -17,8 +17,8 @@ describe('Application: Use cases', () => {
   let agencyRepo: InMemoryAgencyWorkspaceRepository;
   let clock: Clock;
   let idGen: IdGenerator;
-  const ctx1 = { workspaceId: 'w-1', userId: 'u-1' };
-  const ctx2 = { workspaceId: 'w-1', userId: 'u-2' };
+  const ctx1 = { workspaceId: 'w-1', userId: 'u-1', role: 'owner' as const };
+  const ctx2 = { workspaceId: 'w-1', userId: 'u-2', role: 'owner' as const };
 
   beforeEach(() => {
     noteRepo = new InMemoryNoteRepository();
@@ -36,6 +36,17 @@ describe('Application: Use cases', () => {
     expect((await pinNote(noteRepo, clock, note.id, true, ctx1)).version).toBe(2);
     expect((await archiveNote(noteRepo, clock, note.id, true, ctx1)).version).toBe(2);
     expect(await listNotes(noteRepo, ctx1)).toHaveLength(1);
+  });
+
+  it('sin un rol conocido falla cerrado en lugar de suponer owner (issue 310)', async () => {
+    const note = await createNote(noteRepo, clock, idGen, { title: 'Mía' }, ctx1);
+    for (const role of [undefined, '', 'superadmin']) {
+      const sinRol = { ...ctx1, role } as unknown as typeof ctx1;
+      await expect(createNote(noteRepo, clock, idGen, { title: 'Nueva' }, sinRol)).rejects.toThrow(ForbiddenWorkspaceActionError);
+      await expect(updateNote(noteRepo, clock, { id: note.id, title: 'Cambio', expectedVersion: 1 }, sinRol)).rejects.toThrow(ForbiddenWorkspaceActionError);
+      await expect(createTodo(todoRepo, clock, idGen, { title: 'Tarea' }, sinRol)).rejects.toThrow(ForbiddenWorkspaceActionError);
+    }
+    expect((await noteRepo.findById(note.id))?.version).toBe(1);
   });
 
   it('gestiona pendientes y ordena vistas Hoy (vencidos, prioridad, fecha) y Próximos (por fecha)', async () => {
