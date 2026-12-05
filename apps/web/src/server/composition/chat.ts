@@ -1,7 +1,7 @@
 import "server-only";
 import { ChatAccessError, createChatService } from "@hubly/application";
 import { DrizzleChatRepository, DrizzleWorkspaceRepository, type UserClaims, type UserWorkspaceSummary, type withUserContext } from "@hubly/db";
-import { getVerifiedServerSession } from "./auth";
+import { getVerifiedServerClaims, getVerifiedServerSession } from "./auth";
 
 type DbInstance = Parameters<typeof withUserContext>[2];
 
@@ -17,8 +17,9 @@ export function composeChatService(workspace: UserWorkspaceSummary, claims: User
   }, new DrizzleChatRepository(claims, workspace.id, db));
 }
 
-export async function getChatService(workspaceId: string) {
-  const { claims } = await getVerifiedServerSession();
+/** `readOnly` (sync, historial, directorio) valida con getClaims; lo que escribe o exporta, con getUser (issue 312). */
+export async function getChatService(workspaceId: string, { readOnly = false }: { readOnly?: boolean } = {}) {
+  const { claims } = await (readOnly ? getVerifiedServerClaims() : getVerifiedServerSession());
   if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
   const repo = new DrizzleWorkspaceRepository(claims);
   const workspace = (await repo.listUserWorkspaces()).find((item) => item.id.toLowerCase() === workspaceId.toLowerCase());

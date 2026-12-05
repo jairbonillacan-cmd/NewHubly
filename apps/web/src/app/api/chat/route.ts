@@ -56,7 +56,8 @@ export async function GET(request: Request): Promise<Response> {
   const { workspaceId } = scope.data;
   const conversationId = params.get("conversationId") ?? undefined;
   try {
-    const chat = await getChatService(workspaceId);
+    // El sondeo (cada 2–3 s) valida la firma del JWT; la exportación del owner sigue exigiendo getUser (issue 312).
+    const chat = await getChatService(workspaceId, { readOnly: operation !== "export" });
     switch (operation) {
       case "sync": {
         const after = params.get("after");
