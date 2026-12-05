@@ -97,6 +97,22 @@ export function MessageList({
   const highlightTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reportedMentionIds = useRef<Set<string>>(new Set());
   const [localHighlightId, setLocalHighlightId] = useState<string | null>(null);
+  // Una sola barra de acciones abierta en la conversación (#264): la abre la última y se cierra por clic fuera.
+  const [openActionsId, setOpenActionsId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (openActionsId === null) return;
+    // Fase de captura: corre antes de los listeners delegados de React en document (Next.js App Router)
+    // y recibe clics aunque un Button detenga la burbuja; la actualización funcional no pisa abrir otro mensaje (#264).
+    const close = (event: MouseEvent) => {
+      const target = event.target instanceof Element ? event.target : null;
+      if (target?.closest("li[data-message-id]")?.getAttribute("data-message-id") === openActionsId) return;
+      if (target?.closest('aside[aria-labelledby="chat-thread-title"]')) return;
+      setOpenActionsId((current) => (current === openActionsId ? null : current));
+    };
+    document.addEventListener("click", close, true);
+    return () => document.removeEventListener("click", close, true);
+  }, [openActionsId]);
 
   if (!loading && baselineMax.current === null) {
     baselineMax.current = messages.reduce((max, item) => Math.max(max, item.number), 0);
@@ -203,6 +219,8 @@ export function MessageList({
               quotedMessage={quoted} reactions={reactionsByMessage?.[entry.id] ?? entry.reactions}
               signedAttachments={attachmentsByMessage?.[entry.id]}
               reactionError={reactionErrorsByMessage?.[entry.id]} now={now} onCommand={onCommand}
+              actionsOpen={openActionsId === entry.id}
+              onActionsOpenChange={(open) => setOpenActionsId((current) => (open ? entry.id : current === entry.id ? null : current))}
               onReply={onReply} onOpenThread={onOpenThread} onJumpToMessage={handleJump}
               onToggleReaction={onToggleReaction} />
           </React.Fragment>;
