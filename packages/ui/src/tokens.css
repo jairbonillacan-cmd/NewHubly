@@ -137,8 +137,8 @@
   --frame-topbar-h: calc(3rem * var(--hud-escala)); --frame-rail-w: calc(3.5rem * var(--hud-escala)); --hud-icono: calc(1.5rem * var(--hud-escala)); } }
 @media (pointer: coarse) { :root[data-hud="muy-grande"] { --dock-control: 3rem; --rail-item: 3rem; --frame-dock-h: 3.25rem; --frame-topbar-h: 3.25rem; --frame-rail-w: 3.75rem; --hud-icono: 1.65rem; } }
 /* Avance del widget de Enfoque, en pasos de 5 %, para no usar estilos en línea.
-   La barra llena con transform (scaleX), no con width: solo transform y opacity se animan (#252). */
-.hubly-widget-avance { transform-origin: left center; transform: scaleX(var(--avance, 0)); transition: transform var(--motion-base) linear; }
+   La barra llena con transform (scaleX), no con width, y con token de producto <= 300 ms (movimiento.md, #252). */
+.hubly-widget-avance { transform-origin: left center; transform: scaleX(var(--avance, 0)); transition: transform var(--motion-space) linear; }
 .hubly-widget-avance[data-avance="0"] { --avance: 0; }
 .hubly-widget-avance[data-avance="5"] { --avance: 0.05; }
 .hubly-widget-avance[data-avance="10"] { --avance: 0.1; }
@@ -673,4 +673,4 @@ body {
 .hubly-aurora-1 { top: -25%; left: -15%; width: 60vmax; height: 60vmax; }
 .hubly-aurora-2 { top: 25%; right: -20%; width: 55vmax; height: 55vmax; animation-duration: 31s; animation-direction: reverse; } /* exento-movimiento: fondo elegido #250 */
 .hubly-aurora-3 { bottom: -33%; left: 25%; width: 50vmax; height: 50vmax; animation-duration: 38s; } /* exento-movimiento: fondo elegido #250 */
-@media (prefers-reduced-motion: reduce) { .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } }

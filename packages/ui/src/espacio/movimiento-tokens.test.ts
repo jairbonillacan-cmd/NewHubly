@@ -7,19 +7,21 @@ const LANDING = ["hubly-wiggle", "hubly-marquee", "hubly-peek", "hubly-drop", "h
 describe("Movimiento con tokens en tokens.css (issue 252)", () => {
   it("ninguna regla del producto usa segundos ni cubic-bezier sueltos", () => {
     const lines = readFileSync(new URL("../tokens.css", import.meta.url), "utf8").split(/\r?\n/);
-    // Tiempo suelto pegado al número (0.5s, 40ms); no matchea «300 ms» en comentarios.
-    const rawTime = /(?<![\w#.-])(?:\d+(?:\.\d+)?)(?:ms|s)\b/;
+    // Tiempo suelto distinto de cero (0.5s, 40ms); ignora «0s» (visibility instantánea) y «300 ms» en comentarios.
+    const rawTime = /(?<![\w#.-])(?:0*[1-9]\d*(?:\.\d+)?|0\.\d+)(?:ms|s)\b/;
+    const motionTokenDef = /--motion-[a-z-]+\s*:/;
     const failures: string[] = [];
     lines.forEach((line, index) => {
-      if (line.includes("--motion-")) return; // definiciones de tokens
+      const stripped = line.replace(/\/\*.*?\*\//g, "");
+      if (motionTokenDef.test(stripped)) return; // definiciones de tokens --motion-*
       if (line.includes("exento-movimiento")) return; // mascota y fondos elegidos, con deuda anotada
       if (LANDING.some((name) => line.includes(name))) return;
-      if (rawTime.test(line) || line.includes("cubic-bezier(")) failures.push(`${index + 1}: ${line.trim()}`);
+      if (rawTime.test(stripped) || stripped.includes("cubic-bezier(")) failures.push(`${index + 1}: ${line.trim()}`);
     });
     expect(failures, `Duraciones o curvas sueltas fuera de tokens:\n${failures.join("\n")}`).toEqual([]);
   });
 
-  it("el carril y el lienzo solo animan transform y opacity con tokens de duración", () => {
+  it("el carril, el lienzo y Enfoque solo animan transform/opacity con tokens <= 300 ms y respetan movimiento reducido", () => {
     const css = readFileSync(new URL("../tokens.css", import.meta.url), "utf8");
     expect(css).not.toMatch(/\.hubly-carril\s*\{[^}]*transition:[^}]*\swidth\b/);
     expect(css).not.toContain("will-change: width");
@@ -28,5 +30,8 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     expect(css).not.toContain("hubly-asentar 0.52s");
     // El bucle de flotar desapareció: el elemento levantado queda quieto.
     expect(css).not.toContain("@keyframes hubly-flotar");
+    // Enfoque usa scaleX y token de producto (<= 300 ms, nunca --motion-base/--motion-slow de landing) y respeta reduced-motion.
+    expect(css).toMatch(/\.hubly-widget-avance\s*\{[^}]*transition:\s*transform\s+var\(--motion-space\)\s+linear/);
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.hubly-widget-avance\s*\{\s*transition:\s*none;/);
   });
 });
