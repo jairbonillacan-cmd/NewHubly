@@ -79,14 +79,15 @@ function up() {
   }
   for (const file of listMigrations()) {
     console.log(`→ ${file.slice(MIGRATIONS_DIR.length + 1)}`);
-    run(file, "postgres", readFileSync(file, "utf8"));
+    // Con core.autocrlf la copia de Windows trae CRLF; CI aplica LF, y los cuerpos `$$` guardarían el `\r`.
+    run(file, "postgres", readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
   }
   console.log(`\nListo. Para las pruebas:\n  DATABASE_URL=${DATABASE_URL}`);
 }
 
 function down() {
-  docker(["rm", "-f", CONTAINER], { stdio: "ignore" });
-  console.log(`Contenedor ${CONTAINER} eliminado.`);
+  const removed = docker(["rm", "-f", CONTAINER], { stdio: "ignore" }).status === 0;
+  console.log(removed ? `Contenedor ${CONTAINER} eliminado.` : `No había contenedor ${CONTAINER}.`);
 }
 
 function plan() {
@@ -99,7 +100,9 @@ function plan() {
 const commands = { up, down, reset: () => { down(); up(); }, plan };
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  const command = commands[process.argv[2] ?? ""];
+  const name = process.argv[2] ?? "";
+  // Object.hasOwn: `toString` o `constructor` no deben resolverse por el prototipo.
+  const command = Object.hasOwn(commands, name) ? commands[name] : undefined;
   if (!command) {
     console.error("Uso: pnpm db:local <up|down|reset|plan>");
     process.exit(2);

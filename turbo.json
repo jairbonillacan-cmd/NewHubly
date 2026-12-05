@@ -6,7 +6,9 @@
       "inputs": [
         "$TURBO_DEFAULT$",
         "$TURBO_ROOT$/apps/web/**/*.css",
-        "$TURBO_ROOT$/packages/ui/**/*.css"
+        "$TURBO_ROOT$/packages/ui/**/*.css",
+        "$TURBO_ROOT$/.github/workflows/ci.yml",
+        "$TURBO_ROOT$/supabase/migrations/**"
       ]
     },
     "build": {
