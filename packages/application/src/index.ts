@@ -18,7 +18,8 @@ import {
 
 export interface Clock { now(): Date; todayString(): string; }
 export interface IdGenerator { generate(): string; }
-export interface AppContext { workspaceId: string; userId: string; role?: WorkspaceRole | undefined; }
+/** `role` es obligatorio: sale de la fila de membresía y nunca se supone (issue 310). */
+export interface AppContext { workspaceId: string; userId: string; role: WorkspaceRole; }
 export interface NoteFilter { isPinned?: boolean; isArchived?: boolean; visibility?: ItemVisibility; query?: string; }
 export interface TodoFilter { noteId?: string | null; isDone?: boolean; visibility?: ItemVisibility; }
 
@@ -88,7 +89,14 @@ export class InMemoryAgencyWorkspaceRepository implements AgencyWorkspaceReposit
   async saveInvitation(inv: WorkspaceInvitationEntity) { this.invitations.set(inv.id, inv); }
 }
 
-const roleOf = (ctx: AppContext): WorkspaceRole => ctx.role ?? 'owner';
+// Record exhaustivo: un rol nuevo en WorkspaceRole no compila hasta que se añada aquí (revisión de #311).
+const ROLE_SET: Record<WorkspaceRole, true> = { owner: true, admin: true, editor: true, viewer: true };
+const KNOWN_ROLES: readonly string[] = Object.keys(ROLE_SET);
+/** Falla cerrado: sin un rol conocido no hay permisos (antes se suponía `owner`). */
+const roleOf = (ctx: AppContext): WorkspaceRole => {
+  if (!KNOWN_ROLES.includes(ctx.role)) throw new ForbiddenWorkspaceActionError('Falta el rol de la persona en el espacio');
+  return ctx.role;
+};
 
 export async function createNote(repo: NoteRepository, clock: Clock, idGen: IdGenerator, input: CreateNoteInput, ctx: AppContext): Promise<Note> {
   const vis = input.visibility ?? 'private';
