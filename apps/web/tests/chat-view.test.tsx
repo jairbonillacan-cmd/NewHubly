@@ -431,29 +431,48 @@ describe("Remates de interacción y foco del chat 2.0 (issue 264)", () => {
     expect(html).toContain('data-actions-open="true"');
   });
 
-  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón", () => {
+  it("la pulsación larga táctil no selecciona texto ni abre el menú nativo, sin bloquear selección con ratón ni edición", () => {
     const source = readFileSync(resolve(__dirname, "../src/components/chat/MessageItem.tsx"), "utf8");
-    expect(source).toMatch(/if \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)/);
+    expect(source).toMatch(/if \(mode === null && \(event\.pointerType === "touch" \|\| event\.pointerType === "pen"\)\)/);
     expect(source).toMatch(/\$\{pressing \? "select-none" : ""\}/);
-    expect(source).toMatch(/onContextMenu=\{\(event\) => \{ if \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\) event\.preventDefault\(\); \}\}/);
+    expect(source).toMatch(/onContextMenu=\{\(event\) => \{ if \(mode === null && \(pointerType\.current === "touch" \|\| pointerType\.current === "pen"\)\) event\.preventDefault\(\); \}\}/);
   });
 
-  it("la trampa de foco filtra lo invisible con checkVisibility o visibility:hidden, sin excluir jsdom", () => {
-    const plain = { hasAttribute: () => false, focus: vi.fn() } as unknown as HTMLElement;
+  it("cerrar la barra controlada oculta también el selector de emojis para no dejar dos barras abiertas", () => {
+    const html = renderToStaticMarkup(
+      <ul><MessageItem entry={{ ...entry, body: "Hola" }} name="Ana" viewerId="actor" canEdit onCommand={vi.fn()}
+        initialPickerOpen actionsOpen={false} onActionsOpenChange={() => {}} /></ul>,
+    );
+    expect(html).not.toContain('data-actions-open="true"');
+    expect(html).not.toContain('aria-label="Selector de emojis"');
+  });
+
+  it("la trampa de foco filtra lo invisible con checkVisibility o hidden/display/visibility en ancestros", () => {
+    const plain = { hasAttribute: () => false, hidden: false, focus: vi.fn() } as unknown as HTMLElement;
     expect(isVisibleForFocus(plain)).toBe(true);
     const hidden = {
-      hasAttribute: () => false, focus: vi.fn(),
-      ownerDocument: { defaultView: { getComputedStyle: () => ({ visibility: "hidden" }) } },
+      hasAttribute: () => false, hidden: false, focus: vi.fn(),
+      ownerDocument: { defaultView: { getComputedStyle: () => ({ display: "block", visibility: "hidden" }) } },
     } as unknown as HTMLElement;
     expect(isVisibleForFocus(hidden)).toBe(false);
+    const displayNoneParent = {
+      hasAttribute: () => false, hidden: false, focus: vi.fn(),
+      parentElement: { hidden: false },
+      ownerDocument: { defaultView: { getComputedStyle: (node: unknown) => ({ display: node === displayNoneParent ? "block" : "none", visibility: "visible" }) } },
+    } as unknown as HTMLElement;
+    expect(isVisibleForFocus(displayNoneParent)).toBe(false);
+    const attrHidden = { hasAttribute: () => false, hidden: true, focus: vi.fn() } as unknown as HTMLElement;
+    expect(isVisibleForFocus(attrHidden)).toBe(false);
     const checked = { hasAttribute: () => false, focus: vi.fn(), checkVisibility: () => false } as unknown as HTMLElement;
     expect(isVisibleForFocus(checked)).toBe(false);
   });
 
-  it("el selector de foco suma summary y contenteditable y sigue excluyendo tabindex -1", () => {
-    expect(FOCUSABLE).toContain("summary:not([disabled])");
-    expect(FOCUSABLE).toContain('[contenteditable]:not([contenteditable="false"])');
-    expect(FOCUSABLE).toContain('[tabindex]:not([tabindex="-1"])');
+  it("el selector de foco suma summary y contenteditable y excluye tabindex -1 en todas las ramas", () => {
+    expect(FOCUSABLE).toContain('summary:not([disabled]):not([tabindex="-1"])');
+    expect(FOCUSABLE).toContain('[contenteditable]:not([contenteditable="false"]):not([tabindex="-1"])');
+    for (const branch of FOCUSABLE.split(",").map((part) => part.trim())) {
+      expect(branch).toContain(':not([tabindex="-1"])');
+    }
   });
 
   it("el hilo a pantalla completa fija el alto del visor real y congela el fondo", () => {

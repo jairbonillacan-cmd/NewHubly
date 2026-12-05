@@ -100,13 +100,16 @@ export function MessageList({
 
   useEffect(() => {
     if (openActionsId === null) return;
-    const close = (event: PointerEvent) => {
+    // Se usa click (no pointerdown) para no desplazar controles inferiores antes de pointerup,
+    // y se ignoran clics dentro del propio mensaje o del hilo abierto para conservar el foco (#264).
+    const close = (event: MouseEvent) => {
       const target = event.target instanceof Element ? event.target : null;
       if (target?.closest("li[data-message-id]")?.getAttribute("data-message-id") === openActionsId) return;
+      if (target?.closest('aside[aria-labelledby="chat-thread-title"]')) return;
       setOpenActionsId(null);
     };
-    document.addEventListener("pointerdown", close);
-    return () => document.removeEventListener("pointerdown", close);
+    document.addEventListener("click", close);
+    return () => document.removeEventListener("click", close);
   }, [openActionsId]);
 
   if (!loading && baselineMax.current === null) {

@@ -211,6 +211,7 @@ export function MessageItem({
     else setUncontrolledActionsOpen(open);
   };
   const [pickerOpen, setPickerOpen] = useState(initialPickerOpen);
+  const showPicker = pickerOpen && (actionsOpenProp === undefined || actionsOpen);
   const [pressing, setPressing] = useState(false);
   const pointerType = useRef<"touch" | "pen" | "mouse" | "">("");
   const [localReactions, setLocalReactions] = useState<readonly ChatReactionSummary[]>(reactions ?? entry.reactions ?? []);
@@ -229,6 +230,7 @@ export function MessageItem({
   const longPress = useRef(createLongPressController(() => { longPressAction.current(); }));
 
   useEffect(() => { setLocalReactions(reactions ?? entry.reactions ?? []); }, [reactions, entry.reactions]);
+  useEffect(() => { if (actionsOpenProp === false) setPickerOpen(false); }, [actionsOpenProp]);
   useEffect(() => () => longPress.current.cancel(), []);
   useEffect(() => {
     if (entry.body === null && removedHere.current) {
@@ -272,7 +274,7 @@ export function MessageItem({
     data-mentions-viewer={mentionsMe ? "true" : undefined}
     onPointerDown={(event) => {
       pointerType.current = event.pointerType;
-      if (event.pointerType === "touch" || event.pointerType === "pen") {
+      if (mode === null && (event.pointerType === "touch" || event.pointerType === "pen")) {
         longPress.current.start();
         setPressing(true);
       }
@@ -280,16 +282,16 @@ export function MessageItem({
     onPointerUp={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerCancel={() => { longPress.current.cancel(); setPressing(false); }}
     onPointerLeave={() => { longPress.current.cancel(); setPressing(false); }}
-    // En táctil la pulsación larga abre nuestra barra: sin el menú nativo del sistema (#264).
-    onContextMenu={(event) => { if (pointerType.current === "touch" || pointerType.current === "pen") event.preventDefault(); }}
+    // En táctil la pulsación larga abre nuestra barra: sin el menú nativo del sistema (salvo editando texto, #264).
+    onContextMenu={(event) => { if (mode === null && (pointerType.current === "touch" || pointerType.current === "pen")) event.preventDefault(); }}
     onKeyDown={(event) => {
-      if (event.key !== "Escape" || !(pickerOpen || actionsOpen)) return;
-      // Al cerrar la barra con Escape, el foco vuelve a «Acciones del mensaje» en vez de perderse en el body.
+      if (event.key !== "Escape" || !(showPicker || actionsOpen)) return;
+      // Al cerrar la barra con Escape, el foco vuelve a «Más acciones del mensaje» en vez de perderse en el body.
       event.preventDefault(); event.stopPropagation();
       setPickerOpen(false); setActionsOpen(false);
       actionsButton.current?.focus();
     }}
-    className={`group relative flex gap-3 rounded-xl px-2 outline-none transition-colors duration-(--motion-fast) ease-(--motion-ease) focus-visible:ring-2 focus-visible:ring-(--focus-ring-color) motion-reduce:transition-none ${grouped ? "py-1" : "py-2.5"} ${highlighted ? "bg-(--accent-primary-subtle) ring-1 ring-(--accent-primary)" : mentionsMe ? "bg-(--accent-primary-subtle) shadow-[inset_2px_0_0_var(--accent-primary)]" : ""} ${isNew ? "hubly-chat-msg-enter" : ""} ${pressing ? "select-none" : ""}`}>
+    className={`group relative flex gap-3 rounded-xl px-2 outline-none transition-colors duration-(--motion-fast) ease-(--motion-ease) focus-visible:ring-2 focus-visible:ring-(--focus-ring-color) motion-reduce:transition-none ${grouped ? "min-h-10 py-1.5" : "py-2.5"} ${highlighted ? "bg-(--accent-primary-subtle) ring-1 ring-(--accent-primary)" : mentionsMe ? "bg-(--accent-primary-subtle) shadow-[inset_2px_0_0_var(--accent-primary)]" : ""} ${isNew ? "hubly-chat-msg-enter" : ""} ${pressing ? "select-none" : ""}`}>
     {grouped ? <span className="flex w-8 shrink-0 items-baseline justify-center pt-0.5">
       <time dateTime={entry.sentAt} className="text-xs text-(--text-muted)" suppressHydrationWarning>{hhmm(entry.sentAt)}</time>
     </span> : <ChatAvatar person={person} fallbackName={isOwn ? "Tú" : undefined} />}
@@ -346,15 +348,15 @@ export function MessageItem({
       {/* Una sola entrada por mensaje (teclado, toque o ratón): abre la barra completa bajo el mensaje.
           En escritorio el botón solo se ve al pasar el ratón o con el foco dentro; no ocupa espacio. */}
       {entry.body !== null && mode === null && <Button ref={actionsButton} isIconOnly size="sm" variant="ghost"
-        aria-label={`Más acciones del mensaje de ${name}`} aria-expanded={actionsOpen || pickerOpen}
-        onPress={() => { setPickerOpen(false); setActionsOpen(!actionsOpen); }}
-        className={`absolute top-1 right-1 min-h-10 min-w-10 ${actionsOpen || pickerOpen ? "" : "lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"}`}>
+        aria-label={`Más acciones del mensaje de ${name}`} aria-expanded={actionsOpen || showPicker}
+        onPress={() => { const open = actionsOpen || showPicker; setPickerOpen(false); setActionsOpen(!open); }}
+        className={`absolute top-0.5 right-1 min-h-10 min-w-10 ${actionsOpen || showPicker ? "" : "lg:opacity-0 lg:group-hover:opacity-100 lg:group-focus-within:opacity-100"}`}>
         <Icon name="chevron"
-          className={`transition-transform duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none ${actionsOpen || pickerOpen ? "rotate-180" : ""}`} />
+          className={`transition-transform duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none ${actionsOpen || showPicker ? "rotate-180" : ""}`} />
       </Button>}
       {entry.body !== null && mode === null && <div role="toolbar" aria-label={`Acciones del mensaje de ${name}`}
-        data-actions-open={actionsOpen || pickerOpen ? "true" : undefined}
-        className={`flex-wrap items-center gap-1 ${actionsOpen || pickerOpen ? "mt-1 flex" : "hidden"}`}>
+        data-actions-open={actionsOpen || showPicker ? "true" : undefined}
+        className={`flex-wrap items-center gap-1 ${actionsOpen || showPicker ? "mt-1 flex" : "hidden"}`}>
         {writable && QUICK_REACTIONS.map((emoji) => {
           const reacted = localReactions.some((r) => r.emoji === emoji && r.userIds.includes(effectiveViewerId));
           return <button key={emoji} type="button" aria-label={`Reaccionar con ${emoji}`} aria-pressed={reacted} onClick={() => void triggerReaction(emoji)}
@@ -362,7 +364,7 @@ export function MessageItem({
             <span aria-hidden="true">{emoji}</span>
           </button>;
         })}
-        {writable && <Button variant="ghost" size="sm" className={control} aria-label="Más emojis" aria-expanded={pickerOpen} onPress={() => setPickerOpen((prev) => !prev)}>Más emojis</Button>}
+        {writable && <Button variant="ghost" size="sm" className={control} aria-label="Más emojis" aria-expanded={showPicker} onPress={() => setPickerOpen((prev) => !prev)}>Más emojis</Button>}
         {writable && <Button variant="ghost" size="sm" className={control} onPress={() => onReply?.(entry)}>Responder</Button>}
         <Button variant="ghost" size="sm" className={control} onPress={() => onOpenThread?.(entry)}>Abrir hilo</Button>
         {canEdit && <>
@@ -370,7 +372,7 @@ export function MessageItem({
           <Button variant="ghost" size="sm" className={control} onPress={() => setMode("remove")}>Retirar</Button>
         </>}
       </div>}
-      {pickerOpen && entry.body !== null && mode === null && <div className="mt-1">
+      {showPicker && entry.body !== null && mode === null && <div className="mt-1">
         <EmojiPicker onSelect={(emoji) => { setPickerOpen(false); actionsButton.current?.focus(); void triggerReaction(emoji); }}
           onClose={() => { setPickerOpen(false); actionsButton.current?.focus(); }} />
       </div>}

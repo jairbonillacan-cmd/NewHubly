@@ -36,19 +36,37 @@ function useNarrowViewport(): boolean {
   return narrow;
 }
 
-// tabindex="-1" queda fuera; summary y [contenteditable] sí son enfocables de verdad (#264).
-export const FOCUSABLE = 'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), summary:not([disabled]), [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"])';
+// tabindex="-1" queda fuera en todas las ramas; summary y [contenteditable] sí son enfocables de verdad (#264).
+export const FOCUSABLE = [
+  'a[href]:not([tabindex="-1"])',
+  'button:not([disabled]):not([tabindex="-1"])',
+  'textarea:not([disabled]):not([tabindex="-1"])',
+  'input:not([disabled]):not([tabindex="-1"])',
+  'select:not([disabled]):not([tabindex="-1"])',
+  'summary:not([disabled]):not([tabindex="-1"])',
+  '[contenteditable]:not([contenteditable="false"]):not([tabindex="-1"])',
+  '[tabindex]:not([tabindex="-1"])',
+].join(", ");
 
 /**
  * Visibilidad real para la trampa de foco (#264): checkVisibility cubre display y visibility en
- * navegadores modernos; sin él (jsdom, que devuelve getClientRects vacío para todo) solo se
- * descarta visibility:hidden, que es lo que la revisión pedía filtrar.
+ * navegadores modernos; sin él (jsdom, que devuelve getClientRects vacío para todo) comprueba
+ * el propio elemento y sus ancestros para descartar hidden, display:none y visibility:hidden.
  */
 export function isVisibleForFocus(el: HTMLElement): boolean {
   const check = (el as HTMLElement & { checkVisibility?: (options?: { checkOpacity?: boolean; checkVisibilityCSS?: boolean }) => boolean }).checkVisibility;
   if (typeof check === "function") return check.call(el, { checkOpacity: false, checkVisibilityCSS: true });
   const view = el.ownerDocument?.defaultView;
-  return !view || typeof view.getComputedStyle !== "function" || view.getComputedStyle(el).visibility !== "hidden";
+  let current: HTMLElement | null = el;
+  while (current) {
+    if (current.hidden) return false;
+    if (view && typeof view.getComputedStyle === "function") {
+      const style = view.getComputedStyle(current);
+      if (style.display === "none" || style.visibility === "hidden") return false;
+    }
+    current = current.parentElement ?? null;
+  }
+  return true;
 }
 
 /** Mantiene el foco dentro de `container`: del último control vuelve al primero y al revés. */
@@ -85,7 +103,8 @@ export function ThreadPanel({
       // restaura si el foco se perdió o seguía dentro de este panel.
       if (opener instanceof HTMLElement && opener.isConnected && panelElement
         && (document.activeElement === document.body || panelElement.contains(document.activeElement))) {
-        opener.focus();
+        if (isVisibleForFocus(opener)) opener.focus();
+        else opener.closest("li[data-message-id]")?.querySelector<HTMLElement>("button[aria-expanded]")?.focus();
       }
     };
   }, []);
