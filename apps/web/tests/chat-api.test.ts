@@ -108,6 +108,12 @@ describe("API privada de chat", () => {
     list.mockClear();
     await GET(makeGet("op=export&format=json"));
     expect(list).not.toHaveBeenCalled();
+
+    // Si la lista falla, la descarga sigue y cae al id.
+    list.mockRejectedValueOnce(new Error("fallo transitorio"));
+    const fallback = await GET(makeGet("op=export&format=md"));
+    expect(fallback.status).toBe(200);
+    expect(await fallback.text()).toContain(`## 2026-11-05T18:00:00.000Z · ${conversationId}`);
   });
 
   it("firma solo los avatares de compañeros con foto en el directorio", async () => {

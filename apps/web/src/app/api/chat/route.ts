@@ -93,7 +93,11 @@ export async function GET(request: Request): Promise<Response> {
         if (!input.success) return json({ error: "El formato de descarga no es válido." }, 400);
         const messages = chatMessageSchema.array().parse(await chat.exportAgency(workspaceId));
         if (input.data.format === "json") return download(messages, "json");
-        return download(messages, "md", conversationLabels(chatConversationSchema.array().parse(await chat.list(workspaceId))));
+        // Los rótulos son una ayuda: si la lista falla, el owner igual recibe sus datos, con el id (Constitución #5).
+        const labels = await chat.list(workspaceId)
+          .then((list) => conversationLabels(chatConversationSchema.array().parse(list)))
+          .catch(() => new Map<string, string>());
+        return download(messages, "md", labels);
       }
       default: return json({ error: "La solicitud de chat no es válida." }, 400);
     }
