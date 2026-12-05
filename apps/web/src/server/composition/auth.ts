@@ -112,7 +112,9 @@ export const isSessionExpiredError = (err: unknown): boolean => err instanceof S
  * las mutaciones, las páginas y las exportaciones siguen usando `getVerifiedServerSession`.
  */
 export async function getVerifiedServerClaims(): Promise<{ claims: UserClaims }> {
-  const { data, error } = await (await createSupabaseServerClient()).auth.getClaims();
+  const client = await createSupabaseServerClient();
+  // getClaims solo envuelve los AuthError: un JWT manipulado (alg o payload inválidos) lanza otros errores y sería un 500.
+  const { data, error } = await client.auth.getClaims().catch(() => ({ data: null, error: new SessionExpiredError() }));
   const sub = data?.claims?.sub;
   if (error || typeof sub !== "string" || !sub || data?.claims?.role !== "authenticated") throw new SessionExpiredError();
   return { claims: { sub, role: "authenticated" } };

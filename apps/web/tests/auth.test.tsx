@@ -15,7 +15,7 @@ import {
   GENERIC_MAGIC_LINK_MESSAGE, createHttpOnlyCookieMethods, enforceHttpOnlyCookieOptions, getVerifiedServerSession,
   resolveSiteUrl, resolveSupabaseConfig, setSupabaseServerClientFactoryForTests, setWorkspaceDbForTests,
 } from "../src/server/composition";
-import { getVerifiedServerClaims } from "../src/server/composition/auth";
+import { SessionExpiredError, getVerifiedServerClaims } from "../src/server/composition/auth";
 
 type LoginNode = React.ReactElement<Record<string, unknown>>;
 
@@ -100,6 +100,11 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     ]) {
       getClaims.mockResolvedValueOnce(result);
       await expect(getVerifiedServerClaims()).rejects.toThrow("Sesión caducada");
+    }
+    // Un JWT manipulado hace que getClaims lance errores que no son AuthError: deben ser 401, no 500.
+    for (const thrown of [new Error("Invalid alg claim"), new SyntaxError("payload")]) {
+      getClaims.mockRejectedValueOnce(thrown);
+      await expect(getVerifiedServerClaims()).rejects.toBeInstanceOf(SessionExpiredError);
     }
     expect(getUser).not.toHaveBeenCalled();
   });
