@@ -1,11 +1,13 @@
 "use client";
 
-import type { ChatConversation, ChatMessage, ChatParticipant, ChatReactionSummary } from "@hubly/contracts";
+import type { ChatCommandResult, ChatConversation, ChatMessage, ChatParticipant, ChatReactionSummary } from "@hubly/contracts";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChatView, type BrowserNotificationPermission, type ChatViewCommand } from "./ChatView";
 import { readBrowserNotificationPermission } from "./ConversationHeader";
 import { conversationName, personName } from "./MemberList";
 import { messageMentionsViewer } from "./MessageItem";
+import { type ComposerAttachmentDraft, uploadComposerAttachments } from "./Composer";
+import { type ChatAttachmentItem, fetchChatAttachmentsByMessage } from "./ChatAttachmentView";
 import { CHAT_POLL_MS, incomingChatNotice, incomingMainMessages, mergeChatMessages, startChatPolling } from "./sync";
 import { ChatRequestError, chatTransport, resolveChatPollIntervalMs } from "./transport";
 
@@ -114,7 +116,27 @@ export function mentionsToSend(mentions: readonly string[], people: readonly Cha
 export function draftAfterSend(text: string, key: string, mentions: readonly string[], ok: boolean): Draft {
   return ok ? emptyDraft : { text, key, sending: false, failed: true, mentions: [...mentions] };
 }
+
+/** El envío exige texto: los adjuntos no viajan solos (el contrato y la función de BD requieren cuerpo). */
+export function sendWithoutBodyNotice(attachmentCount: number): string | null {
+  return attachmentCount > 0 ? "Escribe un mensaje para enviar los archivos adjuntos." : null;
+}
+
+/** Estado de progreso de subida aislado por conversación: cambiar de conversación no bloquea a otra (#259). */
+export function setConversationUploadProgress(
+  map: Readonly<Record<string, number>>, conversationId: string, progress: number | null,
+): Record<string, number> {
+  if (progress === null) {
+    if (!(conversationId in map)) return { ...map };
+    const next = { ...map };
+    delete next[conversationId];
+    return next;
+  }
+  return { ...map, [conversationId]: progress };
+}
 const displayError = (error: unknown) => error instanceof ChatRequestError ? error.message : "Se interrumpió la conexión con el chat.";
+/** Las URLs firmadas de los adjuntos viven 1 h; se renuevan a los 45 min con la conversación abierta. */
+const ATTACHMENT_URLS_REFRESH_MS = 45 * 60_000;
 const hasStatus = (error: unknown, status: number) => error instanceof ChatRequestError && error.status === status;
 
 export function ChatScreen({
@@ -145,6 +167,12 @@ export function ChatScreen({
   const notificationsExplicitlyEnabled = useRef(false);
   const notifiedMentionIds = useRef(new Set<string>());
   const peopleRef = useRef<ChatParticipant[]>([]);
+  const messagesRef = useRef<ChatMessage[]>([]);
+  // Adjuntos ya pedidos (o en camino) y edad del último lote firmado, para no pedir en cada sondeo.
+  const attachmentRequests = useRef(new Set<string>());
+  const attachmentsFetchedAt = useRef(0);
+  const attachmentRetryAt = useRef(0);
+  const uploadingConversations = useRef(new Set<string>());
   const announced = useRef(0);
   const noticeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const readRetryAt = useRef(new Map<string, number>());
@@ -165,6 +193,12 @@ export function ChatScreen({
   const [replyingToId, setReplyingToId] = useState<string | null>(null);
   // Pendiente de conectar al compositor (PR del compositor): quién escribe y el aviso con enfriamiento.
   const [typingUserIds, setTypingUserIds] = useState<readonly string[]>([]);
+  // Adjuntos (#259): borradores, progreso, errores y reintentos aislados por conversación, y URLs firmadas por mensaje.
+  const [attachmentDrafts, setAttachmentDrafts] = useState<Record<string, ComposerAttachmentDraft[]>>({});
+  const [signedAttachments, setSignedAttachments] = useState<Record<string, ChatAttachmentItem[]>>({});
+  const [uploadProgressByConversation, setUploadProgressByConversation] = useState<Record<string, number>>({});
+  const [attachmentErrorByConversation, setAttachmentErrorByConversation] = useState<Record<string, string | null>>({});
+  const [failedUploadByConversation, setFailedUploadByConversation] = useState<Record<string, { messageId: string; drafts: ComposerAttachmentDraft[] } | null>>({});
   const locallyReadMentionIds = useRef(new Set<string>());
   const typingSentAt = useRef(0);
   const draft = currentId ? drafts[currentId] ?? emptyDraft : emptyDraft;
@@ -177,6 +211,10 @@ export function ChatScreen({
   useEffect(() => {
     peopleRef.current = people;
   }, [people]);
+
+  useEffect(() => {
+    messagesRef.current = messages;
+  }, [messages]);
 
   useEffect(() => {
     if (typeof document === "undefined") return;
@@ -233,6 +271,10 @@ export function ChatScreen({
     setReplyingToId(null);
     setTypingUserIds([]);
     announced.current = 0;
+    setSignedAttachments({});
+    attachmentRequests.current.clear();
+    attachmentsFetchedAt.current = 0;
+    attachmentRetryAt.current = 0;
   }, []);
 
   const handleFatalAccess = useCallback((error: unknown) => {
@@ -240,6 +282,12 @@ export function ChatScreen({
     setConversations([]);
     setPeople([]);
     setDrafts({});
+    setAttachmentDrafts({});
+    setSignedAttachments({});
+    uploadingConversations.current.clear();
+    setUploadProgressByConversation({});
+    setAttachmentErrorByConversation({});
+    setFailedUploadByConversation({});
     readThrough.current.clear();
     select(null);
     if (hasStatus(error, 401)) window.location.assign("/login");
@@ -272,8 +320,36 @@ export function ChatScreen({
     }
   }, [api, handleFatalAccess]);
 
+  /** Pide en un solo lote las URLs firmadas de los adjuntos de los mensajes que aún no se han pedido (#259). */
+  const ensureSignedAttachments = useCallback(async (conversationId: string, candidates: readonly ChatMessage[]) => {
+    const pending = candidates.filter((entry) => entry.attachments?.length && !attachmentRequests.current.has(entry.id)).slice(0, 50);
+    if (pending.length === 0 || Date.now() < attachmentRetryAt.current) return;
+    for (const entry of pending) attachmentRequests.current.add(entry.id);
+    try {
+      const byMessage = await fetchChatAttachmentsByMessage({
+        workspaceId, conversationId, messageIds: pending.map((entry) => entry.id),
+      });
+      if (active.current !== conversationId) return;
+      // Cada mensaje pedido queda resuelto (aunque sea []): evita «Cargando adjuntos…» infinito si algún objeto ya fue purgado.
+      const resolved: Record<string, ChatAttachmentItem[]> = {};
+      for (const entry of pending) resolved[entry.id] = byMessage[entry.id] ?? [];
+      setSignedAttachments((previous) => ({ ...previous, ...resolved }));
+      attachmentsFetchedAt.current = Date.now();
+      attachmentRetryAt.current = 0;
+    } catch {
+      // Sin cortar el sondeo del chat: se reintenta en un ciclo posterior.
+      for (const entry of pending) attachmentRequests.current.delete(entry.id);
+      if (active.current === conversationId) attachmentRetryAt.current = Date.now() + CHAT_POLL_MS * 3;
+    }
+  }, [workspaceId]);
+
   const revokeConversation = useCallback((id: string, reason: string) => {
     setDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
+    setAttachmentDrafts((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
+    uploadingConversations.current.delete(id);
+    setUploadProgressByConversation((previous) => setConversationUploadProgress(previous, id, null));
+    setAttachmentErrorByConversation((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
+    setFailedUploadByConversation((previous) => Object.fromEntries(Object.entries(previous).filter(([key]) => key !== id)));
     readThrough.current.delete(id);
     select(null);
     setActionError(reason);
@@ -315,6 +391,7 @@ export function ChatScreen({
           setMessages(page.messages);
           setBefore(page.before);
           loaded = true;
+          void ensureSignedAttachments(currentId, page.messages);
         }
         const update = await api.sync(currentId, cursor, signal);
         if (signal.aborted) return false;
@@ -340,6 +417,7 @@ export function ChatScreen({
         if (update.changes.length) {
           const previousLatest = latestNumber;
           setMessages((previous) => mergeChatMessages(previous, update.changes));
+          if (currentId) void ensureSignedAttachments(currentId, update.changes);
           const incomingItems = incomingMainMessages(update.changes, previousLatest, userId);
           const incoming = incomingItems.length;
           latestNumber = Math.max(latestNumber, ...update.changes.map((item) => item.number));
@@ -379,6 +457,16 @@ export function ChatScreen({
         }
         setLoading(false);
         setConnectionError(null);
+        // Las URLs firmadas caducan a la hora; con la conversación abierta se renuevan antes.
+        // Además se reintentan lotes fallidos o pendientes (>50 mensajes) en los ciclos de sondeo.
+        if (attachmentsFetchedAt.current > 0 && Date.now() - attachmentsFetchedAt.current > ATTACHMENT_URLS_REFRESH_MS
+          && messagesRef.current.some((entry) => entry.attachments?.length)) {
+          attachmentsFetchedAt.current = Date.now();
+          attachmentRequests.current.clear();
+        }
+        if (currentId && messagesRef.current.some((entry) => entry.attachments?.length && !attachmentRequests.current.has(entry.id))) {
+          void ensureSignedAttachments(currentId, messagesRef.current);
+        }
         if (Date.now() - directoryAt.current >= 30_000 && !document.hidden) {
           void loadDirectory(signal);
         }
@@ -402,9 +490,9 @@ export function ChatScreen({
       controller.abort();
       poll.stop();
     };
-  }, [accessLost, api, currentId, handleFatalAccess, loadDirectory, revokeConversation, select, userId, workspaceName]);
+  }, [accessLost, api, currentId, ensureSignedAttachments, handleFatalAccess, loadDirectory, revokeConversation, select, userId, workspaceName]);
 
-  async function submit(input: ChatViewCommand): Promise<boolean> {
+  async function runCommand(input: ChatViewCommand): Promise<ChatCommandResult | null> {
     const controller = new AbortController();
     mutations.current.add(controller);
     setActionError(null);
@@ -416,37 +504,98 @@ export function ChatScreen({
         setMessages((previous) => mergeChatMessages(previous, [message]));
       }
       refresh.current();
-      return true;
+      return result;
     } catch (error) {
       if (!controller.signal.aborted) {
         setActionError(displayError(error));
         if (hasStatus(error, 401) || hasStatus(error, 404)) refresh.current();
       }
-      return false;
+      return null;
     } finally {
       mutations.current.delete(controller);
     }
   }
 
+  async function submit(input: ChatViewCommand): Promise<boolean> {
+    return (await runCommand(input)) !== null;
+  }
+
+  /** Sube los adjuntos del compositor contra el mensaje ya enviado y guarda sus URLs firmadas (#259). */
+  async function uploadMessageAttachments(conversationId: string, messageId: string, drafts: readonly ComposerAttachmentDraft[]) {
+    uploadingConversations.current.add(conversationId);
+    setUploadProgressByConversation((previous) => setConversationUploadProgress(previous, conversationId, 0));
+    setAttachmentErrorByConversation((previous) => ({ ...previous, [conversationId]: null }));
+    try {
+      const signed = await uploadComposerAttachments({
+        workspaceId, conversationId, messageId, attachments: drafts, onProgress: (pct) => {
+          setUploadProgressByConversation((previous) => setConversationUploadProgress(previous, conversationId, pct));
+        },
+      });
+      const sentIds = new Set(drafts.map((item) => item.id));
+      setAttachmentDrafts((previous) => ({
+        ...previous, [conversationId]: (previous[conversationId] ?? []).filter((item) => !sentIds.has(item.id)),
+      }));
+      setFailedUploadByConversation((previous) => ({ ...previous, [conversationId]: null }));
+      if (active.current === conversationId) {
+        setSignedAttachments((previous) => ({ ...previous, ...(signed.length > 0 ? { [messageId]: signed } : {}) }));
+        refresh.current();
+      }
+    } catch (error) {
+      // El mensaje ya viajó: se explica con claridad y los borradores se conservan por conversación para reintentar.
+      const detail = error instanceof Error && error.message ? error.message : "No se pudieron subir los archivos adjuntos.";
+      setAttachmentErrorByConversation((previous) => ({ ...previous, [conversationId]: `El mensaje se envió, pero ocurrió un error con los adjuntos: ${detail}` }));
+      setFailedUploadByConversation((previous) => ({ ...previous, [conversationId]: { messageId, drafts: [...drafts] } }));
+    } finally {
+      uploadingConversations.current.delete(conversationId);
+      setUploadProgressByConversation((previous) => setConversationUploadProgress(previous, conversationId, null));
+    }
+  }
+
+  /** Reintenta la subida fallida de la conversación activa; solo los adjuntos que siguen en el compositor. */
+  function retryAttachmentUpload() {
+    const conversationId = currentId;
+    const failed = conversationId ? failedUploadByConversation[conversationId] ?? null : null;
+    if (!conversationId || !failed || uploadingConversations.current.has(conversationId)) return;
+    const currentIds = new Set((attachmentDrafts[conversationId] ?? []).map((item) => item.id));
+    const drafts = failed.drafts.filter((item) => currentIds.has(item.id));
+    if (drafts.length === 0) {
+      setFailedUploadByConversation((previous) => ({ ...previous, [conversationId]: null }));
+      setAttachmentErrorByConversation((previous) => ({ ...previous, [conversationId]: null }));
+      return;
+    }
+    void uploadMessageAttachments(conversationId, failed.messageId, drafts);
+  }
+
   async function send() {
     const id = currentId;
     const body = draft.text.trim();
-    if (!id || active.current !== id || !body || sending.current.has(id)) return;
+    const pendingAttachments = id ? attachmentDrafts[id] ?? [] : [];
+    if (!id || active.current !== id || sending.current.has(id) || uploadingConversations.current.has(id)) return;
+    if (!body) {
+      const notice = sendWithoutBodyNotice(pendingAttachments.length);
+      if (notice) setAttachmentErrorByConversation((previous) => ({ ...previous, [id]: notice }));
+      return;
+    }
+    setAttachmentErrorByConversation((previous) => ({ ...previous, [id]: null }));
     const key = draft.key ?? crypto.randomUUID();
     const replyToId = replyingToId && messages.some((entry) => entry.id === replyingToId) ? replyingToId : null;
     sending.current.add(id);
     const mentions = draft.mentions ?? [];
     setDrafts((previous) => ({ ...previous, [id]: { text: draft.text, key, sending: true, failed: false, mentions } }));
     const mentioned = mentionsToSend(mentions, people, body);
-    const ok = await submit({
+    const result = await runCommand({
       kind: "send", conversationId: id, retryKey: key, body,
       ...(replyToId ? { replyToId } : {}), ...(mentioned.length ? { mentionedUserIds: mentioned } : {}),
     });
     sending.current.delete(id);
+    const ok = result !== null;
     if (ok && replyToId) setReplyingToId((previous) => previous === replyToId ? null : previous);
     setDrafts((previous) => previous[id]?.key !== key ? previous : {
       ...previous, [id]: draftAfterSend(draft.text, key, mentions, ok),
     });
+    if (ok && pendingAttachments.length > 0 && result?.message) {
+      await uploadMessageAttachments(id, result.message.id, pendingAttachments);
+    }
   }
 
   async function sendThreadReply(rootMessageId: string, body: string): Promise<boolean> {
@@ -488,6 +637,7 @@ export function ChatScreen({
       if (controller.signal.aborted) return;
       setMessages((previous) => mergeChatMessages(previous, page.messages));
       setBefore(page.before);
+      void ensureSignedAttachments(id, page.messages);
     } catch (error) {
       if (controller.signal.aborted) return;
       if (hasStatus(error, 404)) revokeConversation(id, displayError(error));
@@ -552,12 +702,15 @@ export function ChatScreen({
     if (!currentId || !threadRootId) return;
     const controller = new AbortController();
     api.history(currentId, null, controller.signal, threadRootId).then((page) => {
-      if (!controller.signal.aborted) setMessages((previous) => mergeChatMessages(previous, page.messages));
+      if (!controller.signal.aborted) {
+        setMessages((previous) => mergeChatMessages(previous, page.messages));
+        void ensureSignedAttachments(currentId, page.messages);
+      }
     }, (error: unknown) => {
       if (!controller.signal.aborted) setActionError(displayError(error));
     });
     return () => controller.abort();
-  }, [api, currentId, threadRootId]);
+  }, [api, currentId, ensureSignedAttachments, threadRootId]);
 
   const mainMessages = messages.filter((entry) => !entry.threadRootId && (before === null || entry.number >= before));
   const threadMessages = threadRootId ? messages.filter((entry) => entry.threadRootId === threadRootId) : [];
@@ -568,13 +721,18 @@ export function ChatScreen({
     <a href="/hub" className="mt-2 inline-flex min-h-11 items-center font-semibold text-(--accent-primary)">Volver al Hub</a>
   </section>;
 
+  const currentUploadProgress = currentId ? (uploadProgressByConversation[currentId] ?? null) : null;
+  const currentAttachmentError = currentId ? (attachmentErrorByConversation[currentId] ?? null) : null;
+  const currentFailedUpload = currentId ? (failedUploadByConversation[currentId] ?? null) : null;
+
   return <ChatView workspaceName={workspaceName} userId={userId} canManage={role === "owner" || role === "admin"}
     canSend={role !== "viewer"} unreadOnly={unreadOnly} conversations={conversations} people={people} currentId={currentId}
     listLoading={!listReady} messages={mainMessages} loading={loading} hasOlder={before !== null} loadingOlder={loadingOlder}
-    draft={draft.text} sending={draft.sending} failedSend={draft.failed} error={actionError ?? connectionError}
+    draft={draft.text} sending={draft.sending || currentUploadProgress !== null} failedSend={draft.failed} error={actionError ?? connectionError}
     directoryError={directoryError} onRetryDirectory={() => void loadDirectory()} notice={notice}
     unreadMentionsCount={unreadMentionsCount} unreadMentionMessageIds={mentionIds}
-    reactionsByMessage={reactionsByMessage} activeThreadRootId={threadRootId} threadMessages={threadMessages}
+    reactionsByMessage={reactionsByMessage} attachmentsByMessage={signedAttachments}
+    activeThreadRootId={threadRootId} threadMessages={threadMessages}
     replyingToMessageId={replyingToId}
     onReplyToMessage={(message) => setReplyingToId(message?.id ?? null)}
     onOpenThread={(message) => setThreadRootId(message?.id ?? null)}
@@ -584,13 +742,33 @@ export function ChatScreen({
     onMarkMentionsRead={handleMarkMentionsRead}
     onFilter={setUnreadOnly} onSelect={select} onOlder={() => void loadOlder()}
     onVisible={markVisible} onCommand={submit}
-    typingUserIds={typingUserIds} onTyping={sendTyping} attachmentsEnabled={false}
+    typingUserIds={typingUserIds} onTyping={sendTyping} attachmentsEnabled
+    attachments={currentId ? attachmentDrafts[currentId] ?? [] : []}
+    onAttachmentsChange={(next) => {
+      if (!currentId) return;
+      setAttachmentDrafts((previous) => ({ ...previous, [currentId]: next }));
+      if (currentFailedUpload) {
+        const remainingIds = new Set(next.map((item) => item.id));
+        if (!currentFailedUpload.drafts.some((item) => remainingIds.has(item.id))) {
+          setFailedUploadByConversation((previous) => ({ ...previous, [currentId]: null }));
+          setAttachmentErrorByConversation((previous) => ({ ...previous, [currentId]: null }));
+        }
+      } else if (next.length === 0) {
+        setAttachmentErrorByConversation((previous) => ({ ...previous, [currentId]: null }));
+      }
+    }}
+    uploadProgress={currentUploadProgress} attachmentError={currentAttachmentError}
+    onRetryAttachmentUpload={currentFailedUpload ? retryAttachmentUpload : undefined}
     mentionedUserIds={draft.mentions ?? noMentions}
     onMentionsChange={(ids) => {
       if (currentId) setDrafts((previous) => ({ ...previous, [currentId]: { ...(previous[currentId] ?? emptyDraft), mentions: ids } }));
     }}
     onDraft={(text) => {
-      if (currentId) setDrafts((previous) => {
+      if (!currentId) return;
+      if (text.trim() && !currentFailedUpload) {
+        setAttachmentErrorByConversation((previous) => previous[currentId] ? { ...previous, [currentId]: null } : previous);
+      }
+      setDrafts((previous) => {
         const old = previous[currentId];
         const keep = old?.key !== undefined && old.text.trim() === text.trim();
         const mentions = old?.mentions ?? [];
