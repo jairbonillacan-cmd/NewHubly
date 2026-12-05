@@ -262,10 +262,23 @@ describe("Fase 2 · Marcas, piezas y eventos del calendario editorial con RLS (A
       tx.update(contentPieces).set({ visibility: "workspace" }).where(eq(contentPieces.id, privatePiece!.id)),
     ), /workspace_piece_requires_workspace_brand/, "23514");
 
-    // Un proceso de servicio sin persona en contexto no puede ligar marcas: se exige withUserContext.
+    // Actualizar una pieza workspace existente para ligarla a una marca privada también se rechaza.
+    const [wsPieceForUpdate] = await withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.insert(contentPieces).values({
+        workspaceId: agencyAId, brandId: brandAId, createdBy: ownerA,
+        title: "Pieza agencia para cambio de marca", plannedDate: "2026-11-26", visibility: "workspace",
+      }).returning());
+    await expectPgError(() => withUserContext({ sub: ownerA, role: "authenticated" }, (tx) =>
+      tx.update(contentPieces).set({ brandId: ownPrivateBrand!.id }).where(eq(contentPieces.id, wsPieceForUpdate!.id)),
+    ), /workspace_piece_requires_workspace_brand/, "23514");
+
+    // Un proceso de servicio sin persona en contexto no puede ligar marcas (ni en INSERT ni en UPDATE): se exige withUserContext.
     await expectPgError(() =>
       db.execute(sql`insert into public.content_pieces (workspace_id, brand_id, created_by, title, planned_date)
         values (${agencyAId}::uuid, ${brandAId}::uuid, ${ownerA}::uuid, 'Pieza de servicio', '2026-11-26')`),
+    /content_piece_brand_requires_user_context/, "23514");
+    await expectPgError(() =>
+      db.execute(sql`update public.content_pieces set brand_id = ${ownPrivateBrand!.id}::uuid where id = ${wsPieceForUpdate!.id}::uuid`),
     /content_piece_brand_requires_user_context/, "23514");
 
     // Privatizar una marca workspace desvincula piezas workspace y piezas privadas ajenas,
@@ -301,11 +314,15 @@ describe("Fase 2 · Marcas, piezas y eventos del calendario editorial con RLS (A
     expect(ownPrivAfter?.brandId).toBe(sharedBrand!.id);
     expect(otherPrivAfter?.brandId).toBeNull();
 
-    // Un admin/owner no puede borrar con DELETE sin RETURNING una pieza privada de otro miembro.
+    // Un admin/owner ejecutando DELETE sin WHERE ni RETURNING (sin activar la política SELECT)
+    // borra las piezas workspace pero nunca las piezas privadas de otros miembros.
     await withUserContext({ sub: adminA, role: "authenticated" }, (tx) =>
-      tx.execute(sql`delete from public.content_pieces where id = ${otherPrivWithShared!.id}::uuid`));
+      tx.execute(sql`delete from public.content_pieces`));
+    const [wsDeleted] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
+      tx.select().from(contentPieces).where(eq(contentPieces.id, wsPiece!.id)));
     const [stillExists] = await withUserContext({ sub: editorA, role: "authenticated" }, (tx) =>
       tx.select().from(contentPieces).where(eq(contentPieces.id, otherPrivWithShared!.id)));
+    expect(wsDeleted).toBeUndefined();
     expect(stillExists?.id).toBe(otherPrivWithShared!.id);
   });
 });
