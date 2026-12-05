@@ -20,7 +20,7 @@ export interface Clock { now(): Date; todayString(): string; }
 export interface IdGenerator { generate(): string; }
 /** `role` es obligatorio: sale de la fila de membresía y nunca se supone (issue 310). */
 export interface AppContext { workspaceId: string; userId: string; role: WorkspaceRole; }
-export interface NoteFilter { isPinned?: boolean; isArchived?: boolean; visibility?: ItemVisibility; }
+export interface NoteFilter { isPinned?: boolean; isArchived?: boolean; visibility?: ItemVisibility; query?: string; }
 export interface TodoFilter { noteId?: string | null; isDone?: boolean; visibility?: ItemVisibility; }
 
 export interface NoteRepository {
@@ -52,7 +52,8 @@ export class InMemoryNoteRepository implements NoteRepository {
   private items = new Map<string, Note>();
   async findById(id: string) { return this.items.get(id) ?? null; }
   async findByWorkspace(wId: string, uId: string, f?: NoteFilter) {
-    return Array.from(this.items.values()).filter(n => n.workspaceId === wId && (n.createdBy === uId || getEffectiveVisibility(n) === 'workspace') && (f?.isPinned === undefined || n.isPinned === f.isPinned) && (f?.isArchived === undefined || n.isArchived === f.isArchived) && (f?.visibility === undefined || getEffectiveVisibility(n) === f.visibility));
+    const q = f?.query?.trim().toLowerCase();
+    return Array.from(this.items.values()).filter(n => n.workspaceId === wId && (n.createdBy === uId || getEffectiveVisibility(n) === 'workspace') && (f?.isPinned === undefined || n.isPinned === f.isPinned) && (f?.isArchived === undefined || n.isArchived === f.isArchived) && (f?.visibility === undefined || getEffectiveVisibility(n) === f.visibility) && (!q || n.title.toLowerCase().includes(q) || n.content.toLowerCase().includes(q)));
   }
   async save(n: Note) { this.items.set(n.id, n); } async delete(id: string) { this.items.delete(id); }
 }
@@ -133,6 +134,19 @@ export async function archiveNote(r: NoteRepository, c: Clock, id: string, isArc
 }
 
 export const listNotes = (r: NoteRepository, ctx: AppContext, f?: NoteFilter) => r.findByWorkspace(ctx.workspaceId, ctx.userId, f);
+
+/** Carga todos los pendientes en una sola consulta al repositorio preservando el orden canónico por vista y prioridad (issue 291). */
+export async function listTodosForDashboard(repo: TodoRepository, clock: Clock, ctx: AppContext): Promise<Todo[]> {
+  const all = await repo.findByWorkspace(ctx.workspaceId, ctx.userId), ref = clock.todayString();
+  const ordered = [
+    ...sortTodosForView(all.filter(t => isToday(t, ref)), 'today', ref),
+    ...sortTodosForView(all.filter(t => isUpcoming(t, ref)), 'upcoming', ref),
+    ...sortTodosForView(all.filter(t => isNoDate(t)), 'no_date', ref),
+    ...sortTodosForView(all.filter(t => isDoneView(t)), 'done', ref),
+  ];
+  const seen = new Set<string>();
+  return ordered.filter(t => (seen.has(t.id) ? false : (seen.add(t.id), true)));
+}
 
 export async function createTodo(repo: TodoRepository, clock: Clock, idGen: IdGenerator, input: CreateTodoInput, ctx: AppContext, noteRepo?: NoteRepository): Promise<Todo> {
   const vis = input.visibility ?? 'private', role = roleOf(ctx);

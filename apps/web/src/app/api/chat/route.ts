@@ -1,11 +1,12 @@
 import { ChatAccessError, ChatRequestError } from "@hubly/application";
 import {
-  chatCommandSchema, chatExportSchema, chatHistoryResultSchema, chatHistorySchema, chatMessageSchema,
-  chatParticipantSchema, chatScopeSchema, chatSyncResultSchema, chatSyncSchema, type ChatMessage,
+  chatCommandSchema, chatConversationSchema, chatExportSchema, chatHistoryResultSchema, chatHistorySchema, chatMessageSchema,
+  chatParticipantSchema, chatScopeSchema, chatSyncResultSchema, chatSyncSchema, type ChatConversation, type ChatMessage,
 } from "@hubly/contracts";
 import { SessionExpiredError } from "../../../server/composition/auth";
 import { getChatService } from "../../../server/composition/chat";
 import { ChatAttachmentError, ChatAttachmentPurgeError, purgeMessageAttachmentsFromStorage } from "../../../server/composition/chat-attachments";
+import { isJsonContentType, isSameOriginRequest } from "../../../server/composition/http";
 import { signCoworkerAvatars } from "../../../server/composition/profile";
 
 export const dynamic = "force-dynamic";
@@ -35,11 +36,16 @@ function failed(error: unknown) {
   }
 }
 
-function download(messages: ChatMessage[], format: "json" | "md") {
+/** Nombre legible de cada conversación para el Markdown; si no se conoce, queda el id. */
+function conversationLabels(conversations: ChatConversation[]): Map<string, string> {
+  return new Map(conversations.map(({ id, kind, slug }) => [id, kind === "channel" && slug ? `#${slug}` : "Mensaje directo"]));
+}
+
+function download(messages: ChatMessage[], format: "json" | "md", labels: Map<string, string> = new Map()) {
   const content = format === "json"
     ? JSON.stringify({ version: 1, messages }, null, 2)
     : ["# Mensajes de la agencia en Hubly", ...messages.map(({ sentAt, conversationId, body }) =>
-      `## ${sentAt} · ${conversationId}\n\n${(body ?? "").split("\n").map((line) => `    ${line}`).join("\n")}`),
+      `## ${sentAt} · ${labels.get(conversationId) ?? conversationId}\n\n${(body ?? "").split("\n").map((line) => `    ${line}`).join("\n")}`),
     ].join("\n\n");
   return new Response(content, { headers: {
     ...privateHeaders,
@@ -86,7 +92,13 @@ export async function GET(request: Request): Promise<Response> {
       case "export": {
         const input = chatExportSchema.safeParse({ workspaceId, format: params.get("format") });
         if (!input.success) return json({ error: "El formato de descarga no es válido." }, 400);
-        return download(chatMessageSchema.array().parse(await chat.exportAgency(workspaceId)), input.data.format);
+        const messages = chatMessageSchema.array().parse(await chat.exportAgency(workspaceId));
+        if (input.data.format === "json") return download(messages, "json");
+        // Los rótulos son una ayuda: si la lista falla, el owner igual recibe sus datos, con el id (Constitución #5).
+        const labels = await chat.list(workspaceId)
+          .then((list) => conversationLabels(chatConversationSchema.array().parse(list)))
+          .catch(() => new Map<string, string>());
+        return download(messages, "md", labels);
       }
       default: return json({ error: "La solicitud de chat no es válida." }, 400);
     }
@@ -95,20 +107,8 @@ export async function GET(request: Request): Promise<Response> {
   }
 }
 
-function sameOrigin(request: Request): boolean {
-  const source = request.headers.get("origin");
-  if (!source) return false;
-  const target = new URL(request.url);
-  if (source === target.origin) return true;
-  // Next puede normalizar 127.0.0.1 a localhost y el proxy termina HTTPS antes del servidor.
-  const host = request.headers.get("host");
-  const scheme = request.headers.get("x-forwarded-proto") ?? target.protocol.slice(0, -1);
-  return Boolean(host) && (scheme === "https" || scheme === "http") && source === `${scheme}://${host}`;
-}
-
 export async function POST(request: Request): Promise<Response> {
-  if (!sameOrigin(request)
-      || request.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
+  if (!isSameOriginRequest(request) || !isJsonContentType(request)) {
     return json({ error: "La solicitud de chat no está permitida." }, 403);
   }
   const value: unknown = await request.json().catch(() => null);
