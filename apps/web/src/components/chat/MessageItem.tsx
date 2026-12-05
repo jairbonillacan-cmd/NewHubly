@@ -302,7 +302,7 @@ export function MessageItem({
           </mark>
         ) : seg.text)}
       </p>}
-      {entry.body !== null && entry.attachments !== undefined && entry.attachments.length > 0 && (
+      {entry.body !== null && ((signedAttachments?.length ?? 0) > 0 || (entry.attachments?.length ?? 0) > 0) && (
         signedAttachments?.length
           ? <ChatAttachmentList attachments={signedAttachments} />
           : <p role="status" className="mt-1.5 text-xs text-(--text-muted)">Cargando adjuntos…</p>

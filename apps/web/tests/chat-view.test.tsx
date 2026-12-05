@@ -471,6 +471,22 @@ describe("Adjuntos visibles en los mensajes (issue 259)", () => {
     })).rejects.toThrow("Chat no disponible.");
   });
 
+  it("muestra de inmediato los adjuntos recién subidos antes del siguiente sondeo y los oculta si el mensaje se retiró", () => {
+    const justSent: ChatMessage = { ...entry, id: "m-fresh", body: "Recién subido", number: 5, change: 5, attachments: [] };
+    const html = renderToStaticMarkup(
+      <ChatView {...props} messages={[justSent]} attachmentsByMessage={{ "m-fresh": signed }} />,
+    );
+    expect(html).toContain('data-attachment-kind="image"');
+    expect(html).toContain("Descargar planos.png");
+
+    const retired: ChatMessage = { ...msgWithAttachments, body: null };
+    const retiredHtml = renderToStaticMarkup(
+      <ChatView {...props} messages={[retired]} attachmentsByMessage={{ "m-att": signed }} />,
+    );
+    expect(retiredHtml).not.toContain("data-attachment-kind");
+    expect(retiredHtml).not.toContain("Cargando adjuntos…");
+  });
+
   it("sin texto, el aviso explica que los adjuntos necesitan un mensaje", () => {
     expect(sendWithoutBodyNotice(2)).toBe("Escribe un mensaje para enviar los archivos adjuntos.");
     expect(sendWithoutBodyNotice(0)).toBeNull();

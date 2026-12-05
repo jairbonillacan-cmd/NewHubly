@@ -316,13 +316,14 @@ export function ChatScreen({
       const byMessage = await fetchChatAttachmentsByMessage({
         workspaceId, conversationId, messageIds: pending.map((entry) => entry.id),
       });
+      if (active.current !== conversationId) return;
       setSignedAttachments((previous) => ({ ...previous, ...byMessage }));
       attachmentsFetchedAt.current = Date.now();
       attachmentRetryAt.current = 0;
     } catch {
       // Sin cortar el sondeo del chat: se reintenta en un ciclo posterior.
       for (const entry of pending) attachmentRequests.current.delete(entry.id);
-      attachmentRetryAt.current = Date.now() + CHAT_POLL_MS * 3;
+      if (active.current === conversationId) attachmentRetryAt.current = Date.now() + CHAT_POLL_MS * 3;
     }
   }, [workspaceId]);
 
@@ -501,20 +502,27 @@ export function ChatScreen({
     setAttachmentError(null);
     try {
       const signed = await uploadComposerAttachments({
-        workspaceId, conversationId, messageId, attachments: drafts, onProgress: setUploadProgress,
+        workspaceId, conversationId, messageId, attachments: drafts, onProgress: (pct) => {
+          if (active.current === conversationId) setUploadProgress(pct);
+        },
       });
-      setSignedAttachments((previous) => ({ ...previous, ...(signed.length > 0 ? { [messageId]: signed } : {}) }));
       const sentIds = new Set(drafts.map((item) => item.id));
       setAttachmentDrafts((previous) => ({
         ...previous, [conversationId]: (previous[conversationId] ?? []).filter((item) => !sentIds.has(item.id)),
       }));
-      setFailedUpload(null);
+      if (active.current === conversationId) {
+        setSignedAttachments((previous) => ({ ...previous, ...(signed.length > 0 ? { [messageId]: signed } : {}) }));
+        setFailedUpload(null);
+        refresh.current();
+      }
     } catch (error) {
       // El mensaje ya viajó: los borradores se conservan para reintentar la subida.
-      setAttachmentError(error instanceof Error ? error.message : "No se pudieron subir los archivos adjuntos.");
-      setFailedUpload({ conversationId, messageId, drafts: [...drafts] });
+      if (active.current === conversationId) {
+        setAttachmentError(error instanceof Error ? error.message : "No se pudieron subir los archivos adjuntos.");
+        setFailedUpload({ conversationId, messageId, drafts: [...drafts] });
+      }
     } finally {
-      setUploadProgress(null);
+      if (active.current === conversationId) setUploadProgress(null);
     }
   }
 

@@ -195,12 +195,17 @@ describe("Chat: casos de uso y repositorio", { timeout: 30000 }, () => {
   });
 
   it("incluye los adjuntos registrados en el historial, la sincronización y el envío (issue 259)", async () => {
-    const sent = (await send("Mira estos planos")).message!;
+    // La prueba de paginación inserta 54 mensajes del editor en el último minuto: se usa peer para no chocar con el límite de envío.
+    const colleague = makeService(peer, "editor");
+    const sent = (await colleague.command({
+      kind: "send", workspaceId, conversationId: general, body: "Mira estos planos", retryKey: randomUUID(),
+    })).message!;
+    expect(sent.attachments).toEqual([]);
     const reserve = async (query: ReturnType<typeof sql>) =>
-      (await withUserContext({ sub: editor, role: "authenticated" }, (tx) => tx.execute<{ id: string }>(query)))[0]!.id;
+      (await withUserContext({ sub: peer, role: "authenticated" }, (tx) => tx.execute<{ id: string }>(query)))[0]!.id;
     const reservationId = await reserve(sql`select id from private.chat_reserve_attachment_upload(
       ${workspaceId}::uuid, ${general}::uuid, ${sent.id}::uuid, 'planos.pdf', 'application/pdf', 2048)`);
-    await withUserContext({ sub: editor, role: "authenticated" }, (tx) => tx.execute(sql`
+    await withUserContext({ sub: peer, role: "authenticated" }, (tx) => tx.execute(sql`
       select private.chat_register_attachment(${workspaceId}::uuid, ${general}::uuid, ${sent.id}::uuid,
         ${reservationId}::uuid, 'planos.pdf', 'application/pdf', 2048, null, null)`));
 
