@@ -36,7 +36,7 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     // Lienzo usa curva ease-out (--motion-ease), sombras desde tokens y quita transform en movimiento reducido.
     expect(css).toMatch(/\.hubly-lienzo-item\s*\{[^}]*transition:\s*transform\s+var\(--motion-space\)\s+var\(--motion-ease\)/);
     expect(css).toContain("--lienzo-sombra-flotando");
-    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^}]*\.hubly-lienzo-item\[data-estado\]\s*\{[^}]*transform:\s*none;/);
+    expect(css).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{[^\n]*\.hubly-lienzo-item\[data-estado\]\s*\{[^}]*transform:\s*none;/);
     // Lienzo.tsx y Carril.tsx sincronizados con tokens y movimiento reducido.
     const lienzo = readFileSync(new URL("./Lienzo.tsx", import.meta.url), "utf8");
     const carril = readFileSync(new URL("./Carril.tsx", import.meta.url), "utf8");
