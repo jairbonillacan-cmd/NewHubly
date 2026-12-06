@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { CalendarioMes, CalendarioSemana, type CalendarioPiezaItem } from "../index";
+import { CalendarioMes, CalendarioSemana, PiezaChip, type CalendarioPiezaItem } from "../index";
 
 const DIA = "2026-12-09";
 const PIEZAS: CalendarioPiezaItem[] = [
@@ -32,5 +32,15 @@ describe("Reprogramar arrastrando (issue 196)", () => {
   it("el detalle ofrece «Mover a» como alternativa al arrastre (WCAG 2.5.7)", () => {
     const source = readFileSync(new URL("./PiezaDetalleDialog.tsx", import.meta.url), "utf8");
     expect(source).toMatch(/<Label>Mover a<\/Label>/);
+  });
+});
+
+describe("Ficha de pieza en celdas estrechas (issue 196)", () => {
+  it("la hora nunca se recorta: si falta ancho, el estado baja de línea", () => {
+    const html = renderToStaticMarkup(createElement(PiezaChip, { pieza: { ...PIEZAS[0]!, hora: "10:30", estado: "revision" }, compact: true }));
+    const hora = /<span class="([^"]*)">· 10:30<\/span>/.exec(html);
+    expect(hora?.[1]).toContain("shrink-0");
+    expect(hora?.[1]).not.toContain("truncate");
+    expect(html).toMatch(/class="flex w-full flex-wrap/);
   });
 });

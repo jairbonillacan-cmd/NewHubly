@@ -2,7 +2,7 @@
 import { contentPiecePermissions, getNextContentStatuses, type Brand, type ContentPiece, type ContentPieceEvent, type ContentWorkspaceSnapshot } from "@hubly/application";
 import { contentChannelSchema, contentV1StatusSchema } from "@hubly/contracts";
 import {
-  CANAL_INFO, CalendarioAviso, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, formatCalendarioDateLong, moverAnclaCalendario,
+  CANAL_INFO, CalendarioAviso, ROLE_LABEL, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, formatCalendarioDateLong, moverAnclaCalendario,
   tituloPeriodoCalendario, vistaCalendarioPorDefecto,
   type CalendarioAvisoProps, type CalendarioEstadoPieza, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
 } from "@hubly/ui";
@@ -46,9 +46,21 @@ export function toPiezaItem(piece: ContentPiece, brands: ReadonlyMap<string, Bra
   };
 }
 
-export function memberName(member: ContentWorkspaceSnapshot["members"][number], currentUserId: string): string {
-  if (member.userId === currentUserId) return "Tú";
-  return member.displayName?.trim() || member.email?.split("@")[0] || "Persona del equipo";
+/**
+ * Nombre de cada persona del espacio para el calendario: «Tú», su nombre visible o su correo. Sin ninguno de los dos
+ * (el servicio no expone correos), se usa su rol y, si varias comparten rol, un número: nunca dos personas iguales ni su id.
+ */
+export function memberNames(members: ContentWorkspaceSnapshot["members"], currentUserId: string): Map<string, string> {
+  const sinNombre = new Map<string, number>();
+  const porRol = members.reduce((cuenta, m) => (m.userId !== currentUserId && !m.displayName?.trim() && !m.email ? cuenta.set(m.role, (cuenta.get(m.role) ?? 0) + 1) : cuenta), new Map<string, number>());
+  return new Map(members.map((member) => {
+    if (member.userId === currentUserId) return [member.userId, "Tú"];
+    const nombre = member.displayName?.trim() || member.email?.split("@")[0];
+    if (nombre) return [member.userId, nombre];
+    const n = (sinNombre.get(member.role) ?? 0) + 1;
+    sinNombre.set(member.role, n);
+    return [member.userId, `Persona del equipo · ${ROLE_LABEL[member.role]}${(porRol.get(member.role) ?? 0) > 1 ? ` ${n}` : ""}`];
+  }));
 }
 
 /**
@@ -107,7 +119,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   }, []);
 
   const brands = useMemo(() => new Map((snapshot?.brands ?? []).map((brand) => [brand.id, brand])), [snapshot]);
-  const nombres = useMemo(() => new Map((snapshot?.members ?? []).map((member) => [member.userId, memberName(member, currentUserId)])), [snapshot, currentUserId]);
+  const nombres = useMemo(() => memberNames(snapshot?.members ?? [], currentUserId), [snapshot, currentUserId]);
   const piezas = useMemo(() => {
     const role = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
     return (snapshot?.pieces ?? []).map((piece) => ({
@@ -120,9 +132,9 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     marca: (snapshot?.brands ?? []).filter((brand) => !brand.archivedAt).map((brand) => ({ id: brand.id, nombre: brand.name })),
     canal: contentChannelSchema.options.map((canal) => ({ id: canal, nombre: CANAL_INFO[canal].label })),
     estado: contentV1StatusSchema.options.map((estado) => ({ id: estado, nombre: ESTADO_PIEZA_LABEL[estado] })),
-    responsable: (snapshot?.members ?? []).length > 1 ? (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: memberName(member, currentUserId) })) : [],
+    responsable: (snapshot?.members ?? []).length > 1 ? (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })) : [],
     campana: (snapshot?.campaigns ?? []).map((campana) => ({ id: campana, nombre: campana })),
-  }), [snapshot, currentUserId]);
+  }), [snapshot, nombres]);
 
   const rol = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
   const actor = { userId: currentUserId, role: rol };
@@ -251,7 +263,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const marcasFormulario = useMemo(() => (snapshot?.brands ?? []).map((brand) => ({
     id: brand.id, nombre: brand.name, compartida: brand.visibility === "workspace", archivada: Boolean(brand.archivedAt),
   })), [snapshot]);
-  const personasFormulario = useMemo(() => (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: memberName(member, currentUserId) })), [snapshot, currentUserId]);
+  const personasFormulario = useMemo(() => (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })), [snapshot, nombres]);
 
   const vacio = snapshot !== null && piezas.length === 0;
   const hayFiltros = Object.values(url.filtros).some(Boolean);
