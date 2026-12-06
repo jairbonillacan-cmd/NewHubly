@@ -96,6 +96,8 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       NEXT_PUBLIC_SITE_URL: "https://hubly.mx",
       EMAIL_PROVIDER: "resend",
       EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: expect.stringMatching(/^0x4[A-Za-z0-9_-]{18,}$/),
+      TURNSTILE_ALLOWED_HOSTNAMES: "hubly.mx",
     });
     expect(prod.observability).toEqual({
       enabled: true,
@@ -103,6 +105,20 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       logs: { enabled: true, invocation_logs: true },
       traces: { enabled: true },
     });
+
+    // Fase 6: los UUID de D1 deben ser reales y distintos entre dev y prod (nunca el placeholder nulo
+    // ni la misma base para previews y producción).
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const devId = (parsed.d1_databases[0] as { database_id?: string }).database_id;
+    const prodId = (prod.d1_databases[0] as { database_id?: string }).database_id;
+    expect(devId).toMatch(uuid);
+    expect(prodId).toMatch(uuid);
+    expect(devId).not.toBe("00000000-0000-0000-0000-000000000000");
+    expect(prodId).not.toBe("00000000-0000-0000-0000-000000000000");
+    expect(devId).not.toBe(prodId);
+    // La raíz (previews/local) nunca hereda la Site Key ni los hostnames de producción.
+    expect(parsed.vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY).toBeUndefined();
+    expect(parsed.vars.TURNSTILE_ALLOWED_HOSTNAMES).toBeUndefined();
 
     for (const secretKey of ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "R2_SECRET_ACCESS_KEY", "TURNSTILE_SECRET_KEY"]) {
       expect(parsed.vars[secretKey]).toBeUndefined();
