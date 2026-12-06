@@ -65,6 +65,11 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     };
 
     expect(parsed.name).toBe("hubly-web");
+    // Fase 6: el preview solo vive en preview.hubly.mx (detrás de Access), nunca en *.workers.dev.
+    const rootRouting = parsed as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(rootRouting.workers_dev).toBe(false);
+    expect(rootRouting.preview_urls).toBe(false);
+    expect(rootRouting.routes).toEqual([{ pattern: "preview.hubly.mx", custom_domain: true }]);
     expect(parsed.compatibility_flags).toContain("nodejs_compat");
     expect(parsed.main).toBe("vinext/server/fetch-handler");
     expect(parsed.assets.binding).toBe("ASSETS");
