@@ -1,6 +1,6 @@
 # Visión de producto y voz de Hubly
 
-Estado: vigente desde el 6 de noviembre de 2026 (issue 131). La aprobó el dueño. Resume y ajusta al repositorio el documento «Product Vision & Brand Direction».
+Estado: vigente desde el 6 de noviembre de 2026 (issue 131). La aprobó el dueño. Resume y ajusta al repositorio el documento «Product Vision & Brand Direction». Tabla de estado (§2) y estado arquitectónico (§6) sincronizados con el código real y el [PRD oficial](PRD.md) el 6 de diciembre de 2026.
 
 Este documento guía los textos públicos, la landing y las propuestas de producto. No cambia la [Constitución](../CONSTITUCION.md): «¿qué sigue y quién lo tiene?» sigue siendo la pregunta de cada pantalla, y la pieza sigue siendo la columna vertebral del contenido.
 
@@ -18,20 +18,20 @@ Este documento guía los textos públicos, la landing y las propuestas de produc
 
 ## 2. Qué existe hoy y qué no
 
-Antes de escribir un texto o proponer una función, se comprueba aquí. Que exista un botón o una pantalla no significa que la función esté hecha. Esta tabla se actualiza cuando cambia una etiqueta.
+Antes de escribir un texto o proponer una función, se comprueba aquí y en el mapa detallado de [PRD.md](PRD.md). Que exista un botón o una pantalla no significa que la función esté hecha. Esta tabla se actualiza cuando cambia una etiqueta.
 
 | Área | Estado | Qué hay |
 |---|---|---|
-| Cuenta | Disponible | Registro e inicio de sesión con correo y contraseña o con enlace mágico, y confirmación por correo |
-| Organizar ideas y tareas | Disponible | Hoy (vencidos, hoy, próximos, sin fecha, hechos), notas con autoguardado, pendientes creados desde una nota, captura en una línea (fecha, prioridad y nota), búsqueda, fondo propio, modo claro/oscuro, exportación y zona horaria |
-| Trabajar con tu equipo | Muy pronto | Primera versión en código: crear agencia, invitar con un enlace, roles y notas compartidas. La landing la marca «Muy pronto» hasta cerrar la experiencia |
-| Contenido (piezas, calendario editorial, borradores, medios) | Próximamente | Solo la página «Próximamente» del carril |
-| Marcas y clientes | Próximamente | Solo la página «Próximamente» de Clientes; no existe la entidad «marca» |
+| Cuenta | Disponible | Registro e inicio de sesión con correo y contraseña o con enlace mágico, confirmación por correo, perfil y avatar |
+| Organizar ideas y tareas | Disponible | Hoy (vencidos, hoy, próximos, sin fecha, hechos), notas con autoguardado, pendientes creados desde una nota, captura en una línea (fecha, prioridad y nota), búsqueda, 21 fondos y fondo propio, modo claro/oscuro, exportación (JSON/MD) y zona horaria |
+| Trabajar con tu equipo | Disponible *(chat interno en piloto)* | Crear agencias, invitar con enlace temporal, 4 roles y notas/pendientes compartidos ya están en producción; el chat interno de agencia funciona en piloto para agencias habilitadas |
+| Calendario editorial y marcas/clientes | En piloto | `/calendario`, `/clientes` y exportación (`/api/contenido` en JSON, Markdown e ICS) activos en espacios del piloto; fuera del piloto muestran «Próximamente» |
+| Contenido (compositor de piezas y biblioteca de medios) | Próximamente | `/contenido` muestra todavía la página «Próximamente» del carril |
 | Revisión y aprobación del cliente | Próximamente | Nada construido |
 | Programación y publicación en redes | Próximamente | Nada construido |
-| Reportes y métricas | Próximamente | Solo la página «Próximamente» de Reportes |
+| Reportes y métricas / Anuncios | Próximamente | Solo las páginas «Próximamente» de Reportes y Anuncios (`/anuncios` aplazado a Fase 5+) |
 | Integraciones, automatización e IA | Sin fecha | No se anuncian en la landing |
-| Precios | Próximamente | `/precios` muestra los planes sin monto |
+| Precios | Próximamente | `/precios` muestra los planes sin monto hasta cerrar la Fase 3 |
 
 ## 3. Cómo habla Hubly
 
@@ -82,21 +82,23 @@ Debe responder, en este orden: qué es Hubly, para qué sirve, si me sirve si tr
 - **Hubi** aparece cuando algo pasa (bienvenida, vacío, error, logro), no como decoración en cada tarjeta. La pose `campana` no se usa.
 - **Se evitan** los gradientes sin motivo, las tarjetas de icono repetidas, los badges decorativos, el cristal donde no ayuda, las animaciones que no informan, las secciones de relleno y las métricas inventadas. Todo eso se puede usar cuando tiene un propósito concreto.
 
-## 6. Hipótesis de arquitectura (no aprobada como cambio)
+## 6. Estado de arquitectura y evolución de datos
 
-Hipótesis de crecimiento: **Espacio → Marcas → Proyectos → contenido y tareas**.
+Modelo de crecimiento: **Espacio → Marcas → (Campañas / Proyectos) → piezas, medios y tareas**.
 
-**Hoy existen:**
-- espacios personales y de agencia, aislados con RLS por espacio ([ADR 0003](../adr/0003-multi-tenancy.md) y [ADR 0004](../adr/0004-rls.md));
-- roles e invitaciones ([ADR 0007](../adr/0007-roles-invitaciones-y-visibilidad-agencia.md));
-- notas y pendientes por espacio.
+**Hoy existen en Cloudflare D1 + R2 ([ADR 0015](../adr/0015-arquitectura-cloudflare.md)):**
+- espacios personales y de agencia aislados con `workspace_id` y la frontera cerrada `TenantDb` ([ADR 0003](../adr/0003-multi-tenancy.md), [ADR 0015](../adr/0015-arquitectura-cloudflare.md));
+- roles, invitaciones con token hasheado y visibilidad `private`/`workspace` ([ADR 0007](../adr/0007-roles-invitaciones-y-visibilidad-agencia.md));
+- notas y pendientes por espacio;
+- chat interno de agencia en piloto (`chat_*`, [ADR 0010](../adr/0010-chat-interno-de-agencia.md) y [ADR 0012](../adr/0012-chat-agencia-2.md));
+- tablas `brands`, `content_pieces` y `content_piece_events` en piloto ([ADR 0011](../adr/0011-marcas-piezas-y-calendario-editorial.md)).
 
-No existen las tablas de marcas ni de proyectos.
+Aún no existe la tabla de proyectos (hoy la campaña es texto en cada pieza) ni las tablas de biblioteca de medios, aprobaciones externas o publicación programada (ver matriz PRD ↔ ADR en [PRD.md](PRD.md)).
 
-Antes de tocar modelos, permisos o autenticación hace falta un ADR que:
-1. describa el estado actual;
-2. señale las incompatibilidades, por ejemplo si una marca es un espacio o vive dentro de uno;
-3. evalúe los riesgos de migración y de aislamiento entre clientes;
+Antes de tocar modelos, permisos, tokens públicos o autenticación hace falta un ADR aprobado conforme a [docs/adr/README.md](../adr/README.md) que:
+1. describa el estado actual verificado en código;
+2. evalúe alternativas medibles y señale incompatibilidades de aislamiento;
+3. defina invariantes en `TenantDb`/`db.batch()`, pruebas D1 reales y clasificación de riesgo;
 4. proponga una implementación por partes.
 
 El aislamiento entre clientes no se sacrifica por simplificar.

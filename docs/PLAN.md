@@ -1,5 +1,7 @@
 # Plan de construcción
 
+> **Fuente funcional viva:** el estado verificado del producto, los requisitos por módulo y la matriz PRD ↔ ADR viven en [docs/producto/PRD.md](producto/PRD.md). El estado operativo del despliegue en `hubly.mx` vive en [docs/operacion/despliegue-cloudflare.md](operacion/despliegue-cloudflare.md).
+
 ## Stack
 
 | Capa | Elección |
@@ -37,23 +39,20 @@ docs/adr, docs/producto, docs/diseno, docs/seguridad
 
 Al cerrar cada fase, Atlas publica un resumen y el equipo espera la aceptación del dueño del producto.
 
-| Fase | Entrega | Se cierra cuando |
-|---|---|---|
-| **0. Fundación** | Monorepo, CI, fronteras, seguridad en CI, ADRs | Un PR que viola una frontera o incluye un secreto falso falla el CI; una página vacía despliega |
-| **1A. Notas y pendientes** | Login, espacio de trabajo con `TenantDb` en D1, notas y pendientes, tokens básicos, despliegue | El dueño los usa de verdad en teléfono y laptop, y otra cuenta no puede ver sus datos en pruebas contra D1 local |
-| **1B. Lenguaje y acceso** | Dirección visual, componentes, Storybook, agencias, roles, invitaciones | Una agencia no ve datos de otra en pruebas contra D1 local; el dueño aprueba la dirección visual |
-| **2. Núcleo de contenido** | Marcas, piezas y sus estados, calendario, compositor, medios, Hoy | Una pieza va de idea a aprobada internamente, con historial |
-| **3. Cliente y publicación** | Portal de aprobación, programación durable, adaptador Meta | Un post de prueba se publica en una cuenta de prueba y resiste un reintento sin duplicarse |
-| **4. Resultados e IA** | Métricas reales, reportes, IA para textos, salud de cuentas | Los reportes usan solo datos reales; la IA tiene límite por agencia |
-| **5. Operación** | Tareas, notificaciones, búsqueda, módulos aplazados según prioridad | Cada módulo tiene un usuario y una decisión claros, o no entra |
-| **6. Lanzamiento** | Stripe, documentación legal, auditoría de seguridad y carga, observabilidad | Auditoría sin hallazgos altos abiertos y restauración de backup probada |
+| Fase | Estado | Entrega | Se cierra cuando |
+|---|---|---|---|
+| **0. Fundación** | Cerrada | Monorepo, CI, fronteras, seguridad en CI, ADRs | Un PR que viola una frontera o incluye un secreto falso falla el CI; la aplicación despliega |
+| **1A. Notas y pendientes** | Cerrada en producción | Login, espacio de trabajo con `TenantDb` en D1, notas y pendientes, tokens básicos, despliegue | El dueño los usa de verdad en teléfono y laptop, y otra cuenta no puede ver sus datos en pruebas contra D1 local |
+| **1B. Lenguaje y acceso** | Cerrada en producción | Dirección visual, componentes, Storybook, agencias, roles, invitaciones, migración 100 % Cloudflare ([ADR 0015](adr/0015-arquitectura-cloudflare.md)) | Una agencia no ve datos de otra en pruebas contra D1 local; el dueño aprueba la dirección visual |
+| **2. Núcleo de contenido** | **En curso** *(calendario y marcas en piloto)* | Marcas, piezas y sus estados, calendario, compositor `/contenido`, biblioteca de medios R2, integración con Hoy y onboarding 60 s | Una pieza va de idea a aprobada internamente, con historial y medios; pilotos graduados tras activar Workers Paid |
+| **3. Cliente y publicación** | Pendiente | Portal de aprobación sin cuenta, programación durable (Workflows + Queues), adaptador Meta | Un post de prueba se publica en una cuenta de prueba y resiste un reintento sin duplicarse |
+| **4. Resultados e IA** | Pendiente | Métricas reales (`/reportes`), IA para textos (AI Gateway con cuotas), salud de cuentas | Los reportes usan solo datos reales; la IA tiene límite por agencia |
+| **5. Operación** | Pendiente | Notificaciones/recetas, búsqueda global, evolución de chat a DO + WebSockets, evaluación de módulos aplazados | Cada módulo tiene un usuario y una decisión claros, o no entra |
+| **6. Lanzamiento** | Pendiente | Stripe y `/precios`, documentación legal, auditoría de seguridad y carga, observabilidad | Auditoría sin hallazgos altos abiertos y restauración de backup probada |
 
-## Fase 0: mantenerla mínima
+## Fase 0: cerrada y migrada a Cloudflare
 
-Incluye solo lo que Notas y pendientes requiere. Los ADR iniciales son monorepo, fronteras, multi-tenancy y RLS (más ADR 0005 de excepción de modelo).
-Estado actual documentado en [docs/ESTADO.md](ESTADO.md) y en el Issue #19: monorepo, tokens semánticos (#5), contrato UX 1A y pruebas negativas CI (#6) completados; pendiente despliegue en Vercel para cierre formal de fase.
-
-Cuando exista el CI, Atlas pide al dueño del producto que marque sus chequeos como obligatorios en `main`; los agentes no tienen permisos de administración.
+El arranque inicial (monorepo, fronteras, tokens semánticos y pruebas negativas en CI) quedó registrado en el corte histórico de [docs/ESTADO.md](ESTADO.md) (Issue #19). Posteriormente, la plataforma migró de forma completa a Cloudflare Workers + D1 + R2 en `hubly.mx` ([ADR 0015](adr/0015-arquitectura-cloudflare.md)) y adoptó las reglas ágiles «Corrections as Code» ([ADR 0016](adr/0016-reglas-agiles-corrections-as-code.md)). Los chequeos de CI son obligatorios en `main` y los despliegues a producción pasan por `main → produccion` ([ADR 0013](adr/0013-rama-produccion.md)).
 
 
 ## Fase 1A: Notas y pendientes
@@ -74,6 +73,10 @@ La cuenta de Cloudflare y el dominio `hubly.mx` los administra el dueño del pro
 ## Fase 1B: dirección visual
 
 Lienzo presenta dos o tres direcciones como páginas reales. El dueño del producto elige una. Se adopta HeroUI v3 OSS (`@heroui/react` y `@heroui/styles` sobre React Aria y Tailwind 4, [ADR 0006](adr/0006-componentes-heroui-v3-oss.md)) para los componentes base de `packages/ui`, con recreación propia sobre React Aria de los componentes ausentes en la versión gratuita y prohibición de HeroUI Pro.
+
+## Fase 2 en curso: núcleo de contenido
+
+Marcas (`/clientes`), piezas y calendario editorial (`/calendario`, `/api/contenido`) ya operan en producción detrás de `HUBLY_CONTENT_PILOT_WORKSPACE_IDS` sobre D1 (`brands`, `content_pieces`, `content_piece_events`, migraciones `0004` y `0005`, [ADR 0011](adr/0011-marcas-piezas-y-calendario-editorial.md)). El detalle funcional, criterios de aceptación y puertas de graduación del resto de la Fase 2 (`/contenido`, biblioteca de medios R2 por marca, integración en `/hub`, onboarding de 60 s y retiro de flags tras pasar a Workers Paid) se gobiernan desde [docs/producto/PRD.md](producto/PRD.md), iniciando con el **ADR 0017**.
 
 ## Piloto de chat de agencia
 
