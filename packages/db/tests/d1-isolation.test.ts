@@ -47,11 +47,12 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     );
   });
 
-  it("rechaza sesión inválida y mantiene el cliente D1 crudo inaccesible incluso vía Reflect.ownKeys", () => {
+  it("rechaza sesión inválida, congela la instancia y resiste shadowing/subclase de resolveScope y userId", async () => {
     expect(() => new TenantDb(testEnv.DB, { userId: "   " })).toThrow(TenantAccessError);
     // @ts-expect-error invalid session
     expect(() => new TenantDb(testEnv.DB, null)).toThrow(TenantAccessError);
     const t = tenantOf(U_OWNER);
+    expect(Object.isFrozen(t)).toBe(true);
     expect(Object.keys(t)).toEqual([]);
     expect(Object.getOwnPropertySymbols(t)).toEqual([]);
     expect(Reflect.ownKeys(t)).toEqual([]);
@@ -59,6 +60,18 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     expect("getTenantExecutor" in dbInternal).toBe(false);
     expect("createRawD1Database" in dbPublic).toBe(false);
     expect("createRawD1Database" in dbInternal).toBe(false);
+
+    // Subclase maliciosa intentando suplantar resolveScope y userId no puede elevar privilegios
+    class ForgedTenantDb extends TenantDb {
+      override get userId() { return U_OWNER; }
+      override async resolveScope(workspaceId: string) {
+        return { userId: U_OWNER, workspaceId, role: "owner" as const, workspaceKind: "agency" as const };
+      }
+    }
+    const forged = new ForgedTenantDb(testEnv.DB, { userId: U_OUTSIDER });
+    await expect(new D1UserPreferencesRepository(forged).get(U_OWNER)).rejects.toThrow(TenantAccessError);
+    const wsOwnerId = await new D1WorkspaceRepository(tenantOf(U_OWNER)).ensurePersonalWorkspace("Espacio Owner");
+    await expect(new D1NoteRepository(forged, wsOwnerId).findByWorkspace(wsOwnerId, U_OWNER)).rejects.toThrow(TenantAccessError);
   });
 
   it("aísla completamente espacios, notas y pendientes y asegura ensurePersonalWorkspace idempotente", async () => {

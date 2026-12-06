@@ -340,23 +340,29 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
   constructor(private readonly tenant: TenantDb) {}
 
   async findById(workspaceId: string): Promise<Workspace | null> {
-    const scope = await this.tenant.resolveScope(workspaceId);
-    if (!scope) return null;
-    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db) => {
-      const [row] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId)).limit(1);
-      if (!row) return null;
-      return { id: row.id, name: row.name, slug: row.slug, kind: row.kind, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
-    });
+    try {
+      return await getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
+        const [row] = await db.select().from(workspaces).where(eq(workspaces.id, scope.workspaceId)).limit(1);
+        if (!row) return null;
+        return { id: row.id, name: row.name, slug: row.slug, kind: row.kind, createdAt: new Date(row.createdAt), updatedAt: new Date(row.updatedAt) };
+      });
+    } catch (err) {
+      if (err instanceof TenantAccessError) return null;
+      throw err;
+    }
   }
 
   async findMember(workspaceId: string, userId: string): Promise<WorkspaceMember | null> {
-    const scope = await this.tenant.resolveScope(workspaceId);
-    if (!scope) return null;
-    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db) => {
-      const [row] = await db.select().from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
-      return row ? { workspaceId: row.workspaceId, userId: row.userId, role: row.role, createdAt: new Date(row.createdAt) } : null;
-    });
+    try {
+      return await getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
+        const [row] = await db.select().from(workspaceMembers)
+          .where(and(eq(workspaceMembers.workspaceId, scope.workspaceId), eq(workspaceMembers.userId, userId))).limit(1);
+        return row ? { workspaceId: row.workspaceId, userId: row.userId, role: row.role, createdAt: new Date(row.createdAt) } : null;
+      });
+    } catch (err) {
+      if (err instanceof TenantAccessError) return null;
+      throw err;
+    }
   }
 
   async createPersonalWorkspace(name: string, slug?: string | null): Promise<string> {
@@ -428,16 +434,17 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
   }
 
   async listMembers(workspaceId: string): Promise<WorkspaceMember[]> {
-    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db) => {
-      const rows = await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, workspaceId)).orderBy(asc(workspaceMembers.createdAt));
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
+      const rows = await db.select().from(workspaceMembers).where(eq(workspaceMembers.workspaceId, scope.workspaceId)).orderBy(asc(workspaceMembers.createdAt));
       return rows.map((r) => ({ workspaceId: r.workspaceId, userId: r.userId, role: r.role, createdAt: new Date(r.createdAt) }));
     });
   }
 
   async updateMemberRole(workspaceId: string, targetUserId: string, role: WorkspaceRole): Promise<void> {
     await getTenantExecutor(this.tenant).forAgency(workspaceId, async (db, scope, binding) => {
+      const wsId = scope.workspaceId;
       const [target] = await db.select().from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, targetUserId))).limit(1);
+        .where(and(eq(workspaceMembers.workspaceId, wsId), eq(workspaceMembers.userId, targetUserId))).limit(1);
       if (!target) throw new TenantAccessError("No autorizado para cambiar el rol de este miembro");
       const isSelf = targetUserId === scope.userId;
       const allowed =
@@ -459,15 +466,16 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
            AND (workspace_members.role <> 'owner' OR ? = 'owner'
              OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
          RETURNING user_id`,
-      ).bind(role, workspaceId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role).all<{ user_id: string }>();
+      ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role).all<{ user_id: string }>();
       if (!res.results.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
   async removeMember(workspaceId: string, targetUserId: string): Promise<void> {
     await getTenantExecutor(this.tenant).forAgency(workspaceId, async (db, scope, binding) => {
+      const wsId = scope.workspaceId;
       const [target] = await db.select().from(workspaceMembers)
-        .where(and(eq(workspaceMembers.workspaceId, workspaceId), eq(workspaceMembers.userId, targetUserId))).limit(1);
+        .where(and(eq(workspaceMembers.workspaceId, wsId), eq(workspaceMembers.userId, targetUserId))).limit(1);
       if (!target) throw new TenantAccessError("No autorizado para remover a este miembro");
       const isSelf = targetUserId === scope.userId;
       const allowed = isSelf || scope.role === "owner" || (scope.role === "admin" && isAdminManagedRole(target.role));
@@ -475,20 +483,19 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       if (target.role === "owner") {
         const other = await binding.prepare(
           "SELECT 1 AS ok FROM workspace_members WHERE workspace_id = ? AND role = 'owner' AND user_id <> ? LIMIT 1",
-        ).bind(workspaceId, targetUserId).first<{ ok: number }>();
+        ).bind(wsId, targetUserId).first<{ ok: number }>();
         if (!other) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
       }
 
       // Todo el aprovisionamiento defensivo NV-1, la reubicación de privados y la remoción corren en UN solo batch atómico
       // con guarda SQL viva (sin TOCTOU y sin borrar jamás borradores privados de un usuario existente).
-      const guardBinds = [workspaceId, targetUserId, scope.userId, scope.userId, scope.userId] as const;
+      const guardBinds = [wsId, targetUserId, scope.userId, scope.userId, scope.userId] as const;
       const candidatePersonalId = crypto.randomUUID(), ts = nowIso();
       const personalWsSubquery = "(SELECT w.id FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ? ORDER BY w.created_at ASC LIMIT 1)";
       const hasPersonalSubquery = `EXISTS (SELECT 1 FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ?)`;
       const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
 
       const stmts: D1PreparedStatement[] = [
-        // 1. NV-1: si la persona existe, tiene privados y carece de espacio personal, aprovisionar uno atómicamente solo si la remoción es válida.
         binding.prepare(
           `INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at)
            SELECT ?, 'Mi Espacio', ?, 'personal', ?, ?
@@ -498,43 +505,38 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND ${hasPrivateSubquery}`,
         ).bind(
           candidatePersonalId, `workspace-${candidatePersonalId.replaceAll("-", "").slice(0, 12)}`, ts, ts,
-          ...guardBinds, targetUserId, targetUserId, workspaceId, workspaceId, targetUserId, workspaceId, targetUserId,
+          ...guardBinds, targetUserId, targetUserId, wsId, wsId, targetUserId, wsId, targetUserId,
         ),
         binding.prepare(
           "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) SELECT id, ?, 'owner', ? FROM workspaces WHERE id = ?",
         ).bind(targetUserId, ts, candidatePersonalId),
-        // 2. Desvincular pendientes privados que apunten a una nota compartida que permanece en la agencia.
         binding.prepare(
           `UPDATE todos SET note_id = NULL
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private' AND note_id IS NOT NULL
              AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = todos.note_id AND n.workspace_id = todos.workspace_id AND n.created_by = ? AND n.visibility = 'private')
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(workspaceId, targetUserId, targetUserId, targetUserId, workspaceId, ...guardBinds),
-        // 3. Reubicar notas privadas (ON UPDATE CASCADE mueve los pendientes privados ligados a ellas conservando note_id).
+        ).bind(wsId, targetUserId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `UPDATE notes SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(targetUserId, workspaceId, workspaceId, targetUserId, targetUserId, workspaceId, ...guardBinds),
-        // 4. Reubicar el resto de pendientes privados al espacio personal.
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `UPDATE todos SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(targetUserId, workspaceId, workspaceId, targetUserId, targetUserId, workspaceId, ...guardBinds),
-        // 5. Solo si la cuenta ya fue eliminada de `user` (sin espacio personal), limpiar privados huérfanos.
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `DELETE FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(workspaceId, targetUserId, targetUserId, ...guardBinds),
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
           `DELETE FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(workspaceId, targetUserId, targetUserId, ...guardBinds),
-        // 6. Eliminar membresía con guarda SQL viva.
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
           `DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND ${CAN_REMOVE_MEMBER_SQL} RETURNING user_id`,
-        ).bind(workspaceId, targetUserId, ...guardBinds),
+        ).bind(wsId, targetUserId, ...guardBinds),
       ];
       const results = await binding.batch(stmts);
       if (!results.at(-1)?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
@@ -554,7 +556,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         })
         .from(workspaceInvitations)
         .where(and(
-          eq(workspaceInvitations.workspaceId, workspaceId),
+          eq(workspaceInvitations.workspaceId, scope.workspaceId),
           isNull(workspaceInvitations.acceptedAt),
           isNull(workspaceInvitations.revokedAt),
           sql`${workspaceInvitations.expiresAt} > ${now}`,
@@ -568,6 +570,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
     workspaceId: string; email: string; role: "admin" | "editor" | "viewer"; tokenHash: string; expiresAt?: Date | string;
   }): Promise<WorkspaceInvitationRecord> {
     return getTenantExecutor(this.tenant).forAgency(input.workspaceId, async (_db, scope, binding) => {
+      const wsId = scope.workspaceId;
       const allowed = scope.role === "owner" || (scope.role === "admin" && isAdminManagedRole(input.role));
       if (!allowed) throw new TenantAccessError("No autorizado para emitir invitaciones con este rol");
       const email = input.email.trim().toLowerCase();
@@ -582,14 +585,14 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
           `UPDATE workspace_invitations SET revoked_at = ?
            WHERE workspace_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= ?
              AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ? AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer'))))`,
-        ).bind(ts, input.workspaceId, email, ts, scope.userId),
+        ).bind(ts, wsId, email, ts, scope.userId),
         binding.prepare(
           `INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?
            WHERE ${actorAuthSql}
              AND (SELECT count(*) FROM workspace_invitations WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?) < 20
            RETURNING id, workspace_id AS workspaceId, email, role, invited_by AS invitedBy, expires_at AS expiresAt, accepted_at AS acceptedAt, accepted_by AS acceptedBy, revoked_at AS revokedAt, created_at AS createdAt`,
-        ).bind(id, input.workspaceId, email, input.role, tokenHash, scope.userId, expIso, ts, input.workspaceId, scope.userId, input.role, input.workspaceId, ts),
+        ).bind(id, wsId, email, input.role, tokenHash, scope.userId, expIso, ts, wsId, scope.userId, input.role, wsId, ts),
       ]);
       const row = (insertRes?.results?.[0] ?? null) as Parameters<typeof mapInv>[0] | null;
       if (!row) throw new Error("Se alcanzó el límite máximo de 20 invitaciones pendientes activas por agencia");
@@ -605,7 +608,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
          WHERE workspace_id = ? AND id = ? AND accepted_at IS NULL AND revoked_at IS NULL
            AND EXISTS (SELECT 1 FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ? AND w.kind = 'agency' AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer'))))
          RETURNING id`,
-      ).bind(nowIso(), workspaceId, invitationId, scope.userId).all<{ id: string }>();
+      ).bind(nowIso(), scope.workspaceId, invitationId, scope.userId).all<{ id: string }>();
       if (!res.results.length) throw new TenantAccessError("No se pudo revocar la invitación");
     });
   }
@@ -647,7 +650,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
            RETURNING id`,
         ).bind(ts, session.userId, inv.id, ts, session.userId, session.userId),
         binding.prepare(
-          "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) SELECT workspace_id, ?, role, ? FROM workspace_invitations WHERE id = ? AND accepted_by = ? AND accepted_at = ?",
+          "INSERT OR IGNORE INTO workspace_members (workspace_id, user_id, role, created_at) SELECT workspace_id, ?, role, ? FROM workspace_invitations WHERE id = ? AND accepted_by = ? AND accepted_at = ?",
         ).bind(session.userId, ts, inv.id, session.userId, ts),
       ]);
       if (!acceptRes?.results?.length) throw new Error("Invitación inválida, vencida o ya utilizada");
@@ -660,8 +663,8 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
   constructor(private readonly tenant: TenantDb) {}
 
   async get(userId: string): Promise<StoredPreferences | null> {
-    if (userId !== this.tenant.userId) throw new TenantAccessError("No autorizado para leer preferencias ajenas");
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
+      if (userId !== session.userId) throw new TenantAccessError("No autorizado para leer preferencias ajenas");
       const [row] = await db.select().from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
       if (!row) return null;
       return {
@@ -672,8 +675,8 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
   }
 
   async upsert(userId: string, prefs: StoredPreferences): Promise<StoredPreferences> {
-    if (userId !== this.tenant.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
+      if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
       const panels = JSON.stringify(prefs.visiblePanels), ts = nowIso();
       await db.insert(userPreferences).values({
         userId: session.userId, wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity,
@@ -691,14 +694,17 @@ export class D1UserPresenceRepository {
   constructor(private readonly tenant: TenantDb) {}
 
   async get(targetUserId: string): Promise<D1PresenceStatus | null> {
-    return getTenantExecutor(this.tenant).forUser(async (db, session, binding) => {
-      if (targetUserId !== session.userId) {
-        const shared = await binding.prepare(
-          "SELECT 1 AS ok FROM workspace_members me JOIN workspace_members them ON them.workspace_id = me.workspace_id WHERE me.user_id = ? AND them.user_id = ? LIMIT 1",
-        ).bind(session.userId, targetUserId).first<{ ok: number }>();
-        if (!shared) return null;
-      }
-      const [row] = await db.select({ status: userPresence.status }).from(userPresence).where(eq(userPresence.userId, targetUserId)).limit(1);
+    return getTenantExecutor(this.tenant).forUser(async (_db, session, binding) => {
+      const row = await binding.prepare(
+        `SELECT p.status FROM user_presence p
+         WHERE p.user_id = ?
+           AND (? = p.user_id OR EXISTS (
+             SELECT 1 FROM workspace_members me
+             JOIN workspace_members them ON them.workspace_id = me.workspace_id
+             WHERE me.user_id = ? AND them.user_id = p.user_id
+           ))
+         LIMIT 1`,
+      ).bind(targetUserId, session.userId, session.userId).first<{ status: D1PresenceStatus }>();
       return row?.status ?? null;
     });
   }

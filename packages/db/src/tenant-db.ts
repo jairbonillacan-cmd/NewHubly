@@ -45,8 +45,8 @@ export function getTenantExecutor(tenant: TenantDb): TenantExecutor {
 
 /**
  * Frontera cerrada multi-tenant sobre Cloudflare D1 (ADR 0015).
- * Encapsula el binding D1 y el cliente Drizzle en campos privados y en un `WeakMap` interno del módulo:
- * ningún código fuera de `packages/db` puede obtener el cliente D1 crudo ni ejecutar consultas sin verificación en vivo.
+ * Encapsula el binding D1, el cliente Drizzle y `#resolveScope` en miembros `#private` + `WeakMap` + `Object.freeze(this)`:
+ * ningún código fuera de `packages/db` puede extraer D1 crudo ni suplantar el scope mediante shadowing o subclases.
  */
 export class TenantDb {
   readonly #binding: D1Database;
@@ -71,16 +71,17 @@ export class TenantDb {
         return fn(this.#db, this.#session, this.#binding);
       },
       forWorkspace: async (workspaceId, fn) => {
-        const scope = await this.resolveScope(workspaceId);
+        const scope = await this.#resolveScope(workspaceId);
         if (!scope) throw new TenantAccessError();
         return fn(this.#db, scope, this.#binding);
       },
       forAgency: async (workspaceId, fn) => {
-        const scope = await this.resolveScope(workspaceId);
+        const scope = await this.#resolveScope(workspaceId);
         if (!scope || scope.workspaceKind !== "agency") throw new TenantAccessError("Operación exclusiva de espacios de agencia");
         return fn(this.#db, scope, this.#binding);
       },
     });
+    Object.freeze(this);
   }
 
   get userId(): string {
@@ -93,8 +94,8 @@ export class TenantDb {
     this.#fkReady = true;
   }
 
-  async resolveScope(workspaceId: string): Promise<TenantScope | null> {
-    const wsId = workspaceId?.trim();
+  async #resolveScope(rawId: string): Promise<TenantScope | null> {
+    const wsId = typeof rawId === "string" ? rawId.trim() : "";
     if (!wsId) return null;
     await this.#ensureForeignKeys();
     const [row] = await this.#db
@@ -105,5 +106,9 @@ export class TenantDb {
       .limit(1);
     if (!row) return null;
     return Object.freeze({ userId: this.#session.userId, workspaceId: wsId, role: row.role, workspaceKind: row.kind });
+  }
+
+  resolveScope(workspaceId: string): Promise<TenantScope | null> {
+    return this.#resolveScope(workspaceId);
   }
 }
