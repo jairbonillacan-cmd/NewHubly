@@ -66,7 +66,7 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
   const content = (
     <>
       <span className="flex w-full items-center justify-between gap-1.5">
-        <span className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-(--text-secondary)">
+        <span className="inline-flex min-w-0 items-center gap-1 overflow-hidden text-xs font-semibold text-(--text-secondary)">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -80,7 +80,7 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
             <path d={CANAL_SVG_PATH[pieza.canal]} />
           </svg>
           <span>{canal.abbr}</span>
-          {hora && <span className="whitespace-nowrap font-mono text-(--text-secondary)">· {hora}</span>}
+          {hora && <span className="min-w-0 truncate font-mono text-(--text-secondary)">· {hora}</span>}
         </span>
         <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
           {estadoLabel}

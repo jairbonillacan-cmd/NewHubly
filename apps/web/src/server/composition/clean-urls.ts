@@ -1,6 +1,8 @@
 /** Herramientas del carril con ruta propia (#212). Debe coincidir con HERRAMIENTAS de @hubly/ui; lo comprueba una prueba. */
 export const TOOL_PATHS = ["/hub", "/calendario", "/contenido", "/clientes", "/anuncios", "/reportes"] as const;
 const LEGACY_PARAMS = ["modo", "herramienta", "vista", "workspaceId"] as const;
+/** En /calendario, «vista» es estado vigente (mes, semana o lista, #196), no un parámetro heredado de Hoy o del chat. */
+const legacyParamsFor = (path: string): readonly string[] => (path === "/calendario" ? LEGACY_PARAMS.filter((key) => key !== "vista") : LEGACY_PARAMS);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isWorkspacePath = (path: string): boolean =>
@@ -14,13 +16,14 @@ export const isAuthPath = (path: string): boolean => path === "/login" || path =
  */
 export function cleanLegacyUrl(url: URL): { target: URL; workspaceId: string | null } | null {
   const params = url.searchParams;
-  if (!LEGACY_PARAMS.some((key) => params.has(key))) return null;
+  const legacy = legacyParamsFor(url.pathname);
+  if (!legacy.some((key) => params.has(key))) return null;
   const target = new URL(url);
   if (url.pathname === "/login" && params.get("modo") === "registro") target.pathname = "/registro";
   const tool = params.get("herramienta");
   if (url.pathname === "/hub" && tool && (TOOL_PATHS as readonly string[]).includes(`/${tool}`)) target.pathname = `/${tool}`;
   if (url.pathname === "/chat" && params.get("vista") === "sin-leer") target.pathname = "/chat/sin-leer";
-  for (const key of LEGACY_PARAMS) target.searchParams.delete(key);
+  for (const key of legacy) target.searchParams.delete(key);
   const rawWorkspace = isWorkspacePath(url.pathname) ? params.get("workspaceId") : null;
   return { target, workspaceId: rawWorkspace && UUID.test(rawWorkspace) ? rawWorkspace.toLowerCase() : null };
 }
