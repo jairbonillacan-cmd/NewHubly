@@ -431,4 +431,71 @@ describe("Calendario editorial D1: aislamiento multi-tenant, roles, visibilidad 
     const remaining = await testEnv.DB.prepare("SELECT count(*) AS n FROM content_piece_events WHERE workspace_id = ?").bind(tempAgency).first<{ n: number }>();
     expect(remaining?.n).toBe(0);
   });
+  it("mantiene la coherencia de #354: responsable de piezas privadas, marcas archivadas y evento de desasignación (migración 0005)", async () => {
+    const ws = await createSeededAgency("Agencia Coherencia 354");
+    const owner = svcOf(U_OWNER, ws, "owner");
+    const editor = svcOf(U_EDITOR, ws, "editor");
+
+    // 1. Una pieza privada no puede tener como responsable a otra persona (crear, reasignar ni privatizar).
+    await expect(
+      editor.createPiece({ title: "Privada asignada al owner", plannedDate: "2026-12-23", visibility: "private", assigneeId: U_OWNER }),
+    ).rejects.toMatchObject({ code: "VALIDATION", message: expect.stringContaining("solo puede tener como responsable a su autor") });
+    // El propio autor sí puede ser responsable de su pieza privada.
+    const ownPrivate = await editor.createPiece({ title: "Privada propia", plannedDate: "2026-12-23", visibility: "private", assigneeId: U_EDITOR });
+    expect(ownPrivate.assigneeId).toBe(U_EDITOR);
+    await expect(editor.updatePiece({ pieceId: ownPrivate.id, assigneeId: U_OWNER })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await repoOf(U_EDITOR).findPieceById(ws, ownPrivate.id))?.assigneeId).toBe(U_EDITOR);
+
+    const shared = await editor.createPiece({ title: "Compartida asignada", plannedDate: "2026-12-23", visibility: "workspace", assigneeId: U_OWNER });
+    await expect(editor.updatePiece({ pieceId: shared.id, visibility: "private" })).rejects.toMatchObject({ code: "VALIDATION" });
+    const stillShared = await repoOf(U_EDITOR).findPieceById(ws, shared.id);
+    expect(stillShared?.visibility).toBe("workspace");
+    expect(stillShared?.assigneeId).toBe(U_OWNER);
+    // Quitando primero el responsable, sí se puede privatizar.
+    await editor.updatePiece({ pieceId: shared.id, assigneeId: null });
+    expect((await editor.updatePiece({ pieceId: shared.id, visibility: "private" })).visibility).toBe("private");
+    // La base lo impide aunque se salte el repositorio (carreras o SQL directo).
+    await expect(
+      testEnv.DB.prepare("UPDATE content_pieces SET assignee_id = ? WHERE workspace_id = ? AND id = ?").bind(U_OWNER, ws, shared.id).run(),
+    ).rejects.toThrow(/private_piece_assignee_must_be_author/);
+
+    // 2. Una marca archivada no recibe piezas nuevas ni piezas que cambian de marca; los vínculos previos se conservan.
+    const brand = await owner.createBrand({ name: "Marca que se archiva", visibility: "workspace" });
+    const linkedBefore = await owner.createPiece({ brandId: brand.id, title: "Vinculada antes", plannedDate: "2026-12-24", visibility: "workspace" });
+    const unlinked = await owner.createPiece({ title: "Sin marca", plannedDate: "2026-12-24", visibility: "workspace" });
+    await owner.updateBrand({ brandId: brand.id, archived: true });
+
+    await expect(
+      owner.createPiece({ brandId: brand.id, title: "Nueva en archivada", plannedDate: "2026-12-24", visibility: "workspace" }),
+    ).rejects.toMatchObject({ code: "VALIDATION", message: expect.stringContaining("archivada") });
+    await expect(owner.updatePiece({ pieceId: unlinked.id, brandId: brand.id })).rejects.toMatchObject({ code: "VALIDATION" });
+    expect((await repoOf(U_OWNER).findPieceById(ws, unlinked.id))?.brandId).toBeNull();
+    // Editar una pieza que ya estaba vinculada sigue funcionando y conserva su marca.
+    const edited = await owner.updatePiece({ pieceId: linkedBefore.id, title: "Vinculada antes (editada)" });
+    expect(edited.brandId).toBe(brand.id);
+    // Al restaurar la marca vuelve a aceptar piezas.
+    await owner.updateBrand({ brandId: brand.id, archived: false });
+    expect((await owner.updatePiece({ pieceId: unlinked.id, brandId: brand.id })).brandId).toBe(brand.id);
+
+    // 3. Al expulsar a un miembro, la desasignación automática queda en el historial.
+    const assignedToEditor = await owner.createPiece({ title: "Asignada al editor", plannedDate: "2026-12-25", visibility: "workspace", assigneeId: U_EDITOR });
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_EDITOR);
+    expect((await repoOf(U_OWNER).findPieceById(ws, assignedToEditor.id))?.assigneeId).toBeNull();
+    const assignedEvents = (await repoOf(U_OWNER).listPieceEvents(ws, assignedToEditor.id)).filter((e) => e.kind === "assigned");
+    // Expulsado por el owner: el evento se atribuye a quien expulsa (Codex P2 en #360), y no se duplica con el trigger.
+    expect(assignedEvents.at(-1)).toMatchObject({ from: U_EDITOR, to: null, actorId: U_OWNER });
+    expect(assignedEvents.filter((e) => e.to === null)).toHaveLength(1);
+    expect(assignedEvents.at(-1)?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+    // Una baja fuera del repositorio (p. ej. cuenta borrada) la registra el trigger a nombre del miembro saliente.
+    const assignedToViewer = await owner.createPiece({ title: "Asignada al viewer", plannedDate: "2026-12-26", visibility: "workspace", assigneeId: U_VIEWER });
+    await testEnv.DB.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").bind(ws, U_VIEWER).run();
+    const viewerEvents = (await repoOf(U_OWNER).listPieceEvents(ws, assignedToViewer.id)).filter((e) => e.kind === "assigned");
+    expect(viewerEvents.at(-1)).toMatchObject({ from: U_VIEWER, to: null, actorId: U_VIEWER });
+
+    // Borrar el espacio completo sigue cayendo en cascada sin que el nuevo trigger lo impida.
+    await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(ws).run();
+    const left = await testEnv.DB.prepare("SELECT count(*) AS n FROM content_pieces WHERE workspace_id = ?").bind(ws).first<{ n: number }>();
+    expect(left?.n).toBe(0);
+  });
 });

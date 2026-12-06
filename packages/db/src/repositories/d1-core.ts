@@ -56,6 +56,10 @@ const clampOffset = (offset: number | undefined) =>
   typeof offset === "number" && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0;
 
 // Guarda SQL viva de permiso de remoción y protección del último owner (elimina TOCTOU en binding.batch).
+// UUID v4 generado en SQL para filas creadas con INSERT … SELECT (mismo formato que crypto.randomUUID()).
+const SQL_UUID_V4 = `lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+  substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))`;
+
 const CAN_REMOVE_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM workspace_members tm
   JOIN workspaces w ON w.id = tm.workspace_id
@@ -654,6 +658,16 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
           `DELETE FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        // Desasigna las piezas del miembro saliente dejando el evento a nombre de quien ejecuta la remoción (#354).
+        // El trigger trg_workspace_members_clear_content_assignee (0005) solo cubre bajas fuera del repositorio.
+        binding.prepare(
+          `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+           SELECT ${SQL_UUID_V4}, workspace_id, id, 'assigned', assignee_id, NULL, ?, ?
+           FROM content_pieces WHERE workspace_id = ? AND assignee_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(scope.userId, ts, wsId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces SET assignee_id = NULL WHERE workspace_id = ? AND assignee_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, ...guardBinds),
         binding.prepare(
           `DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND ${CAN_REMOVE_MEMBER_SQL} RETURNING user_id`,
         ).bind(wsId, targetUserId, ...guardBinds),
