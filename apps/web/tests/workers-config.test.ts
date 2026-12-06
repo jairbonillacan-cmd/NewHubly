@@ -1,0 +1,122 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { describe, expect, it } from "vitest";
+
+const currentDir = fileURLToPath(new URL(".", import.meta.url));
+const webDir = resolve(currentDir, "..");
+
+function stripJsonComments(source: string): string {
+  let out = "";
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i] ?? "";
+    const next = source[i + 1] ?? "";
+    if (inString) {
+      out += ch;
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") i++;
+      out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) i++;
+      i++;
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issue 332)", () => {
+  it("define wrangler.jsonc con bindings D1/R2/ASSETS, observabilidad y sin secretos", () => {
+    const raw = readFileSync(resolve(webDir, "wrangler.jsonc"), "utf8");
+    const parsed = JSON.parse(stripJsonComments(raw)) as {
+      name: string;
+      compatibility_flags: string[];
+      main: string;
+      assets: { binding: string; directory: string };
+      d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
+      r2_buckets: Array<{ binding: string; bucket_name: string }>;
+      observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
+      vars: Record<string, string>;
+      env: {
+        production: {
+          name: string;
+          d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
+          r2_buckets: Array<{ binding: string; bucket_name: string }>;
+          observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
+          vars: Record<string, string>;
+        };
+      };
+    };
+
+    expect(parsed.name).toBe("hubly-web");
+    expect(parsed.compatibility_flags).toContain("nodejs_compat");
+    expect(parsed.main).toBe("vinext/server/fetch-handler");
+    expect(parsed.assets.binding).toBe("ASSETS");
+    expect(parsed.d1_databases).toEqual([
+      expect.objectContaining({ binding: "DB", database_name: "hubly-dev", migrations_dir: "../../packages/db/migrations" }),
+    ]);
+    expect(parsed.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-dev" }]);
+    expect(parsed.observability).toEqual({
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: true },
+      traces: { enabled: true },
+    });
+    expect(parsed.vars).toEqual({
+      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+    });
+    expect(parsed.vars.SITE_URL).toBeUndefined();
+    expect(parsed.vars.NEXT_PUBLIC_SITE_URL).toBeUndefined();
+    expect(parsed.vars.EMAIL_PROVIDER).toBeUndefined();
+
+    const prod = parsed.env.production;
+    expect(prod.name).toBe("hubly-web-prod");
+    expect(prod.d1_databases).toEqual([
+      expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
+    ]);
+    expect(prod.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-prod" }]);
+    expect(prod.vars).toEqual({
+      SITE_URL: "https://hubly.mx",
+      NEXT_PUBLIC_SITE_URL: "https://hubly.mx",
+      EMAIL_PROVIDER: "resend",
+      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+    });
+    expect(prod.observability).toEqual({
+      enabled: true,
+      redact_query_string: true,
+      logs: { enabled: true, invocation_logs: true },
+      traces: { enabled: true },
+    });
+
+    for (const secretKey of ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "R2_SECRET_ACCESS_KEY", "TURNSTILE_SECRET_KEY"]) {
+      expect(parsed.vars[secretKey]).toBeUndefined();
+      expect(prod.vars[secretKey]).toBeUndefined();
+    }
+  });
+
+  it("configura vite.config.ts con vinext, cloudflare RSC/SSR y puerto 3100 (nunca 3000)", () => {
+    const viteConfig = readFileSync(resolve(webDir, "vite.config.ts"), "utf8");
+    expect(viteConfig).toContain('from "vinext"');
+    expect(viteConfig).toContain('from "@cloudflare/vite-plugin"');
+    expect(viteConfig).toContain('name: "rsc"');
+    expect(viteConfig).toContain('childEnvironments: ["ssr"]');
+    expect(viteConfig).toContain("port: 3100");
+    expect(viteConfig).not.toContain("3000");
+  });
+});

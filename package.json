@@ -7,11 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "pnpm --filter @hubly/web dev",
     "lint": "eslint . --max-warnings 0 && pnpm boundaries",
     "boundaries": "node packages/config/check-boundaries.mjs",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "build": "turbo run build"
+    "build": "turbo run build",
+    "build:vinext": "pnpm --filter @hubly/web build:vinext"
   },
   "devDependencies": {
     "@hubly/config": "workspace:*",

@@ -1,3 +1,5 @@
+"use client";
+
 import { Button, ToggleButton, Tooltip } from "@heroui/react";
 import type { ReactNode } from "react";
 import { Icon, type IconName } from "./icons";

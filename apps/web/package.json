@@ -3,8 +3,12 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "next dev --port 3100",
+    "dev": "vite dev --port 3100",
+    "dev:next": "next dev --port 3100",
     "build": "next build",
+    "build:vinext": "vite build",
+    "preview:worker": "vite preview --port 3100",
+    "deploy:dry-run": "wrangler deploy --dry-run",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "vitest run tests/e2e/workspace-flow.test.tsx"
@@ -15,21 +19,29 @@
     "@hubly/db": "workspace:*",
     "@hubly/integrations": "workspace:*",
     "@hubly/ui": "workspace:*",
+    "@vinext/cloudflare": "1.5.0",
     "better-auth": "1.7.29",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "server-only": "0.0.1"
+    "react-server-dom-webpack": "19.3.1",
+    "server-only": "0.0.1",
+    "vinext": "1.4.7"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "1.72.1",
     "@cloudflare/workers-types": "5.20261203.1",
     "@hubly/config": "workspace:*",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "26.6.6",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-rsc": "0.5.41",
     "happy-dom": "21.0.4",
     "postcss": "8.5.32",
-    "tailwindcss": "4.3.5"
+    "tailwindcss": "4.3.5",
+    "vite": "8.4.1",
+    "wrangler": "4.171.0"
   }
 }

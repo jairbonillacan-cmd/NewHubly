@@ -1,3 +1,5 @@
+"use client";
+
 import { useSyncExternalStore } from "react";
 
 /** Si el fondo ilustrado se mueve o se queda quieto. Se guarda en este navegador; el fondo elegido, en la cuenta. */

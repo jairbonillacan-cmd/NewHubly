@@ -34,7 +34,7 @@ export function setCloudflareEnvForTests(env: CloudflareWorkersEnv | null): void
 async function loadCloudflareWorkersModule(): Promise<CloudflareWorkersModule | null> {
   if (!cachedWorkersModulePromise) {
     const specifier = ["cloudflare", "workers"].join(":");
-    cachedWorkersModulePromise = import(/* webpackIgnore: true */ specifier)
+    cachedWorkersModulePromise = import(/* webpackIgnore: true */ /* @vite-ignore */ specifier)
       .then((mod: unknown) => (mod && typeof mod === "object" ? (mod as CloudflareWorkersModule) : null))
       .catch(() => {
         cachedWorkersModulePromise = null;
