@@ -406,8 +406,14 @@ export function formatContentMarkdown(data: { brands: Brand[]; pieces: ContentPi
 const CONTROL_ICS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 const escapeIcsText = (v: string): string =>
   v.replace(CONTROL_ICS_RE, '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-const TEXT_ENCODER = new TextEncoder();
-const utf8Bytes = (s: string): number => TEXT_ENCODER.encode(s).byteLength;
+function utf8Bytes(s: string): number {
+  let bytes = 0;
+  for (const ch of s) {
+    const cp = ch.codePointAt(0) ?? 0;
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
 
 function foldIcsLine(line: string): string {
   if (utf8Bytes(line) <= 75) return line;
