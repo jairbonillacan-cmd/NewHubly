@@ -1,18 +1,49 @@
 import { NextResponse, type NextRequest } from "next/server";
+import { buildContentSecurityPolicy, createNonce, staticSecurityHeaders } from "./security-headers";
 import { enforceHttpOnlyCookieOptions, HUBLY_WORKSPACE_COOKIE, verifyMiddlewareSession } from "./server/composition/auth";
 import { cleanLegacyUrl, isAuthPath, isWorkspacePath } from "./server/composition/clean-urls";
 
+/** Añade la CSP con nonce y las cabeceras estrictas a cualquier respuesta, incluidas las redirecciones (#91). */
+function withSecurityHeaders(response: NextResponse, csp: string, request: NextRequest): NextResponse {
+  const path = request.nextUrl.pathname;
+  const isProduction = process.env.NODE_ENV === "production";
+  const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
+  const isHttps = forwardedProto ? forwardedProto === "https" : request.nextUrl.protocol === "https:";
+  const hostname = request.nextUrl.hostname;
+  const hstsHardened = process.env.HUBLY_HSTS_HARDENED === "true";
+
+  response.headers.set("Content-Security-Policy", csp);
+  for (const [name, value] of Object.entries(staticSecurityHeaders({ isProduction, isHttps, hostname, hstsHardened }))) {
+    response.headers.set(name, value);
+  }
+  // El enlace de invitación lleva el token en el fragmento: en esa página no se envía Referer a nadie (#64).
+  if (path.startsWith("/invitacion")) {
+    response.headers.set("Referrer-Policy", "no-referrer");
+  }
+  return response;
+}
+
 export async function updateSession(request: NextRequest) {
+  const nonce = createNonce();
+  const csp = buildContentSecurityPolicy({ nonce, isDev: process.env.NODE_ENV === "development" });
+  // Tanto Next.js como vinext leen el nonce desde `Content-Security-Policy` en las cabeceras de la petición
+  // y `RootLayout` recibe `x-nonce` para el script de arranque del tema.
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+  const next = () => NextResponse.next({ request: { headers: requestHeaders } });
+
   const path = request.nextUrl.pathname;
   // /invitacion lee la sesión en el servidor: se verifica/refresca aquí porque un RSC no escribe cookies.
   if (!isWorkspacePath(path) && !isAuthPath(path) && !path.startsWith("/invitacion")) {
-    return NextResponse.next({ request });
+    return withSecurityHeaders(next(), csp, request);
   }
   const { signedIn, cookiesToSet } = await verifyMiddlewareSession(request.headers);
-  let response = NextResponse.next({ request });
+  let response = next();
   if (cookiesToSet.length > 0) {
     for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
-    response = NextResponse.next({ request });
+    requestHeaders.set("cookie", request.cookies.toString());
+    response = next();
     for (const { name, value, options } of cookiesToSet) {
       response.cookies.set(name, value, enforceHttpOnlyCookieOptions(options));
     }
@@ -21,11 +52,11 @@ export async function updateSession(request: NextRequest) {
   const redirectTo = (target: URL) => {
     const redirect = NextResponse.redirect(target);
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
-    return redirect;
+    return withSecurityHeaders(redirect, csp, request);
   };
   // Una Server Action (POST con cabecera «next-action») no se redirige aquí: la acción redirige con NEXT_REDIRECT (#92).
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
-  if (isServerAction) return response;
+  if (isServerAction) return withSecurityHeaders(response, csp, request);
   if (isWorkspacePath(path) && !signedIn) return redirectTo(new URL("/login", request.url));
   // Con sesión válida, /login y /registro llevan directo al Hub (#198).
   if (isAuthPath(path) && signedIn) return redirectTo(new URL("/hub", request.url));
@@ -35,7 +66,7 @@ export async function updateSession(request: NextRequest) {
     if (clean.workspaceId) redirect.cookies.set(HUBLY_WORKSPACE_COOKIE, clean.workspaceId, enforceHttpOnlyCookieOptions({ maxAge: 60 * 60 * 24 * 30 }));
     return redirect;
   }
-  return response;
+  return withSecurityHeaders(response, csp, request);
 }
 
 export function middleware(request: NextRequest) {
