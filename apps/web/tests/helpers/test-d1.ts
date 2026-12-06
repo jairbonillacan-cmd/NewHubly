@@ -1,11 +1,11 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { D1Database, D1ExecResult, D1PreparedStatement, D1Result } from "@cloudflare/workers-types";
 
 const currentDir = dirname(fileURLToPath(import.meta.url));
-const INITIAL_MIGRATION_PATH = resolve(currentDir, "../../../../packages/db/migrations/0001_initial_d1.sql");
+const MIGRATIONS_DIR = resolve(currentDir, "../../../../packages/db/migrations");
 
 function coerceParam(value: unknown): SQLInputValue {
   if (value === undefined || value === null) return null;
@@ -33,13 +33,56 @@ export interface TestD1Handle {
   close(): void;
 }
 
+export interface SeedTestUserInput {
+  id: string;
+  email: string;
+  name?: string;
+  emailVerified?: boolean;
+  displayName?: string | null;
+  hasAvatar?: boolean;
+  avatarUpdatedAt?: string | null;
+}
+
+/** Inserta o actualiza un usuario en la tabla `user` de D1 local para pruebas de integración. */
+export function seedTestUser(handle: TestD1Handle, input: SeedTestUserInput): void {
+  const nowMs = Date.now();
+  handle.sqlite
+    .prepare(
+      `INSERT INTO user (id, name, email, email_verified, display_name, has_avatar, avatar_updated_at, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT (id) DO UPDATE SET
+         email = excluded.email,
+         email_verified = excluded.email_verified,
+         display_name = excluded.display_name,
+         has_avatar = excluded.has_avatar,
+         avatar_updated_at = excluded.avatar_updated_at,
+         updated_at = excluded.updated_at`,
+    )
+    .run(
+      input.id,
+      input.name ?? "",
+      input.email.trim().toLowerCase(),
+      input.emailVerified === false ? 0 : 1,
+      input.displayName ?? null,
+      input.hasAvatar ? 1 : 0,
+      input.avatarUpdatedAt ?? null,
+      nowMs,
+      nowMs,
+    );
+}
+
 /**
- * Crea un binding compatible con Cloudflare D1 sobre `node:sqlite` en memoria con la migración real `0001_initial_d1.sql`,
- * permitiendo ejecutar Better Auth 1.7.29, `createBetterAuthD1Database`, `TenantDb` y `D1UserPresenceRepository` reales en Vitest.
+ * Crea un binding compatible con Cloudflare D1 sobre `node:sqlite` en memoria aplicando todas las migraciones SQL
+ * de `packages/db/migrations/` en orden (`0001_initial_d1.sql`, `0002_chat_d1.sql`, `0003_user_avatar_updated_at.sql`).
  */
 export function createTestD1Database(): TestD1Handle {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(readFileSync(INITIAL_MIGRATION_PATH, "utf8"));
+  const migrationFiles = readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+  for (const file of migrationFiles) {
+    sqlite.exec(readFileSync(resolve(MIGRATIONS_DIR, file), "utf8"));
+  }
 
   const createStatement = (sqlText: string, params: SQLInputValue[] = []): D1PreparedStatement => {
     const executeAll = <T = Record<string, unknown>>(): D1Result<T> => {

@@ -1,35 +1,79 @@
 import "server-only";
-import { createSupabaseServerClient } from "./auth";
-import { sanitizeWallpaperImage } from "./wallpaper-image";
+import { isValidStorageUuid, userWallpaperKey } from "@hubly/application";
+import { getVerifiedServerSession } from "./auth";
+import { getOptionalStoragePort, getStoragePort } from "./storage";
+import { sanitizeWallpaperImage, sniffWallpaperType, WallpaperImageError, type WallpaperImageType } from "./wallpaper-image";
 
-// «Tu imagen» en Supabase Storage (#84, ADR 0008). Siempre con la sesión de la persona: RLS decide; nunca service_role.
+// «Tu imagen» en Cloudflare R2 detrás de `StoragePort` (#84, ADR 0008, ADR 0015).
+// Siempre asociada al usuario verificado en la sesión; jamás acepta un userId externo en la ruta HTTP.
 
-export const WALLPAPER_BUCKET = "user-wallpapers";
-export const WALLPAPER_SIGNED_URL_SECONDS = 60 * 60;
+export const WALLPAPER_MEDIA_PATH = "/api/media/wallpaper";
 
-/** Un solo archivo por persona, en su carpeta: subir otro lo reemplaza. */
-export const wallpaperObjectPath = (userId: string) => `${userId}/fondo`;
+/** Clave canónica del fondo propio en R2 (`wallpapers/{userId}/fondo`). */
+export const wallpaperObjectPath = (userId: string) => userWallpaperKey(userId);
 
-/** Valida, limpia los metadatos y sube la imagen; devuelve una URL firmada de una hora. */
+/** Valida, limpia los metadatos y sube la imagen a R2; devuelve la ruta privada con marca de versión. */
 export async function uploadUserWallpaper(userId: string, input: Uint8Array): Promise<string> {
   const { bytes, contentType } = sanitizeWallpaperImage(input);
-  const bucket = (await createSupabaseServerClient()).storage.from(WALLPAPER_BUCKET);
-  const { error } = await bucket.upload(wallpaperObjectPath(userId), bytes, { contentType, upsert: true, cacheControl: "3600" });
-  if (error) throw new Error("No se pudo subir tu imagen. Inténtalo de nuevo.");
-  const signed = await signUserWallpaper(userId);
-  if (!signed) throw new Error("La imagen se subió, pero no se pudo mostrar. Recarga la página.");
-  return signed;
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) {
+    throw new Error("No se pudo subir tu imagen. Inténtalo de nuevo.");
+  }
+  const key = userWallpaperKey(normalizedId);
+  try {
+    const storage = await getStoragePort();
+    await storage.put(key, bytes, { contentType, cacheControl: "private, no-store" });
+    return `${WALLPAPER_MEDIA_PATH}?v=${Date.now()}`;
+  } catch (err) {
+    if (err instanceof WallpaperImageError) throw err;
+    throw new Error("No se pudo subir tu imagen. Inténtalo de nuevo.");
+  }
 }
 
-/** URL firmada del fondo propio, o null si no hay imagen o no se puede firmar. */
+/** URL privada del fondo propio si existe en R2, o null si no hay imagen. */
 export async function signUserWallpaper(userId: string): Promise<string | null> {
-  const bucket = (await createSupabaseServerClient()).storage.from(WALLPAPER_BUCKET);
-  const { data, error } = await bucket.createSignedUrl(wallpaperObjectPath(userId), WALLPAPER_SIGNED_URL_SECONDS);
-  return error || !data?.signedUrl ? null : data.signedUrl;
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) return null;
+  try {
+    const storage = await getOptionalStoragePort();
+    if (!storage) return null;
+    const head = await storage.head(userWallpaperKey(normalizedId));
+    if (!head) return null;
+    const version = head.uploadedAt ?? head.etag ?? String(Date.now());
+    return `${WALLPAPER_MEDIA_PATH}?v=${encodeURIComponent(version)}`;
+  } catch {
+    return null;
+  }
 }
 
 export async function removeUserWallpaper(userId: string): Promise<void> {
-  const bucket = (await createSupabaseServerClient()).storage.from(WALLPAPER_BUCKET);
-  const { error } = await bucket.remove([wallpaperObjectPath(userId)]);
-  if (error) throw new Error("No se pudo quitar tu imagen.");
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) {
+    throw new Error("No se pudo quitar tu imagen.");
+  }
+  try {
+    const storage = await getStoragePort();
+    await storage.delete(userWallpaperKey(normalizedId));
+  } catch {
+    throw new Error("No se pudo quitar tu imagen.");
+  }
+}
+
+/**
+ * Carga binaria autenticada para `GET /api/media/wallpaper`.
+ * Lee exclusivamente `wallpapers/{session.userId}/fondo`; jamás acepta un `userId` de query o params.
+ */
+export async function loadVerifiedWallpaperBinary(
+  requestHeaders?: Headers,
+): Promise<{ bytes: Uint8Array; contentType: WallpaperImageType } | null> {
+  const { claims } = await getVerifiedServerSession(requestHeaders);
+  const normalizedId = claims.sub.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) return null;
+  const storage = await getStoragePort();
+  const object = await storage.get(userWallpaperKey(normalizedId));
+  if (!object) return null;
+  const sniffed = sniffWallpaperType(object.bytes);
+  const declaredMime = object.contentType?.split(";")[0]?.trim().toLowerCase() ?? null;
+  if (!sniffed || (declaredMime !== null && declaredMime !== sniffed)) return null;
+  return { bytes: object.bytes, contentType: sniffed };
 }

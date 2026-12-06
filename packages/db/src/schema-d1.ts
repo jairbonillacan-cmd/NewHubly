@@ -12,6 +12,7 @@ export const user = sqliteTable("user", {
   displayName: text("display_name"),
   workspaceName: text("workspace_name"),
   hasAvatar: integer("has_avatar", { mode: "boolean" }).notNull().default(false),
+  avatarUpdatedAt: text("avatar_updated_at"),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 });

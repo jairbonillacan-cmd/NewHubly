@@ -1,8 +1,6 @@
 import "server-only";
-import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { cookieNameRegex, parseCookies, parseSetCookieHeader, splitSetCookieHeader, toCookieOptions } from "better-auth/cookies";
 import { cookies, headers } from "next/headers";
-import type { UserClaims } from "@hubly/db";
 import {
   BETTER_AUTH_BASE_PATH,
   getBetterAuth,
@@ -25,6 +23,22 @@ export {
   setBetterAuthForTests,
   setEmailPortForTests,
 };
+
+export interface UserClaims {
+  sub: string;
+  role: "authenticated" | "anon";
+  email?: string;
+}
+
+export interface CookieOptions {
+  domain?: string;
+  expires?: Date;
+  httpOnly?: boolean;
+  maxAge?: number;
+  path?: string;
+  sameSite?: "lax" | "strict" | "none" | boolean;
+  secure?: boolean;
+}
 
 export const GENERIC_AUTH_ERROR = "No se pudo iniciar sesión";
 export const GENERIC_MAGIC_LINK_MESSAGE = "Si el correo es válido, te enviamos un mensaje";
@@ -205,35 +219,6 @@ export async function resolveServerRequestHeaders(explicitHeaders?: Headers): Pr
   return result;
 }
 
-// Legacy temporal solo para Storage; se retira en PR 8.
-export function resolveSupabaseConfig(env: NodeJS.ProcessEnv = process.env): { url: string; anonKey: string } {
-  const url = env.NEXT_PUBLIC_SUPABASE_URL || env.SUPABASE_URL;
-  const anonKey = env.NEXT_PUBLIC_SUPABASE_ANON_KEY || env.SUPABASE_ANON_KEY;
-  if ((!url || !anonKey) && env.NODE_ENV !== "development" && env.NODE_ENV !== "test") throw new Error("Configuración de Supabase incompleta");
-  return { url: url || "http://127.0.0.1:54321", anonKey: anonKey || "local-dev-anon-key" };
-}
-
-// Legacy temporal solo para Storage; se retira en PR 8.
-export type SupabaseServerClient = ReturnType<typeof createServerClient>;
-// Legacy temporal solo para Storage; se retira en PR 8.
-export type SupabaseClientFactory = (cookieMethods?: ReturnType<typeof createHttpOnlyCookieMethods>) => Promise<SupabaseServerClient> | SupabaseServerClient;
-let customClientFactory: SupabaseClientFactory | null = null;
-
-// Legacy temporal solo para Storage; se retira en PR 8.
-export function setSupabaseServerClientFactoryForTests(f: SupabaseClientFactory | null): void {
-  if (process.env.NODE_ENV !== "test") throw new Error("Solo permitido en entorno de pruebas");
-  customClientFactory = f;
-  if (f === null) testWorkspaceCookie = null;
-}
-
-// Legacy temporal solo para Storage; se retira en PR 8.
-export async function createSupabaseServerClient(cookieMethodsOverride?: ReturnType<typeof createHttpOnlyCookieMethods>): Promise<SupabaseServerClient> {
-  if (process.env.NODE_ENV === "test" && customClientFactory) return await customClientFactory(cookieMethodsOverride);
-  const { url, anonKey } = resolveSupabaseConfig();
-  const cookieMethods = cookieMethodsOverride ?? createHttpOnlyCookieMethods(await cookies());
-  return createServerClient(url, anonKey, { cookies: cookieMethods });
-}
-
 /** Sin sesión válida. El mensaje se conserva para el servidor y las pruebas; el cliente no lo ve en producción (#92). */
 export class SessionExpiredError extends Error {
   constructor() { super("Sesión caducada"); this.name = "SessionExpiredError"; }
@@ -243,6 +228,7 @@ export const isSessionExpiredError = (err: unknown): boolean => err instanceof S
 export interface VerifiedServerSession {
   claims: UserClaims;
   email: string | null;
+  emailVerified?: boolean;
   displayName: string | null;
   workspaceName?: string | null;
 }
@@ -263,6 +249,7 @@ function normalizeVerifiedSession(raw: {
   user?: {
     id?: unknown;
     email?: unknown;
+    emailVerified?: unknown;
     displayName?: unknown;
     workspaceName?: unknown;
   } | null;
@@ -275,6 +262,7 @@ function normalizeVerifiedSession(raw: {
   return {
     claims: { sub: userId.trim(), role: "authenticated" },
     email: typeof rawEmail === "string" && rawEmail.trim() ? rawEmail.trim() : null,
+    emailVerified: Boolean(raw?.user?.emailVerified),
     displayName: typeof rawDisplayName === "string" && rawDisplayName.trim() ? rawDisplayName.trim() : null,
     workspaceName,
   };
@@ -293,6 +281,7 @@ export async function getVerifiedServerSession(requestHeaders?: Headers): Promis
     return {
       claims: { sub: resolved.claims.sub.trim(), role: "authenticated" },
       email: resolved.email ?? null,
+      emailVerified: resolved.emailVerified ?? true,
       displayName: resolved.displayName ?? null,
       ...(resolved.workspaceName !== undefined ? { workspaceName: resolved.workspaceName } : {}),
     };

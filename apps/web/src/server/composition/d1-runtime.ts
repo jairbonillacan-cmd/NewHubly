@@ -1,8 +1,10 @@
 import "server-only";
 import type { D1Database } from "@cloudflare/workers-types";
+import type { R2BucketBinding } from "@hubly/integrations";
 
 export interface CloudflareWorkersEnv {
   DB?: D1Database;
+  MEDIA_BUCKET?: R2BucketBinding;
   EMAIL?: unknown;
   [key: string]: unknown;
 }

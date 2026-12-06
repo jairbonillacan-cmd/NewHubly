@@ -7,7 +7,6 @@ import {
   createBetterAuthD1Database,
   TenantAccessError,
 } from "../src/index";
-import * as dbInternal from "../src/internal";
 import * as dbPublic from "../src/index";
 
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
@@ -20,7 +19,6 @@ describe("Frontera SQL acotada createBetterAuthD1Database sobre D1 local (Issue 
 
   it("congela la salida, solo expone las 4 tablas de Better Auth y jamás expone el binding crudo ni createRawD1Database", () => {
     expect("createRawD1Database" in dbPublic).toBe(false);
-    expect("createRawD1Database" in dbInternal).toBe(false);
     expect(() => createBetterAuthD1Database(null as unknown as D1Database)).toThrow(TenantAccessError);
 
     const authDb = createBetterAuthD1Database(testEnv.DB);

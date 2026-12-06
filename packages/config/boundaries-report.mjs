@@ -40,8 +40,10 @@ export const KNOWN_APP_ROUTES = new Map([
   ["/terminos", "Términos del servicio públicos"],
   ["/precios", "Planes y precios públicos (precio en «Próximamente»)"],
   ["/api/chat", "API privada de chat de agencia"],
-  ["/api/chat/attachments", "Subida y firma privada de adjuntos del chat de agencia"],
+  ["/api/chat/attachments", "Subida y descarga privada autenticada de adjuntos del chat de agencia"],
   ["/api/auth/[...all]", "Endpoint servidor de Better Auth con cookies HttpOnly (ADR 0015)"],
+  ["/api/media/avatars/[userId]", "Avatar privado autenticado servido desde R2 tras verificar sesión y agencia (ADR 0015)"],
+  ["/api/media/wallpaper", "Fondo propio autenticado servido desde R2 tras verificar sesión (ADR 0015)"],
 ]);
 
 // Regla 3 (#69): Lista blanca explícita de claves de preferencias de interfaz en localStorage/sessionStorage.
@@ -157,7 +159,7 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
       );
     }
     if (route !== "/") {
-      const referencePath = route.replace(/\/\[\.\.\.[^\]]+\]$/, "");
+      const referencePath = route.replace(/\/\[(?:\.\.\.)?[^\]]+\]$/, "");
       const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const refRe = new RegExp(`["'\`][^"'\`]*${escaped}(?:["'\`/?#]|$)`);
       const isReferenced = sources.some((src) => src.rel !== rel && refRe.test(src.content));

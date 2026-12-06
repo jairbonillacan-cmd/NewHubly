@@ -1,6 +1,6 @@
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 import nextConfig from "../next.config";
@@ -8,11 +8,30 @@ import { InvitacionScreen, consumeInvitationHashToken } from "../src/components/
 import { NextRequest } from "next/server";
 import { middleware } from "../src/middleware";
 import {
-  acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, classifyInvitationError,
-  resolveActiveWorkspaceCookie, setBetterAuthForTests, setSessionResolverForTests,
+  acceptWorkspaceInvitationByToken,
+  acceptWorkspaceInvitationSafely,
+  classifyInvitationError,
+  createAgencyWorkspaceUseCase,
+  ensureAuthenticatedWorkspace,
+  issueWorkspaceInvitation,
+  resolveActiveWorkspaceCookie,
+  setBetterAuthForTests,
+  setD1DatabaseForTests,
+  setSessionResolverForTests,
 } from "../src/server/composition";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
+  let d1: TestD1Handle | null = null;
+
+  afterEach(() => {
+    setBetterAuthForTests(null);
+    setSessionResolverForTests(null);
+    setD1DatabaseForTests(null);
+    d1?.close();
+    d1 = null;
+  });
+
   it("quita el token del fragmento y del historial, y no envía Referer", async () => {
     const replaceState = vi.fn();
     expect(consumeInvitationHashToken({ hash: "#tok_secreto_1234567890" }, { replaceState })).toBe("tok_secreto_1234567890");
@@ -39,6 +58,8 @@ describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
     expect(classifyInvitationError(Object.assign(new Error("Usuario no autenticado"), { code: "42501" }))).toBe("SIN_SESION");
     expect(classifyInvitationError(Object.assign(new Error("x"), { code: "22023" }))).toBe("INVALIDA");
     expect(classifyInvitationError(Object.assign(new Error("x"), { code: "23505" }))).toBe("YA_MIEMBRO");
+    expect(classifyInvitationError(new Error("El usuario ya es miembro de esta agencia"))).toBe("YA_MIEMBRO");
+    expect(classifyInvitationError(new Error("Invitación inválida, vencida o ya utilizada"))).toBe("INVALIDA");
     expect(classifyInvitationError({ name: "ZodError", message: "token" })).toBe("INVALIDA");
     expect(classifyInvitationError(new Error("conexión perdida"))).toBe("ERROR");
   });
@@ -50,46 +71,34 @@ describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
     const res = await middleware(new NextRequest("http://localhost:3100/invitacion"));
     expect(getSession).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(200);
-    setBetterAuthForTests(null);
   });
 
-  it("acceptWorkspaceInvitationByToken aprovisiona el espacio personal si no existe y rechaza tokens no-string como INVALIDA (issue 293)", async () => {
-    const executedSql: string[] = [];
-    const nameOf = (t: unknown) => (t as { [k: symbol]: string })?.[Symbol.for("drizzle:Name")];
-    const tx = {
-      execute: vi.fn().mockImplementation(async (query?: unknown) => {
-        const text = JSON.stringify(query ?? "");
-        executedSql.push(text);
-        if (text.includes("accept_workspace_invitation")) return [{ workspace_id: "ag-invitada" }];
-        if (text.includes("w.kind = 'personal'")) return [];
-        if (text.includes("create_personal_workspace")) return [{ id: "ws-personal-nuevo" }];
-        return [];
-      }),
-      select: vi.fn().mockImplementation(() => ({
-        from: (table: unknown) => ({
-          where: () => ({
-            limit: async () => (nameOf(table) === "workspaces"
-              ? [{ id: "ag-invitada", kind: "agency" }]
-              : [{ workspaceId: "ag-invitada", userId: "u-inv", role: "editor" }]),
-          }),
-        }),
-      })),
-    };
-    const fakeDb = { transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) };
-    setSessionResolverForTests(() => ({ claims: { sub: "u-inv", role: "authenticated" }, email: "inv@agencia.es", displayName: null }));
+  it("acceptWorkspaceInvitationByToken aprovisiona el espacio personal si no existe y rechaza tokens no-string como INVALIDA (issue 293, D1)", async () => {
+    d1 = createTestD1Database();
+    setD1DatabaseForTests(d1.binding);
+    const ownerId = crypto.randomUUID();
+    const invitedId = crypto.randomUUID();
+    seedTestUser(d1, { id: ownerId, email: "owner@agencia.es", emailVerified: true });
+    seedTestUser(d1, { id: invitedId, email: "inv@agencia.es", emailVerified: true });
 
-    try {
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const result = await acceptWorkspaceInvitationByToken(`/invitacion#${"a".repeat(32)}`, fakeDb as any);
-      expect(result).toEqual({ workspaceId: "ag-invitada" });
-      expect(await resolveActiveWorkspaceCookie()).toBe("ag-invitada");
-      expect(executedSql.some((q) => q.includes("accept_workspace_invitation"))).toBe(true);
-      expect(executedSql.some((q) => q.includes("create_personal_workspace"))).toBe(true);
+    setSessionResolverForTests(() => ({ claims: { sub: ownerId, role: "authenticated" }, email: "owner@agencia.es", emailVerified: true, displayName: null }));
+    const ownerCtx = await ensureAuthenticatedWorkspace();
+    const agency = await createAgencyWorkspaceUseCase(ownerCtx)({ name: "Agencia Invitada", slug: "ag-invitada" });
+    const agencyCtx = await ensureAuthenticatedWorkspace(agency.id);
+    const { invitationPath } = await issueWorkspaceInvitation(agencyCtx, { email: "inv@agencia.es", role: "editor" });
 
-      // Token no-string devuelve INVALIDA sin lanzar TypeError antes de Zod.
-      expect(await acceptWorkspaceInvitationSafely(123 as unknown as string)).toMatchObject({ ok: false, code: "INVALIDA" });
-    } finally {
-      setSessionResolverForTests(null);
-    }
+    // El invitado todavía no tiene espacio personal en D1; al aceptar se une a la agencia y recibe su espacio personal NV-1.
+    setSessionResolverForTests(() => ({ claims: { sub: invitedId, role: "authenticated" }, email: "inv@agencia.es", emailVerified: true, displayName: null }));
+    const result = await acceptWorkspaceInvitationByToken(invitationPath, d1.binding);
+    expect(result).toEqual({ workspaceId: agency.id });
+    expect(await resolveActiveWorkspaceCookie()).toBe(agency.id);
+
+    const personalRows = d1.sqlite
+      .prepare("SELECT w.id FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id WHERE m.user_id = ? AND w.kind = 'personal'")
+      .all(invitedId) as Array<{ id: string }>;
+    expect(personalRows).toHaveLength(1);
+
+    // Token no-string devuelve INVALIDA sin lanzar TypeError antes de Zod.
+    expect(await acceptWorkspaceInvitationSafely(123 as unknown as string, d1.binding)).toMatchObject({ ok: false, code: "INVALIDA" });
   });
 });

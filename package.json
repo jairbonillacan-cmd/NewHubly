@@ -11,8 +11,7 @@
     "boundaries": "node packages/config/check-boundaries.mjs",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "build": "turbo run build",
-    "db:local": "node packages/config/db-local.mjs"
+    "build": "turbo run build"
   },
   "devDependencies": {
     "@hubly/config": "workspace:*",

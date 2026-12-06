@@ -216,20 +216,32 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(routePathFromAppFile("apps/web/src/app/(public)/login/page.tsx")).toBe("/login");
     expect(routePathFromAppFile("apps/web/src/app/auth/callback/route.ts")).toBe("/auth/callback");
     expect(routePathFromAppFile("apps/web/src/app/api/auth/[...all]/route.ts")).toBe("/api/auth/[...all]");
+    expect(routePathFromAppFile("apps/web/src/app/api/media/avatars/[userId]/route.ts")).toBe("/api/media/avatars/[userId]");
+    expect(routePathFromAppFile("apps/web/src/app/api/media/wallpaper/route.ts")).toBe("/api/media/wallpaper");
 
     const routeFiles = listProjectFiles(resolve(repoRoot, "apps/web/src/app"), { names: ["page.tsx", "route.ts"] });
     const webSourceFiles = listProjectFiles(resolve(repoRoot, "apps/web/src"), { extensions: [".ts", ".tsx"] });
     expect(findOrphanRouteViolations(routeFiles, webSourceFiles, { repoRoot })).toEqual([]);
     expect(KNOWN_APP_ROUTES.has("/hub")).toBe(true);
     expect(KNOWN_APP_ROUTES.has("/api/auth/[...all]")).toBe(true);
+    expect(KNOWN_APP_ROUTES.has("/api/media/avatars/[userId]")).toBe(true);
+    expect(KNOWN_APP_ROUTES.has("/api/media/wallpaper")).toBe(true);
     expect(KNOWN_APP_ROUTES.has("/auth/callback")).toBe(false);
     expect(KNOWN_APP_ROUTES.has("/auth/confirm")).toBe(false);
     expect(KNOWN_APP_ROUTES.has("/hoy")).toBe(false);
 
     expect(
       findOrphanRouteViolations(
-        [{ path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" }],
-        [{ path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' }],
+        [
+          { path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" },
+          { path: "apps/web/src/app/api/media/avatars/[userId]/route.ts", content: "export const GET = () => {};" },
+          { path: "apps/web/src/app/api/media/wallpaper/route.ts", content: "export const GET = () => {};" },
+        ],
+        [
+          { path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' },
+          { path: "apps/web/src/server/composition/profile.ts", content: 'export const AVATAR_MEDIA_BASE_PATH = "/api/media/avatars";' },
+          { path: "apps/web/src/server/composition/wallpaper-storage.ts", content: 'export const WALLPAPER_MEDIA_PATH = "/api/media/wallpaper";' },
+        ],
         { repoRoot: "" },
       ),
     ).toEqual([]);
@@ -400,6 +412,7 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     const depCruiser = readFileSync(resolve(repoRoot, "packages/config/dependency-cruiser.cjs"), "utf8");
     const eslintSource = readFileSync(resolve(repoRoot, "packages/config/eslint.config.mjs"), "utf8");
     expect(depCruiser).toContain('onlyTo("integrations", "packages/integrations", ["packages/application", "packages/domain", "packages/contracts"])');
+    expect(depCruiser).not.toContain("db-internal-restringido");
     expect(depCruiser).toContain("d1-client-cerrado");
     expect(depCruiser).toContain('pathNot: "^(packages/db/src/(d1-client|tenant-db)\\\\.ts$|packages/db/tests/.*\\\\.test\\\\.ts$)"');
     expect(depCruiser).toContain("domain-sin-cloudflare");

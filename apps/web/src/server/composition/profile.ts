@@ -1,25 +1,37 @@
 import "server-only";
+import { isValidStorageUuid, userAvatarKey } from "@hubly/application";
 import type { PresenceStatus } from "@hubly/contracts";
 import { D1UserPresenceRepository, TenantDb } from "@hubly/db";
-import { createSupabaseServerClient, getBetterAuth, resolveServerRequestHeaders } from "./auth";
+import { getBetterAuth, getVerifiedServerSession, resolveServerRequestHeaders } from "./auth";
 import { getD1Database, getOptionalD1Database } from "./d1-runtime";
 import { DISPLAY_NAME_MAX, normalizeDisplayName } from "./email-link";
-import { sanitizeWallpaperImage } from "./wallpaper-image";
+import { getOptionalStoragePort, getStoragePort } from "./storage";
+import { sanitizeWallpaperImage, sniffWallpaperType, WallpaperImageError, type WallpaperImageType } from "./wallpaper-image";
 
 export { DISPLAY_NAME_MAX, normalizeDisplayName };
 
-// Perfil de la persona (issue 135, ADR 0015): `display_name` y `user_presence` persisten en D1
-// (Better Auth + TenantDb). La foto de avatar conserva temporalmente Storage legacy hasta PR 8 (R2).
+// Perfil de la persona (issue 135, ADR 0015): `display_name`, `user_presence` y `avatar_updated_at` persisten en D1
+// (Better Auth + TenantDb) y la foto privada en R2 (`StoragePort`) bajo `avatars/{userId}/foto`.
 
-export const AVATAR_BUCKET = "user-avatars";
-export const AVATAR_SIGNED_URL_SECONDS = 60 * 60;
+export const AVATAR_MEDIA_BASE_PATH = "/api/media/avatars";
 
-/** Un solo archivo por persona, en su carpeta: subir otra foto la reemplaza. */
-export const avatarObjectPath = (userId: string) => `${userId}/foto`;
+/** Clave canónica del avatar privado por persona en R2 (`avatars/{userId}/foto`). */
+export const avatarObjectPath = (userId: string) => userAvatarKey(userId);
 
 export interface UserProfile { name: string | null; avatarUrl: string | null; presence: PresenceStatus }
 
-/** URL firmada de la foto; si no hay foto, la firma falla y queda en null. El nombre llega con la sesión.
+export interface VerifiedMediaBinary {
+  bytes: Uint8Array;
+  contentType: WallpaperImageType;
+}
+
+function buildAvatarMediaUrl(userId: string, version?: string | null): string {
+  const base = `${AVATAR_MEDIA_BASE_PATH}/${encodeURIComponent(userId.trim().toLowerCase())}`;
+  const v = version?.trim();
+  return v ? `${base}?v=${encodeURIComponent(v)}` : base;
+}
+
+/** URL privada de la foto; si no hay foto, queda en null. El nombre llega con la sesión.
  *  El perfil es accesorio: si no se puede leer, Hoy carga igual con la inicial del correo. */
 export async function loadUserProfile(userId: string, displayName: string | null): Promise<UserProfile> {
   const [avatarUrl, presence] = await Promise.all([signUserAvatar(userId).catch(() => null), loadUserPresence(userId)]);
@@ -74,93 +86,146 @@ export async function saveUserDisplayName(input: string, requestHeaders?: Header
   }
 }
 
-// Legacy temporal solo para Storage; los métodos de avatar migran a R2 en PR 8.
-
-/** Valida, limpia los metadatos y sube la foto; devuelve una URL firmada de una hora. */
+/** Valida, limpia los metadatos, sube la foto a R2 y registra `avatar_updated_at` en D1 vía `TenantDb`. */
 export async function uploadUserAvatar(userId: string, input: Uint8Array): Promise<string> {
   const { bytes, contentType } = sanitizeWallpaperImage(input);
-  const bucket = (await createSupabaseServerClient()).storage.from(AVATAR_BUCKET);
-  const { error } = await bucket.upload(avatarObjectPath(userId), bytes, { contentType, upsert: true, cacheControl: "3600" });
-  if (error) throw new Error("No se pudo subir tu foto. Inténtalo de nuevo.");
-  const signed = await signUserAvatar(userId);
-  if (!signed) throw new Error("La foto se subió, pero no se pudo mostrar. Recarga la página.");
-  return signed;
-}
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-export async function signUserAvatar(userId: string): Promise<string | null> {
-  const bucket = (await createSupabaseServerClient()).storage.from(AVATAR_BUCKET);
-  const { data, error } = await bucket.createSignedUrl(avatarObjectPath(userId), AVATAR_SIGNED_URL_SECONDS);
-  return error || !data?.signedUrl ? null : data.signedUrl;
-}
-
-/** Firma la URL temporal (1 h) del avatar de un compañero usando siempre la sesión verificada (RLS decide; nunca service_role). */
-export async function signCoworkerAvatar(userId: string): Promise<string | null> {
-  const normalized = userId.trim();
-  if (!UUID_PATTERN.test(normalized)) return null;
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) {
+    throw new Error("No se pudo subir tu foto. Inténtalo de nuevo.");
+  }
+  const key = userAvatarKey(normalizedId);
   try {
-    return await signUserAvatar(normalized);
+    const [storage, binding] = await Promise.all([getStoragePort(), getD1Database()]);
+    const stored = await storage.put(key, bytes, { contentType, cacheControl: "private, max-age=300" });
+    const updatedAt = stored.uploadedAt ?? new Date().toISOString();
+    const tenant = new TenantDb(binding, { userId: normalizedId });
+    await new D1UserPresenceRepository(tenant).setAvatarUpdatedAt(updatedAt);
+    return buildAvatarMediaUrl(normalizedId, updatedAt);
+  } catch (err) {
+    if (err instanceof WallpaperImageError) throw err;
+    throw new Error("No se pudo subir tu foto. Inténtalo de nuevo.");
+  }
+}
+
+/** Devuelve la URL privada del avatar propio si existe en R2; null si no existe. */
+export async function signUserAvatar(userId: string): Promise<string | null> {
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) return null;
+  try {
+    const storage = await getOptionalStoragePort();
+    if (!storage) return null;
+    const head = await storage.head(userAvatarKey(normalizedId));
+    if (!head) return null;
+    let version: string | null = head.uploadedAt ?? head.etag ?? null;
+    const binding = await getOptionalD1Database();
+    if (binding) {
+      const tenant = new TenantDb(binding, { userId: normalizedId });
+      const dbUpdatedAt = await new D1UserPresenceRepository(tenant).getAvatarUpdatedAt(normalizedId).catch(() => null);
+      if (dbUpdatedAt) version = dbUpdatedAt;
+    }
+    return buildAvatarMediaUrl(normalizedId, version);
   } catch {
     return null;
   }
 }
 
-/** Firma en lote los avatares de miembros del directorio omitiendo quienes no tienen foto o tienen ID inválido. */
+/** Resuelve la URL privada del avatar de un compañero tras verificar sesión y agencia compartida vía `TenantDb`. */
+export async function signCoworkerAvatar(userId: string, requestHeaders?: Headers): Promise<string | null> {
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) return null;
+  try {
+    const { claims } = await getVerifiedServerSession(requestHeaders);
+    const [binding, storage] = await Promise.all([getOptionalD1Database(), getOptionalStoragePort()]);
+    if (!binding || !storage) return null;
+    const presenceRepo = new D1UserPresenceRepository(new TenantDb(binding, { userId: claims.sub }));
+    const allowed = await presenceRepo.sharesAgencyWith(normalizedId);
+    if (!allowed) return null;
+    const [avatarUpdatedAt, head] = await Promise.all([
+      presenceRepo.getAvatarUpdatedAt(normalizedId),
+      storage.head(userAvatarKey(normalizedId)),
+    ]);
+    if (!head) return null;
+    return buildAvatarMediaUrl(normalizedId, avatarUpdatedAt ?? head.uploadedAt ?? head.etag ?? null);
+  } catch {
+    return null;
+  }
+}
+
+/** Resuelve en lote las URLs privadas de avatares de miembros autorizados (agencia compartida) omitiendo quienes no tienen foto. */
 export async function signCoworkerAvatars(
   entries: ReadonlyArray<{ id: string; hasAvatar?: boolean }>,
+  requestHeaders?: Headers,
 ): Promise<Map<string, string | null>> {
   const result = new Map<string, string | null>();
-  const toSign: string[] = [];
+  const candidates: Array<{ originalId: string; normalizedId: string }> = [];
   for (const entry of entries) {
-    const id = entry.id.trim();
     if (result.has(entry.id)) continue;
-    if (entry.hasAvatar === false || !UUID_PATTERN.test(id)) {
-      result.set(entry.id, null);
-    } else {
-      result.set(entry.id, null);
-      toSign.push(entry.id);
+    const normalizedId = entry.id.trim().toLowerCase();
+    result.set(entry.id, null);
+    if (entry.hasAvatar !== false && isValidStorageUuid(normalizedId)) {
+      candidates.push({ originalId: entry.id, normalizedId });
     }
   }
-  if (!toSign.length) return result;
+  if (!candidates.length) return result;
   try {
-    const bucket = (await createSupabaseServerClient()).storage.from(AVATAR_BUCKET);
-    const items = toSign.map((id) => ({ id, path: avatarObjectPath(id.trim()) }));
-    if (typeof bucket.createSignedUrls === "function") {
-      try {
-        const { data, error } = await bucket.createSignedUrls(items.map((item) => item.path), AVATAR_SIGNED_URL_SECONDS);
-        if (!error && Array.isArray(data)) {
-          const byPath = new Map<string, string | null>();
-          for (const row of data) {
-            if (row.path) byPath.set(row.path, row.error || !row.signedUrl ? null : row.signedUrl);
-          }
-          for (const item of items) {
-            result.set(item.id, byPath.get(item.path) ?? null);
-          }
-          return result;
-        }
-      } catch {
-        // Si el lote falla con excepción, se recurre a la firma individual en paralelo.
-      }
-    }
+    const { claims } = await getVerifiedServerSession(requestHeaders);
+    const [binding, storage] = await Promise.all([getOptionalD1Database(), getOptionalStoragePort()]);
+    if (!binding || !storage) return result;
+    const presenceRepo = new D1UserPresenceRepository(new TenantDb(binding, { userId: claims.sub }));
+    const authorizedMeta = await presenceRepo.getAuthorizedAvatarMeta(candidates.map((c) => c.normalizedId));
     await Promise.all(
-      items.map(async ({ id, path }) => {
+      candidates.map(async ({ originalId, normalizedId }) => {
+        const meta = authorizedMeta.get(normalizedId);
+        if (!meta) return;
         try {
-          const { data, error } = await bucket.createSignedUrl(path, AVATAR_SIGNED_URL_SECONDS);
-          result.set(id, error || !data?.signedUrl ? null : data.signedUrl);
+          const head = await storage.head(userAvatarKey(normalizedId));
+          if (!head) return;
+          result.set(originalId, buildAvatarMediaUrl(normalizedId, meta.avatarUpdatedAt ?? head.uploadedAt ?? head.etag ?? null));
         } catch {
-          result.set(id, null);
+          result.set(originalId, null);
         }
       }),
     );
   } catch {
-    // Si la sesión o Storage fallan, el directorio sigue funcionando con iniciales.
+    // Si la sesión, D1 o Storage fallan, el directorio sigue funcionando con iniciales.
   }
   return result;
 }
 
 export async function removeUserAvatar(userId: string): Promise<void> {
-  const bucket = (await createSupabaseServerClient()).storage.from(AVATAR_BUCKET);
-  const { error } = await bucket.remove([avatarObjectPath(userId)]);
-  if (error) throw new Error("No se pudo quitar tu foto.");
+  const normalizedId = userId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) {
+    throw new Error("No se pudo quitar tu foto.");
+  }
+  try {
+    const [storage, binding] = await Promise.all([getStoragePort(), getD1Database()]);
+    await storage.delete(userAvatarKey(normalizedId));
+    const tenant = new TenantDb(binding, { userId: normalizedId });
+    await new D1UserPresenceRepository(tenant).setAvatarUpdatedAt(null);
+  } catch {
+    throw new Error("No se pudo quitar tu foto.");
+  }
+}
+
+/**
+ * Carga binaria autenticada para `GET /api/media/avatars/[userId]`.
+ * Exige sesión verificada (lanza `SessionExpiredError`), valida UUID y autoriza solo al dueño o compañero de agencia en D1.
+ */
+export async function loadVerifiedAvatarBinary(
+  targetUserId: string,
+  requestHeaders?: Headers,
+): Promise<VerifiedMediaBinary | null> {
+  const { claims } = await getVerifiedServerSession(requestHeaders);
+  const normalizedId = targetUserId.trim().toLowerCase();
+  if (!isValidStorageUuid(normalizedId)) return null;
+  const [binding, storage] = await Promise.all([getD1Database(), getStoragePort()]);
+  const tenant = new TenantDb(binding, { userId: claims.sub });
+  const allowed = await new D1UserPresenceRepository(tenant).sharesAgencyWith(normalizedId);
+  if (!allowed) return null;
+  const object = await storage.get(userAvatarKey(normalizedId));
+  if (!object) return null;
+  const sniffed = sniffWallpaperType(object.bytes);
+  const declaredMime = object.contentType?.split(";")[0]?.trim().toLowerCase() ?? null;
+  if (!sniffed || (declaredMime !== null && declaredMime !== sniffed)) return null;
+  return { bytes: object.bytes, contentType: sniffed };
 }

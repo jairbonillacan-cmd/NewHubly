@@ -1,16 +1,26 @@
 import "server-only";
-import { ChatAccessError } from "@hubly/application";
-import { sql, withUserContext } from "@hubly/db";
-import { createSupabaseServerClient, getVerifiedServerSession } from "./auth";
+import {
+  ChatAccessError,
+  chatAttachmentFinalKey,
+  chatAttachmentQuarantineKey,
+  isValidStorageUuid,
+} from "@hubly/application";
+import {
+  D1ChatAttachmentRepository,
+  TenantDb,
+  type D1ChatAttachmentMimeType,
+  type D1ChatAttachmentReservation,
+} from "@hubly/db";
+import { getVerifiedServerSession } from "./auth";
 import { isChatEnabled } from "./chat";
+import { getD1Database } from "./d1-runtime";
+import { getStoragePort, resolveStorageRuntime } from "./storage";
 import { sanitizeWallpaperImage, sniffWallpaperType, WallpaperImageError } from "./wallpaper-image";
 
-export const CHAT_ATTACHMENTS_BUCKET = "chat-attachments";
 export const CHAT_ATTACHMENTS_ENDPOINT = "/api/chat/attachments";
 export const CHAT_ATTACHMENT_MAX_BYTES = 10 * 1024 * 1024;
 export const CHAT_ATTACHMENT_MAX_COUNT = 5;
-export const CHAT_ATTACHMENT_SIGNED_URL_SECONDS = 60 * 60;
-export type ChatAttachmentMimeType = "image/jpeg" | "image/png" | "image/webp" | "image/gif" | "application/pdf";
+export type ChatAttachmentMimeType = D1ChatAttachmentMimeType;
 const ALLOWED_MIMES = new Set<ChatAttachmentMimeType>(["image/jpeg", "image/png", "image/webp", "image/gif", "application/pdf"]);
 
 export class ChatAttachmentError extends Error {
@@ -26,16 +36,46 @@ export interface SignedChatAttachment {
   id: string; messageId: string; fileName: string; mimeType: ChatAttachmentMimeType;
   byteSize: number; width: number | null; height: number | null; url: string; downloadUrl: string;
 }
+export interface VerifiedChatAttachmentBinary {
+  bytes: Uint8Array;
+  mimeType: ChatAttachmentMimeType;
+  fileName: string;
+}
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // Los enlaces normales (/URI) se admiten; se rechazan acciones automáticas, archivos incrustados y objetos comprimidos.
 const PDF_DANGER_RE = /\/(?:JavaScript|JS|Launch|OpenAction|AA|EmbeddedFiles?|RichMedia|ObjStm|SubmitForm|ImportData|GoToR|GoToE|XFA)(?![A-Za-z0-9_])/;
 export const CHAT_ATTACHMENT_PDF_REJECTED_MESSAGE = "Este PDF trae acciones automáticas, archivos incrustados u objetos comprimidos que no podemos revisar. Expórtalo de nuevo como PDF sencillo.";
 const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
 const startsWith = (b: Uint8Array, sig: readonly number[], off = 0) => b.length >= off + sig.length && sig.every((v, i) => b[off + i] === v);
 const invalidFile = (msg = "El archivo no es una imagen (JPEG, PNG, WebP, GIF) ni un PDF válido.") => new ChatAttachmentError(msg);
-export const chatAttachmentObjectPath = (wsId: string, convId: string, attId: string) => `${wsId}/${convId}/${attId}`;
-export const chatAttachmentQuarantinePath = (wsId: string, convId: string, attId: string) => `${wsId}/${convId}/quarantine/${attId}`;
+export const chatAttachmentObjectPath = (wsId: string, convId: string, attId: string) => chatAttachmentFinalKey(wsId, convId, attId);
+export const chatAttachmentQuarantinePath = (wsId: string, convId: string, attId: string) => chatAttachmentQuarantineKey(wsId, convId, attId);
+
+function buildAttachmentUrls(workspaceId: string, conversationId: string, attachmentId: string): { url: string; downloadUrl: string } {
+  const params = new URLSearchParams({
+    workspaceId: workspaceId.trim().toLowerCase(),
+    conversationId: conversationId.trim().toLowerCase(),
+    attachmentId: attachmentId.trim().toLowerCase(),
+  });
+  const url = `${CHAT_ATTACHMENTS_ENDPOINT}?${params.toString()}`;
+  params.set("download", "1");
+  return { url, downloadUrl: `${CHAT_ATTACHMENTS_ENDPOINT}?${params.toString()}` };
+}
+
+function buildQuarantineUploadUrl(
+  workspaceId: string,
+  conversationId: string,
+  messageId: string,
+  reservationId: string,
+): string {
+  const params = new URLSearchParams({
+    workspaceId: workspaceId.trim().toLowerCase(),
+    conversationId: conversationId.trim().toLowerCase(),
+    messageId: messageId.trim().toLowerCase(),
+    reservationId: reservationId.trim().toLowerCase(),
+  });
+  return `${CHAT_ATTACHMENTS_ENDPOINT}?${params.toString()}`;
+}
 
 export function sanitizeAttachmentFileName(raw: string): string {
   const cleaned = (raw.split(/[/\\]/).pop() ?? "").replace(/[\u0000-\u001f\u007f"<>|?*:\\]/g, "_").trim().slice(0, 120);
@@ -144,147 +184,285 @@ export function sanitizeChatAttachment(input: Uint8Array, rawName = "adjunto"): 
   return { bytes, mimeType, fileName, byteSize: bytes.length, width: null, height: null };
 }
 
-type StorageBucket = ReturnType<Awaited<ReturnType<typeof createSupabaseServerClient>>["storage"]["from"]>;
-
-async function signAttachmentObject(objectPath: string, fileName: string, existingBucket?: StorageBucket): Promise<{ url: string; downloadUrl: string } | null> {
-  const bucket = existingBucket ?? (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  const [viewRes, dlRes] = await Promise.all([
-    bucket.createSignedUrl(objectPath, CHAT_ATTACHMENT_SIGNED_URL_SECONDS),
-    bucket.createSignedUrl(objectPath, CHAT_ATTACHMENT_SIGNED_URL_SECONDS, { download: fileName }),
-  ]);
-  return viewRes.error || !viewRes.data?.signedUrl || dlRes.error || !dlRes.data?.signedUrl ? null : { url: viewRes.data.signedUrl, downloadUrl: dlRes.data.signedUrl };
+async function openAttachmentRepo(workspaceId: string, requestHeaders?: Headers): Promise<D1ChatAttachmentRepository> {
+  const { claims } = await getVerifiedServerSession(requestHeaders);
+  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
+  const tenant = new TenantDb(await getD1Database(), { userId: claims.sub });
+  return new D1ChatAttachmentRepository(tenant, workspaceId);
 }
 
 export async function reserveChatAttachmentUploads(params: {
   workspaceId: string; conversationId: string; messageId: string;
   files: ReadonlyArray<{ fileName: string; mimeType: string; byteSize: number }>;
+  requestHeaders?: Headers | undefined;
 }): Promise<ReservedChatAttachmentUpload[]> {
-  const { workspaceId, conversationId, messageId, files } = params;
-  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId) || !UUID_RE.test(messageId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
-  const { claims } = await getVerifiedServerSession();
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
-  if (files.length === 0 || files.length > CHAT_ATTACHMENT_MAX_COUNT) throw new ChatAttachmentError("Puedes adjuntar entre 1 y 5 archivos por mensaje.");
+  const { workspaceId, conversationId, messageId, files, requestHeaders } = params;
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId) || !isValidStorageUuid(messageId)) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  if (files.length === 0 || files.length > CHAT_ATTACHMENT_MAX_COUNT) {
+    throw new ChatAttachmentError("Puedes adjuntar entre 1 y 5 archivos por mensaje.");
+  }
   const specs = files.map((f) => {
     if (!ALLOWED_MIMES.has(f.mimeType as ChatAttachmentMimeType)) throw invalidFile();
     if (!Number.isFinite(f.byteSize) || f.byteSize <= 0) throw invalidFile();
     if (f.byteSize > CHAT_ATTACHMENT_MAX_BYTES) throw new ChatAttachmentError("El archivo supera el límite de 10 MB.");
     return { fileName: sanitizeAttachmentFileName(f.fileName), mimeType: f.mimeType as ChatAttachmentMimeType, byteSize: Math.trunc(f.byteSize) };
   });
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  // Antes de que la reserva nueva borre las vencidas, se borran sus objetos por la API de Storage (no bloqueante).
+
+  const { port: storage, supportsDirectPresignedUpload } = await resolveStorageRuntime();
+
+  // Antes de que la reserva nueva borre las vencidas en D1, se borran sus objetos de R2 (no bloqueante).
   try {
-    const expired = await withUserContext(claims, (tx) => tx.execute<{ object_path: string }>(
-      sql`select p as object_path from private.chat_expired_reservation_paths(${workspaceId}::uuid, ${conversationId}::uuid, ${messageId}::uuid) as p`,
-    ));
-    const expiredPaths = [...expired].map((r) => r.object_path).filter(Boolean);
-    if (expiredPaths.length > 0) await bucket.remove(expiredPaths);
+    const expiredPaths = await attRepo.listExpiredReservationPaths(conversationId, messageId);
+    if (expiredPaths.length > 0) await storage.deleteMany(expiredPaths);
   } catch { /* La limpieza de reservas vencidas no impide reservar. */ }
-  const rows = await withUserContext(claims, async (tx) => {
-    const out: Array<{ id: string; file_name: string; mime_type: ChatAttachmentMimeType; byte_size: number; quarantine_path: string }> = [];
+
+  const rows: D1ChatAttachmentReservation[] = [];
+  try {
     for (const s of specs) {
-      const [row] = await tx.execute<{ id: string; file_name: string; mime_type: ChatAttachmentMimeType; byte_size: number; quarantine_path: string }>(
-        sql`select id, file_name, mime_type, byte_size, quarantine_path from private.chat_reserve_attachment_upload(${workspaceId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, ${s.fileName}, ${s.mimeType}, ${s.byteSize}::integer)`,
-      );
-      if (!row) throw new ChatAccessError();
-      out.push(row);
+      const reserved = await attRepo.reserveAttachment({
+        conversationId,
+        messageId,
+        fileName: s.fileName,
+        mimeType: s.mimeType,
+        byteSize: s.byteSize,
+      });
+      rows.push(reserved);
     }
-    return out;
+  } catch (error) {
+    await Promise.all(rows.map((r) => attRepo.deleteReservation(conversationId, messageId, r.id).catch(() => undefined)));
+    throw error;
+  }
+
+  try {
+    return await Promise.all(
+      rows.map(async (r): Promise<ReservedChatAttachmentUpload> => {
+        const signedUrl = supportsDirectPresignedUpload
+          ? (await storage.createPresignedUploadUrl({
+              key: r.quarantinePath,
+              contentType: r.mimeType,
+              contentLength: r.byteSize,
+            })).url
+          : buildQuarantineUploadUrl(workspaceId, conversationId, messageId, r.id);
+        return {
+          id: r.id,
+          fileName: r.fileName,
+          mimeType: r.mimeType,
+          byteSize: r.byteSize,
+          quarantinePath: r.quarantinePath,
+          signedUrl,
+          token: "",
+        };
+      }),
+    );
+  } catch {
+    await Promise.all(rows.map((r) => attRepo.deleteReservation(conversationId, messageId, r.id).catch(() => undefined)));
+    throw new ChatAccessError();
+  }
+}
+
+async function readBoundedBody(request: Request, maxBytes: number): Promise<Uint8Array> {
+  if (!request.body) {
+    const buf = new Uint8Array(await request.arrayBuffer());
+    if (buf.byteLength > maxBytes) throw new ChatAttachmentError("El archivo supera el tamaño reservado.");
+    return buf;
+  }
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || value.byteLength === 0) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => undefined);
+        throw new ChatAttachmentError("El archivo supera el tamaño reservado.");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
+}
+
+/**
+ * Recibe un `PUT` same-origin autenticado directo a cuarentena en R2 (`quarantine/{ws}/{conv}/{id}`)
+ * cuando el despliegue opera en modo binding puro (`env.MEDIA_BUCKET`) sin credenciales S3.
+ */
+export async function uploadChatAttachmentToQuarantine(request: Request): Promise<{ id: string }> {
+  const params = new URL(request.url).searchParams;
+  const workspaceId = params.get("workspaceId") ?? "";
+  const conversationId = params.get("conversationId") ?? "";
+  const messageId = params.get("messageId") ?? "";
+  const reservationId = params.get("reservationId") ?? "";
+  if (
+    !isValidStorageUuid(workspaceId)
+    || !isValidStorageUuid(conversationId)
+    || !isValidStorageUuid(messageId)
+    || !isValidStorageUuid(reservationId)
+  ) {
+    throw new ChatAttachmentError("Identificadores de reserva o mensaje inválidos.");
+  }
+
+  const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const reservation = await attRepo.findActiveReservation(conversationId, messageId, reservationId);
+  if (!reservation) throw new ChatAccessError();
+
+  const reqContentType = request.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+  if (!reqContentType || reqContentType !== reservation.mimeType) {
+    throw new ChatAttachmentError("El tipo de contenido no coincide con la reserva del archivo.");
+  }
+
+  const contentLengthHeader = request.headers.get("content-length");
+  if (contentLengthHeader !== null) {
+    const trimmedLen = contentLengthHeader.trim();
+    if (!/^\d+$/.test(trimmedLen)) {
+      throw new ChatAttachmentError("Tamaño de archivo inválido.");
+    }
+    const declaredSize = Number(trimmedLen);
+    if (
+      !Number.isSafeInteger(declaredSize)
+      || declaredSize <= 0
+      || declaredSize > CHAT_ATTACHMENT_MAX_BYTES
+      || declaredSize !== reservation.byteSize
+    ) {
+      throw new ChatAttachmentError("El tamaño del archivo no coincide con la reserva.");
+    }
+  }
+
+  const maxAllowed = Math.min(reservation.byteSize, CHAT_ATTACHMENT_MAX_BYTES);
+  const bytes = await readBoundedBody(request, maxAllowed);
+  if (bytes.byteLength <= 0 || bytes.byteLength > CHAT_ATTACHMENT_MAX_BYTES || bytes.byteLength !== reservation.byteSize) {
+    throw new ChatAttachmentError("El tamaño del archivo no coincide con la reserva.");
+  }
+
+  const storage = await getStoragePort();
+  await storage.put(reservation.quarantinePath, bytes, {
+    contentType: reservation.mimeType,
+    cacheControl: "private, no-store",
   });
-  return Promise.all(
-    rows.map(async (r): Promise<ReservedChatAttachmentUpload> => {
-      const quarantinePath = r.quarantine_path || chatAttachmentQuarantinePath(workspaceId, conversationId, r.id);
-      const signed = await bucket.createSignedUploadUrl(quarantinePath);
-      if (signed.error || !signed.data?.signedUrl) throw new ChatAccessError();
-      return {
-        id: r.id, fileName: r.file_name ?? "adjunto", mimeType: r.mime_type, byteSize: r.byte_size,
-        quarantinePath, signedUrl: signed.data.signedUrl, token: signed.data.token ?? "",
-      };
-    }),
-  );
+  return { id: reservation.id };
 }
 
 export async function commitChatAttachmentUploads(params: {
   workspaceId: string; conversationId: string; messageId: string; reservationIds: readonly string[];
+  requestHeaders?: Headers | undefined;
 }): Promise<SignedChatAttachment[]> {
-  const { workspaceId, conversationId, messageId, reservationIds } = params;
-  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId) || !UUID_RE.test(messageId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
-  if (reservationIds.length === 0 || reservationIds.length > CHAT_ATTACHMENT_MAX_COUNT || new Set(reservationIds).size !== reservationIds.length || !reservationIds.every((id) => UUID_RE.test(id))) {
+  const { workspaceId, conversationId, messageId, reservationIds, requestHeaders } = params;
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId) || !isValidStorageUuid(messageId)) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  if (
+    reservationIds.length === 0
+    || reservationIds.length > CHAT_ATTACHMENT_MAX_COUNT
+    || new Set(reservationIds).size !== reservationIds.length
+    || !reservationIds.every((id) => isValidStorageUuid(id))
+  ) {
     throw new ChatAttachmentError("Reservas de adjuntos inválidas.");
   }
-  const { claims } = await getVerifiedServerSession();
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
-  const reserved = await withUserContext(claims, async (tx) => {
-    const out: Array<{ id: string; file_name: string; quarantine_path: string; final_path: string }> = [];
-    for (const id of reservationIds) {
-      const [row] = await tx.execute<{ id: string; file_name: string; quarantine_path: string; final_path: string }>(
-        sql`select id, file_name, quarantine_path, final_path from private.chat_attachment_reservations where id = ${id}::uuid and workspace_id = ${workspaceId}::uuid and conversation_id = ${conversationId}::uuid and message_id = ${messageId}::uuid and author_id = ${claims.sub}::uuid and expires_at > clock_timestamp()`,
-      );
-      if (!row) throw new ChatAccessError();
-      out.push({
-        id: row.id || id, file_name: row.file_name || "adjunto",
-        quarantine_path: row.quarantine_path || chatAttachmentQuarantinePath(workspaceId, conversationId, id),
-        final_path: row.final_path || chatAttachmentObjectPath(workspaceId, conversationId, id),
-      });
-    }
-    return out;
-  });
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  const quarantinePaths = reserved.map((r) => r.quarantine_path);
+
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const reserved: D1ChatAttachmentReservation[] = [];
+  for (const id of reservationIds) {
+    const row = await attRepo.findActiveReservation(conversationId, messageId, id);
+    if (!row) throw new ChatAccessError();
+    reserved.push(row);
+  }
+
+  const storage = await getStoragePort();
+  const quarantinePaths = reserved.map((r) => r.quarantinePath);
   const uploadedFinalPaths: string[] = [];
+  const confirmedFinalPaths = new Set<string>();
+  const confirmedIds = new Set<string>();
   const prepared: Array<SanitizedChatAttachment & { id: string; finalPath: string }> = [];
+
   try {
     for (const r of reserved) {
-      const dl = await bucket.download(r.quarantine_path);
-      if (dl.error || !dl.data) throw new ChatAttachmentError("No se encontró el archivo subido en cuarentena.");
-      const clean = sanitizeChatAttachment(new Uint8Array(await dl.data.arrayBuffer()), r.file_name);
-      const { error: uploadError } = await bucket.upload(r.final_path, clean.bytes, { contentType: clean.mimeType, upsert: false, cacheControl: "3600" });
-      if (uploadError) throw new ChatAccessError();
-      uploadedFinalPaths.push(r.final_path);
-      prepared.push({ id: r.id, finalPath: r.final_path, ...clean });
-    }
-    await withUserContext(claims, async (tx) => {
-      for (const item of prepared) {
-        await tx.execute(
-          sql`select private.chat_register_attachment(${workspaceId}::uuid, ${conversationId}::uuid, ${messageId}::uuid, ${item.id}::uuid, ${item.fileName}, ${item.mimeType}, ${Math.trunc(item.byteSize)}::integer, ${item.width}::integer, ${item.height}::integer)`,
-        );
+      const quarantined = await storage.get(r.quarantinePath);
+      if (!quarantined) throw new ChatAttachmentError("No se encontró el archivo subido en cuarentena.");
+      const clean = sanitizeChatAttachment(quarantined.bytes, r.fileName);
+      try {
+        await storage.put(r.finalPath, clean.bytes, {
+          contentType: clean.mimeType,
+          cacheControl: "private, no-store",
+          onlyIfNotExists: true,
+        });
+      } catch {
+        throw new ChatAccessError();
       }
-    });
+      uploadedFinalPaths.push(r.finalPath);
+      prepared.push({ id: r.id, finalPath: r.finalPath, ...clean });
+    }
+    for (const item of prepared) {
+      await attRepo.confirmAttachment({
+        conversationId,
+        messageId,
+        reservationId: item.id,
+        fileName: item.fileName,
+        mimeType: item.mimeType,
+        byteSize: Math.trunc(item.byteSize),
+        width: item.width,
+        height: item.height,
+      });
+      confirmedFinalPaths.add(item.finalPath);
+      confirmedIds.add(item.id);
+    }
   } catch (error) {
-    await bucket.remove([...quarantinePaths, ...uploadedFinalPaths]).catch(() => undefined);
+    const rollbackPaths = [
+      ...quarantinePaths,
+      ...uploadedFinalPaths.filter((p) => !confirmedFinalPaths.has(p)),
+    ];
+    if (rollbackPaths.length > 0) {
+      await storage.deleteMany(rollbackPaths).catch(() => undefined);
+    }
+    await Promise.all(
+      reserved
+        .filter((r) => !confirmedIds.has(r.id))
+        .map((r) => attRepo.deleteReservation(conversationId, messageId, r.id).catch(() => undefined)),
+    );
     throw error;
   }
-  // Registro correcto: la copia sin sanear se borra por la API de Storage (la política permite borrar la
-  // cuarentena de un adjunto ya registrado). Storage resuelve con { error } o filtra objetos silenciosamente
-  // en { data } si la política no los borra: ambos casos se registran; el adjunto ya está a salvo (#260).
-  await bucket.remove(quarantinePaths).then(
-    (result: { data?: Array<{ name?: string }> | null; error?: { message?: string } | null }) => {
-      if (result?.error) {
-        console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
-          message: result.error.message ?? "Storage no borró la cuarentena", paths: quarantinePaths.length,
-        });
-        return;
-      }
-      const removed = new Set((result?.data ?? []).map((o) => o.name));
-      const pending = quarantinePaths.filter((p) => !removed.has(p));
-      if (pending.length > 0) {
+
+  // Registro correcto: la copia sin sanear se borra de cuarentena en R2 (no bloqueante; la Lifecycle Rule de 24 h actúa como red de seguridad).
+  await storage.deleteMany(quarantinePaths).then(
+    (result) => {
+      if (result.failed.length > 0) {
         console.error("[chat-attachments] cuarentena no borrada por completo tras registrar", {
-          pending: pending.length, paths: quarantinePaths.length,
+          pending: result.failed.length,
+          paths: quarantinePaths.length,
         });
       }
     },
     (error: unknown) => {
       console.error("[chat-attachments] no se pudo borrar la cuarentena tras registrar", {
-        name: (error as Error | null)?.name, paths: quarantinePaths.length,
+        name: (error as Error | null)?.name,
+        paths: quarantinePaths.length,
       });
     },
   );
-  return Promise.all(
-    prepared.map(async (item): Promise<SignedChatAttachment> => {
-      const signed = await signAttachmentObject(item.finalPath, item.fileName, bucket);
-      if (!signed) throw new ChatAccessError();
-      return { id: item.id, messageId, fileName: item.fileName, mimeType: item.mimeType, byteSize: item.byteSize, width: item.width, height: item.height, ...signed };
-    }),
-  );
+
+  return prepared.map((item): SignedChatAttachment => ({
+    id: item.id,
+    messageId,
+    fileName: item.fileName,
+    mimeType: item.mimeType,
+    byteSize: item.byteSize,
+    width: item.width,
+    height: item.height,
+    ...buildAttachmentUrls(workspaceId, conversationId, item.id),
+  }));
 }
 
 export class ChatAttachmentPurgeError extends Error {
@@ -292,99 +470,124 @@ export class ChatAttachmentPurgeError extends Error {
 }
 
 /**
- * Borra por la API de Storage (bucket.remove) los archivos de un mensaje antes de retirarlo. La lista de rutas y el
- * permiso (el mismo que retirar el mensaje: su autor con derecho a escribir) los decide `private.chat_message_attachment_paths`;
- * la política de borrado del bucket aplica la misma regla. Si algún adjunto registrado no se borra, lanza
- * `ChatAttachmentPurgeError` y el mensaje no debe retirarse.
+ * Borra de R2 los archivos de un mensaje antes de retirarlo. `D1ChatAttachmentRepository.listMessagePurgePaths`
+ * verifica atómicamente autoría y escritura en D1; si cualquier ruta `requiredFinalPaths` falla al borrarse,
+ * lanza `ChatAttachmentPurgeError` y el mensaje NO se retira.
  */
-export async function purgeMessageAttachmentsFromStorage(workspaceId: string, conversationId: string, messageId: string): Promise<string[]> {
-  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId) || !UUID_RE.test(messageId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
-  const { claims } = await getVerifiedServerSession();
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
-  const rows = await withUserContext(claims, (tx) => tx.execute<{ object_path: string; required: boolean }>(
-    sql`select object_path, required from private.chat_message_attachment_paths(${workspaceId}::uuid, ${conversationId}::uuid, ${messageId}::uuid)`,
-  ));
-  const paths = [...new Set([...rows].map((r) => r.object_path).filter(Boolean))];
+export async function purgeMessageAttachmentsFromStorage(
+  workspaceId: string,
+  conversationId: string,
+  messageId: string,
+  requestHeaders?: Headers,
+): Promise<string[]> {
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId) || !isValidStorageUuid(messageId)) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const { requiredFinalPaths, optionalPaths } = await attRepo.listMessagePurgePaths(conversationId, messageId);
+  const paths = [...new Set([...requiredFinalPaths, ...optionalPaths])];
   if (paths.length === 0) return [];
-  const required = [...rows].filter((r) => r.required && r.object_path).map((r) => r.object_path);
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  const { data, error } = await bucket.remove(paths);
-  if (error) throw new ChatAttachmentPurgeError();
-  // Storage devuelve los objetos borrados; si la política filtró alguno, no aparece y no se retira el mensaje.
-  const removed = new Set((data ?? []).map((o: { name?: string }) => o.name));
-  if (required.some((p) => !removed.has(p))) throw new ChatAttachmentPurgeError();
+
+  const storage = await getStoragePort();
+  let result: { deleted: string[]; failed: string[] };
+  try {
+    result = await storage.deleteMany(paths);
+  } catch {
+    throw new ChatAttachmentPurgeError();
+  }
+  const failedSet = new Set(result.failed);
+  const deletedSet = new Set(result.deleted);
+  if (requiredFinalPaths.some((p) => failedSet.has(p) || !deletedSet.has(p))) {
+    throw new ChatAttachmentPurgeError();
+  }
   return paths;
 }
 
 export const CHAT_ATTACHMENTS_BATCH_MAX = 50;
 
 /**
- * URLs firmadas de los adjuntos de varios mensajes de una conversación en una sola consulta (#259):
- * evita una petición por mensaje al pintar el historial. La política `chat_attachments_read` limita
- * la lectura a los mensajes que la sesión puede ver y no están retirados.
+ * URLs privadas autenticadas de los adjuntos de varios mensajes de una conversación en una sola consulta (#259).
+ * `D1ChatAttachmentRepository.listConversationAttachments` limita la lectura a conversaciones visibles y mensajes no retirados.
  */
 export async function listSignedChatAttachmentsForMessages(params: {
   workspaceId: string; conversationId: string; messageIds: readonly string[];
+  requestHeaders?: Headers | undefined;
 }): Promise<Record<string, SignedChatAttachment[]>> {
-  const { workspaceId, conversationId, messageIds } = params;
-  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
-  const ids = [...new Set(messageIds)];
-  if (ids.length === 0 || ids.length > CHAT_ATTACHMENTS_BATCH_MAX || ids.some((id) => !UUID_RE.test(id))) {
+  const { workspaceId, conversationId, messageIds, requestHeaders } = params;
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId)) {
     throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
   }
-  const { claims } = await getVerifiedServerSession();
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
-  // Los UUID ya vienen validados con UUID_RE; el literal de arreglo de Postgres es seguro, como en command().
-  const messageIdsLiteral = `{${ids.join(",")}}`;
-  const rows = await withUserContext(claims, async (tx) => {
-    // Autorización explícita sobre la conversación antes de leer adjuntos (evita 200 {} ante terceros y oráculos).
-    const [conversation] = await tx.execute<{ id: string }>(sql`
-      select id from private.chat_conversations
-      where workspace_id = ${workspaceId}::uuid and id = ${conversationId}::uuid
-    `);
-    if (!conversation) throw new ChatAccessError();
-    return tx.execute<{ message_id: string; id: string; object_path: string; file_name: string; mime_type: ChatAttachmentMimeType; byte_size: number; width: number | null; height: number | null }>(sql`
-      select a.message_id, a.id, a.object_path, a.file_name, a.mime_type, a.byte_size, a.width, a.height
-      from private.chat_attachments a
-      where a.workspace_id = ${workspaceId}::uuid and a.conversation_id = ${conversationId}::uuid
-        and a.message_id = any(${messageIdsLiteral}::uuid[])
-      order by a.created_at, a.id
-    `);
-  });
+  const ids = [...new Set(messageIds)];
+  if (ids.length === 0 || ids.length > CHAT_ATTACHMENTS_BATCH_MAX || ids.some((id) => !isValidStorageUuid(id))) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const rows = await attRepo.listConversationAttachments(conversationId, ids);
   const out: Record<string, SignedChatAttachment[]> = {};
-  if (rows.length === 0) return out;
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  const signedRows = await Promise.all([...rows].map(async (r) => ({ row: r, signed: await signAttachmentObject(r.object_path, r.file_name, bucket) })));
-  for (const { row: r, signed } of signedRows) {
-    // Si un objeto individual ya fue purgado durante una carrera de retiro, se omite sin tumbar el resto del lote.
-    if (!signed) continue;
-    (out[r.message_id] ??= []).push({ id: r.id, messageId: r.message_id, fileName: r.file_name, mimeType: r.mime_type, byteSize: r.byte_size, width: r.width, height: r.height, ...signed });
+  for (const r of rows) {
+    (out[r.messageId] ??= []).push({
+      id: r.id,
+      messageId: r.messageId,
+      fileName: r.fileName,
+      mimeType: r.mimeType,
+      byteSize: r.byteSize,
+      width: r.width,
+      height: r.height,
+      ...buildAttachmentUrls(workspaceId, conversationId, r.id),
+    });
   }
   return out;
 }
 
-export async function listSignedChatMessageAttachments(params: { workspaceId: string; conversationId: string; messageId: string }): Promise<SignedChatAttachment[]> {
-  const { workspaceId, conversationId, messageId } = params;
-  if (!UUID_RE.test(workspaceId) || !UUID_RE.test(conversationId) || !UUID_RE.test(messageId)) throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
-  const { claims } = await getVerifiedServerSession();
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
-  const rows = await withUserContext(claims, async (tx) => {
-    const [msg] = await tx.execute<{ id: string }>(
-      sql`select id from private.chat_messages where workspace_id = ${workspaceId}::uuid and conversation_id = ${conversationId}::uuid and id = ${messageId}::uuid and deleted_at is null`,
-    );
-    if (!msg) throw new ChatAccessError();
-    return tx.execute<{ id: string; message_id: string; object_path: string; file_name: string; mime_type: ChatAttachmentMimeType; byte_size: number; width: number | null; height: number | null }>(
-      sql`select id, message_id, object_path, file_name, mime_type, byte_size, width, height from private.chat_attachments where workspace_id = ${workspaceId}::uuid and conversation_id = ${conversationId}::uuid and message_id = ${messageId}::uuid order by created_at asc, id asc`,
-    );
-  });
-  const list = [...rows];
-  if (list.length === 0) return [];
-  const bucket = (await createSupabaseServerClient()).storage.from(CHAT_ATTACHMENTS_BUCKET);
-  return Promise.all(
-    list.map(async (r): Promise<SignedChatAttachment> => {
-      const signed = await signAttachmentObject(r.object_path, r.file_name, bucket);
-      if (!signed) throw new ChatAccessError();
-      return { id: r.id, messageId: r.message_id, fileName: r.file_name, mimeType: r.mime_type, byteSize: r.byte_size, width: r.width, height: r.height, ...signed };
-    }),
-  );
+export async function listSignedChatMessageAttachments(params: {
+  workspaceId: string; conversationId: string; messageId: string;
+  requestHeaders?: Headers | undefined;
+}): Promise<SignedChatAttachment[]> {
+  const { workspaceId, conversationId, messageId, requestHeaders } = params;
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId) || !isValidStorageUuid(messageId)) {
+    throw new ChatAttachmentError("Identificadores de mensaje o conversación inválidos.");
+  }
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const rows = await attRepo.listMessageAttachments(conversationId, messageId);
+  return rows.map((r): SignedChatAttachment => ({
+    id: r.id,
+    messageId: r.messageId,
+    fileName: r.fileName,
+    mimeType: r.mimeType,
+    byteSize: r.byteSize,
+    width: r.width,
+    height: r.height,
+    ...buildAttachmentUrls(workspaceId, conversationId, r.id),
+  }));
+}
+
+/**
+ * Carga binaria autenticada de un adjunto para `GET /api/chat/attachments?workspaceId=...&conversationId=...&attachmentId=...`.
+ * Autoriza en D1 (`findAccessibleAttachment`) y valida firma binaria real antes de responder.
+ */
+export async function loadVerifiedChatAttachmentBinary(params: {
+  workspaceId: string; conversationId: string; attachmentId: string;
+  requestHeaders?: Headers | undefined;
+}): Promise<VerifiedChatAttachmentBinary> {
+  const { workspaceId, conversationId, attachmentId, requestHeaders } = params;
+  if (!isValidStorageUuid(workspaceId) || !isValidStorageUuid(conversationId) || !isValidStorageUuid(attachmentId)) {
+    throw new ChatAttachmentError("Identificadores de adjunto o conversación inválidos.");
+  }
+  const attRepo = await openAttachmentRepo(workspaceId, requestHeaders);
+  const record = await attRepo.findAccessibleAttachment(attachmentId, conversationId);
+  if (!record) throw new ChatAccessError();
+
+  const storage = await getStoragePort();
+  const object = await storage.get(record.objectPath);
+  if (!object) throw new ChatAccessError();
+
+  const sniffed = sniffChatAttachmentType(object.bytes);
+  if (!sniffed || !ALLOWED_MIMES.has(record.mimeType) || sniffed !== record.mimeType) {
+    throw new ChatAccessError();
+  }
+  return {
+    bytes: object.bytes,
+    mimeType: record.mimeType,
+    fileName: record.fileName,
+  };
 }

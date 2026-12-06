@@ -33,7 +33,7 @@ export interface TenantExecutor {
 }
 
 /**
- * Registro privado del módulo (`WeakMap`, jamás exportado en `@hubly/db` ni `@hubly/db/internal`).
+ * Registro privado del módulo (`WeakMap`, jamás exportado desde `@hubly/db`).
  * A diferencia de un Symbol en la instancia, no es descubrible mediante `Object.getOwnPropertySymbols` ni `Reflect.ownKeys`.
  */
 const EXECUTORS = new WeakMap<TenantDb, TenantExecutor>();

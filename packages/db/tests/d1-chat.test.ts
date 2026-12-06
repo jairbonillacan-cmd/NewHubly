@@ -660,6 +660,8 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     expect((await viewerAtt.listMessageAttachments(general, chMsg.id)).map((a) => a.id)).toEqual([confirmed.id]);
     expect((await viewerAtt.listConversationAttachments(general, [chMsg.id])).map((a) => a.id)).toEqual([confirmed.id]);
     expect((await viewerAtt.findAccessibleAttachment(confirmed.id))?.objectPath).toBe(confirmed.objectPath);
+    expect((await viewerAtt.findAccessibleAttachment(confirmed.id, general))?.objectPath).toBe(confirmed.objectPath);
+    expect(await viewerAtt.findAccessibleAttachment(confirmed.id, dm)).toBeNull();
 
     // Adjunto en DM: visible para peer, completamente bloqueado para owner y viewer
     const dmRes = await editorAtt.reserveAttachment({

@@ -1,13 +1,44 @@
 import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
-import type { ItemVisibility, Note as DomainNote, Todo as DomainTodo, WorkspaceRole } from "@hubly/domain";
+import type { ItemVisibility, Note as DomainNote, Todo as DomainTodo, WorkspaceKind, WorkspaceRole } from "@hubly/domain";
 import { ConcurrencyError, sortTodosForView } from "@hubly/domain";
 import type { NoteFilter, NoteRepository, TodoFilter, TodoRepository, UserPreferencesRepository } from "@hubly/application";
-import type { Workspace, WorkspaceMember } from "../schema";
 import { notes, todos, userPreferences, userPresence, workspaceInvitations, workspaceMembers, workspaces } from "../schema-d1";
 import { getTenantExecutor, TenantAccessError, TenantDb } from "../tenant-db";
-import { escapeLikePattern, type NoteSearchFilter, type UserWorkspaceSummary, type WorkspaceInvitationRecord, type WorkspaceRepository } from "./index";
+
+export interface NoteSearchFilter extends NoteFilter { query?: string; }
+export type UserWorkspaceSummary = { id: string; name: string; slug: string; kind: WorkspaceKind; role: WorkspaceRole };
+export interface Workspace { id: string; name: string; slug: string; kind: WorkspaceKind; createdAt: Date; updatedAt: Date; }
+export interface WorkspaceMember { workspaceId: string; userId: string; role: WorkspaceRole; createdAt: Date; }
+export interface WorkspaceInvitationRecord {
+  id: string; workspaceId: string; email: string; role: "admin" | "editor" | "viewer"; invitedBy: string;
+  expiresAt: string; acceptedAt: string | null; acceptedBy: string | null; revokedAt: string | null; createdAt: string;
+}
+export interface WorkspaceRepository {
+  findById(workspaceId: string): Promise<Workspace | null>;
+  findMember(workspaceId: string, userId: string): Promise<WorkspaceMember | null>;
+  createPersonalWorkspace(name: string, slug?: string | null): Promise<string>;
+  ensurePersonalWorkspace(defaultName?: string): Promise<string>;
+  listUserWorkspaces(): Promise<UserWorkspaceSummary[]>;
+  createAgencyWorkspace(name: string, slug?: string | null): Promise<string>;
+  listMembers(workspaceId: string): Promise<WorkspaceMember[]>;
+  updateMemberRole(workspaceId: string, targetUserId: string, role: WorkspaceRole): Promise<void>;
+  removeMember(workspaceId: string, targetUserId: string): Promise<void>;
+  listPendingInvitations(workspaceId: string): Promise<WorkspaceInvitationRecord[]>;
+  createInvitationWithTokenHash(input: { workspaceId: string; email: string; role: "admin" | "editor" | "viewer"; tokenHash: string; expiresAt?: Date | string }): Promise<WorkspaceInvitationRecord>;
+  revokeInvitation(workspaceId: string, invitationId: string): Promise<void>;
+  acceptInvitation(rawToken: string): Promise<string>;
+}
+export interface AuthorizedAvatarMeta {
+  hasAvatar: boolean;
+  avatarUpdatedAt: string | null;
+}
+
+/** Escapa comodines de LIKE (\, %, _) para buscar texto literal en SQLite/D1. */
+export function escapeLikePattern(value: string): string {
+  return value.replace(/[\\%_]/g, "\\$&");
+}
 
 export type D1PresenceStatus = "online" | "away" | "dnd";
 type StoredPreferences = Awaited<ReturnType<UserPreferencesRepository["get"]>> & object;
@@ -715,6 +746,88 @@ export class D1UserPresenceRepository {
       await db.insert(userPresence).values({ userId: session.userId, status, updatedAt: ts })
         .onConflictDoUpdate({ target: userPresence.userId, set: { status, updatedAt: ts } });
       return status;
+    });
+  }
+
+  async setAvatarUpdatedAt(updatedAt: string | null): Promise<void> {
+    const normalized = updatedAt === null ? null : toIso(updatedAt);
+    await getTenantExecutor(this.tenant).forUser(async (_db, session, binding) => {
+      await binding.prepare(
+        "UPDATE user SET has_avatar = ?, avatar_updated_at = ? WHERE id = ?",
+      ).bind(normalized !== null ? 1 : 0, normalized, session.userId).run();
+    });
+  }
+
+  async sharesAgencyWith(targetUserId: string): Promise<boolean> {
+    const target = typeof targetUserId === "string" ? targetUserId.trim() : "";
+    if (!target) return false;
+    return getTenantExecutor(this.tenant).forUser(async (_db, session, binding) => {
+      const row = await binding.prepare(
+        `SELECT 1 AS ok
+         WHERE ? = ?
+            OR EXISTS (
+              SELECT 1 FROM workspace_members me
+              JOIN workspace_members them ON them.workspace_id = me.workspace_id
+              JOIN workspaces w ON w.id = me.workspace_id
+              WHERE me.user_id = ? AND them.user_id = ? AND w.kind = 'agency'
+            )
+         LIMIT 1`,
+      ).bind(session.userId, target, session.userId, target).first<{ ok: number }>();
+      return Boolean(row);
+    });
+  }
+
+  async getAvatarUpdatedAt(targetUserId: string): Promise<string | null> {
+    const target = typeof targetUserId === "string" ? targetUserId.trim() : "";
+    if (!target) return null;
+    return getTenantExecutor(this.tenant).forUser(async (_db, session, binding) => {
+      const row = await binding.prepare(
+        `SELECT u.avatar_updated_at AS avatarUpdatedAt
+         FROM user u
+         WHERE u.id = ?
+           AND (? = u.id OR EXISTS (
+             SELECT 1 FROM workspace_members me
+             JOIN workspace_members them ON them.workspace_id = me.workspace_id
+             JOIN workspaces w ON w.id = me.workspace_id
+             WHERE me.user_id = ? AND them.user_id = u.id AND w.kind = 'agency'
+           ))
+         LIMIT 1`,
+      ).bind(target, session.userId, session.userId).first<{ avatarUpdatedAt: string | null }>();
+      return row?.avatarUpdatedAt ?? null;
+    });
+  }
+
+  async getAuthorizedAvatarMeta(targetUserIds: readonly string[]): Promise<Map<string, AuthorizedAvatarMeta>> {
+    const uniqueIds = [...new Set(targetUserIds.map((id) => id.trim()).filter(Boolean))];
+    const out = new Map<string, AuthorizedAvatarMeta>();
+    if (uniqueIds.length === 0) return out;
+    return getTenantExecutor(this.tenant).forUser(async (_db, session, binding) => {
+      const chunkSize = 50;
+      const stmts: D1PreparedStatement[] = [];
+      for (let offset = 0; offset < uniqueIds.length; offset += chunkSize) {
+        const chunk = uniqueIds.slice(offset, offset + chunkSize);
+        const ph = chunk.map(() => "?").join(", ");
+        stmts.push(
+          binding.prepare(
+            `SELECT u.id, COALESCE(u.has_avatar, 0) AS hasAvatar, u.avatar_updated_at AS avatarUpdatedAt
+             FROM user u
+             WHERE u.id IN (${ph})
+               AND (? = u.id OR EXISTS (
+                 SELECT 1 FROM workspace_members me
+                 JOIN workspace_members them ON them.workspace_id = me.workspace_id
+                 JOIN workspaces w ON w.id = me.workspace_id
+                 WHERE me.user_id = ? AND them.user_id = u.id AND w.kind = 'agency'
+               ))`,
+          ).bind(...chunk, session.userId, session.userId),
+        );
+      }
+      const results = await binding.batch(stmts);
+      for (const res of results) {
+        for (const row of (res?.results ?? []) as Array<{ id: string; hasAvatar: number; avatarUpdatedAt: string | null }>) {
+          out.set(row.id, { hasAvatar: Boolean(row.hasAvatar), avatarUpdatedAt: row.avatarUpdatedAt ?? null });
+        }
+      }
+      return out;
     });
   }
 }

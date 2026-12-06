@@ -1056,14 +1056,21 @@ export class D1ChatAttachmentRepository {
     });
   }
 
-  findAccessibleAttachment(attachmentId: string): Promise<D1ChatAttachmentRecord | null> {
+  findAccessibleAttachment(attachmentId: string, conversationId?: string): Promise<D1ChatAttachmentRecord | null> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
+      const binds: unknown[] = [scope.workspaceId, attachmentId];
+      let convFilter = "";
+      if (conversationId !== undefined) {
+        convFilter = "AND a.conversation_id = ?";
+        binds.push(conversationId);
+      }
+      binds.push(scope.userId);
       const row = await binding.prepare(
         `SELECT ${attachmentCols("a.")} FROM chat_attachments a
          JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
          JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
-         WHERE a.workspace_id = ? AND a.id = ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")} LIMIT 1`,
-      ).bind(scope.workspaceId, attachmentId, scope.userId).first<D1ChatAttachmentRecord>();
+         WHERE a.workspace_id = ? AND a.id = ? ${convFilter} AND m.deleted_at IS NULL AND ${visibleConvGuard("c")} LIMIT 1`,
+      ).bind(...binds).first<D1ChatAttachmentRecord>();
       return row ? mapAttachmentRecord(row) : null;
     });
   }

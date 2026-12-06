@@ -4,8 +4,7 @@ import { eq } from "drizzle-orm";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRawD1Database, ensureD1ForeignKeys } from "../src/d1-client";
 import * as dbPublicExports from "../src/index";
-import * as dbInternalExports from "../src/internal";
-import { d1Schema, notes, todos, user, workspaceMembers, workspaces } from "../src/schema-d1";
+import { d1Schema, notes, todos, user, userPreferences, workspaceMembers, workspaces } from "../src/schema-d1";
 
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as unknown as TestEnv;
@@ -44,9 +43,18 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     }
 
     expect("createRawD1Database" in dbPublicExports).toBe(false);
-    expect("createRawD1Database" in dbInternalExports).toBe(false);
     expect("ensureD1ForeignKeys" in dbPublicExports).toBe(false);
-    expect("ensureD1ForeignKeys" in dbInternalExports).toBe(false);
+
+    // Verifica que user.avatar_updated_at existe (migración 0003) y que user_preferences.wallpaper coincide con el CHECK SQL real en D1.
+    const userCols = await testEnv.DB.prepare("PRAGMA table_info(user)").all<{ name: string }>();
+    expect(userCols.results.map((c) => c.name)).toContain("avatar_updated_at");
+
+    const prefTable = await testEnv.DB.prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_preferences'",
+    ).first<{ sql: string }>();
+    const list = /check\s*\(\s*wallpaper\s+in\s*\(([\s\S]*?)\)\s*\)/i.exec(prefTable?.sql ?? "")?.[1] ?? "";
+    const sqlWallpapers = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]!).sort();
+    expect([...userPreferences.wallpaper.enumValues].sort()).toEqual(sqlWallpapers);
   });
 
   it("aplica PRAGMA foreign_keys = ON, impide enlaces cross-tenant y desvincula todos al borrar una nota", async () => {
