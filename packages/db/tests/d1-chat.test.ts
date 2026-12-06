@@ -872,4 +872,331 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     expect(removedHistoryRaw[0]?.[1]?.results).toEqual([]);
     expect(removedHistory).toBeNull();
   });
+
+  it("ejecuta adjuntos y purga en un único batch atómico y bloquea TOCTOU en adjuntos, sendMessage, directory y canContact", async () => {
+    const ws = await createSeededAgency("Agencia Adjuntos TOCTOU");
+    const ch = (await chatOf(U_OWNER, ws).command({ kind: "createChannel", workspaceId: ws, slug: "privados" })).conversationId;
+    const dm = (await chatOf(U_EDITOR, ws).command({ kind: "openDirect", workspaceId: ws, recipientId: U_PEER })).conversationId;
+
+    const dmMsg1 = (
+      await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: dm, retryKey: crypto.randomUUID(), body: "DM adjunto 1" })
+    ).message!;
+    const dmMsg2 = (
+      await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: dm, retryKey: crypto.randomUUID(), body: "DM adjunto 2" })
+    ).message!;
+    const chMsg = (
+      await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: ch, retryKey: crypto.randomUUID(), body: "Canal adjunto" })
+    ).message!;
+
+    const confirmOne = async (convId: string, msgId: string, fileName: string) => {
+      const resv = await attOf(U_EDITOR, ws).reserveAttachment({
+        conversationId: convId,
+        messageId: msgId,
+        fileName,
+        mimeType: "application/pdf",
+        byteSize: 1024,
+      });
+      return attOf(U_EDITOR, ws).confirmAttachment({
+        conversationId: convId,
+        messageId: msgId,
+        reservationId: resv.id,
+        fileName,
+        mimeType: "application/pdf",
+        byteSize: 1024,
+        width: null,
+        height: null,
+      });
+    };
+
+    const dmAtt1 = await confirmOne(dm, dmMsg1.id, "dm-1.pdf");
+    const dmAtt2 = await confirmOne(dm, dmMsg2.id, "dm-2.pdf");
+    const dmOpenResv = await attOf(U_EDITOR, ws).reserveAttachment({
+      conversationId: dm,
+      messageId: dmMsg1.id,
+      fileName: "dm-pendiente.pdf",
+      mimeType: "application/pdf",
+      byteSize: 512,
+    });
+    const chAtt = await confirmOne(ch, chMsg.id, "ch-1.pdf");
+    const chOpenResv = await attOf(U_EDITOR, ws).reserveAttachment({
+      conversationId: ch,
+      messageId: chMsg.id,
+      fileName: "ch-pendiente.pdf",
+      mimeType: "application/pdf",
+      byteSize: 512,
+    });
+
+    const wrapBatch = (
+      beforeBatch: (count: number) => Promise<void> | void,
+      afterBatch?: (results: Array<{ results?: unknown[] }>) => Promise<void> | void,
+    ): D1Database =>
+      ({
+        prepare: (query: string) => testEnv.DB.prepare(query),
+        exec: (query: string) => testEnv.DB.exec(query),
+        dump: () => testEnv.DB.dump(),
+        batch: async <T = unknown>(statements: D1PreparedStatement[]) => {
+          await beforeBatch(statements.length);
+          const results = await testEnv.DB.batch<T>(statements);
+          await afterBatch?.(results);
+          return results;
+        },
+      }) as unknown as D1Database;
+
+    const wrapBeforeQuery = (matchSql: string, beforeRun: () => Promise<void>): D1Database =>
+      ({
+        prepare: (query: string) => {
+          const stmt = testEnv.DB.prepare(query);
+          if (!query.includes(matchSql)) return stmt;
+          return {
+            bind: (...values: unknown[]) => {
+              const bound = stmt.bind(...values);
+              return {
+                first: async <T = unknown>(col?: string) => {
+                  await beforeRun();
+                  return col === undefined ? bound.first<T>() : bound.first<T>(col);
+                },
+                all: async <T = unknown>() => {
+                  await beforeRun();
+                  return bound.all<T>();
+                },
+              };
+            },
+          };
+        },
+        exec: (query: string) => testEnv.DB.exec(query),
+        dump: () => testEnv.DB.dump(),
+        batch: <T = unknown>(statements: D1PreparedStatement[]) => testEnv.DB.batch<T>(statements),
+      }) as unknown as D1Database;
+
+    // 1) listMessageAttachments: 1 batch de 2 sentencias; degradación TOCTOU a viewer en DM bloquea SQL y lanza ChatAccessError
+    const msgAttHappySizes: number[] = [];
+    const peerMsgAtts = await new D1ChatAttachmentRepository(
+      new TenantDb(wrapBatch((n) => { msgAttHappySizes.push(n); }), { userId: U_PEER, emailVerified: true }),
+      ws,
+    ).listMessageAttachments(dm, dmMsg1.id);
+    expect(msgAttHappySizes).toEqual([2]);
+    expect(peerMsgAtts.map((a) => a.id)).toEqual([dmAtt1.id]);
+
+    const msgAttToctouSizes: number[] = [];
+    let msgAttRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              msgAttToctouSizes.push(n);
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            },
+            (res) => { msgAttRaw = res; },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).listMessageAttachments(dm, dmMsg1.id),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(msgAttToctouSizes).toEqual([2]);
+    expect(msgAttRaw[0]?.results).toEqual([]);
+    expect(msgAttRaw[1]?.results).toEqual([]);
+
+    // 2) listConversationAttachments sin messageIds: 1 batch de 2 sentencias con guarda viva
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const convAllSizes: number[] = [];
+    let convAllRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              convAllSizes.push(n);
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            },
+            (res) => { convAllRaw = res; },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).listConversationAttachments(dm),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(convAllSizes).toEqual([2]);
+    expect(convAllRaw[0]?.results).toEqual([]);
+    expect(convAllRaw[1]?.results).toEqual([]);
+
+    // 3) listConversationAttachments con messageIds multi-lote (>50 IDs) y vacío []: todo en 1 único batch (<100 params/sentencia)
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const multiIds = [dmMsg1.id, ...Array.from({ length: 50 }, () => crypto.randomUUID()), dmMsg2.id];
+    const multiHappySizes: number[] = [];
+    const multiHappy = await new D1ChatAttachmentRepository(
+      new TenantDb(wrapBatch((n) => { multiHappySizes.push(n); }), { userId: U_PEER, emailVerified: true }),
+      ws,
+    ).listConversationAttachments(dm, multiIds);
+    expect(multiHappySizes).toEqual([3]);
+    expect(multiHappy.map((a) => a.id)).toEqual([dmAtt1.id, dmAtt2.id]);
+
+    const multiToctouSizes: number[] = [];
+    let multiToctouRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              multiToctouSizes.push(n);
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            },
+            (res) => { multiToctouRaw = res; },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).listConversationAttachments(dm, multiIds),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(multiToctouSizes).toEqual([3]);
+    expect(multiToctouRaw.map((r) => r.results)).toEqual([[], [], []]);
+
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const emptyIdsSizes: number[] = [];
+    let emptyIdsRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              emptyIdsSizes.push(n);
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            },
+            (res) => { emptyIdsRaw = res; },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).listConversationAttachments(dm, []),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(emptyIdsSizes).toEqual([1]);
+    expect(emptyIdsRaw[0]?.results).toEqual([]);
+
+    // 4) listMessagePurgePaths: 1 batch de 3 sentencias; degradación del par DM y archivo de canal bloquean rutas en SQL
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const purgeHappySizes: number[] = [];
+    const purgeHappy = await new D1ChatAttachmentRepository(
+      new TenantDb(wrapBatch((n) => { purgeHappySizes.push(n); }), { userId: U_EDITOR, emailVerified: true }),
+      ws,
+    ).listMessagePurgePaths(dm, dmMsg1.id);
+    expect(purgeHappySizes).toEqual([3]);
+    expect(purgeHappy.requiredFinalPaths).toEqual([dmAtt1.objectPath]);
+    expect(purgeHappy.optionalPaths).toEqual(expect.arrayContaining([dmOpenResv.quarantinePath, dmOpenResv.finalPath]));
+
+    const purgeDmSizes: number[] = [];
+    let purgeDmRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              purgeDmSizes.push(n);
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            },
+            (res) => { purgeDmRaw = res; },
+          ),
+          { userId: U_EDITOR, emailVerified: true },
+        ),
+        ws,
+      ).listMessagePurgePaths(dm, dmMsg1.id),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(purgeDmSizes).toEqual([3]);
+    expect(purgeDmRaw.map((r) => r.results)).toEqual([[], [], []]);
+
+    const chPurgeBeforeArchive = await attOf(U_EDITOR, ws).listMessagePurgePaths(ch, chMsg.id);
+    expect(chPurgeBeforeArchive.requiredFinalPaths).toEqual([chAtt.objectPath]);
+    expect(chPurgeBeforeArchive.optionalPaths).toEqual(expect.arrayContaining([chOpenResv.quarantinePath, chOpenResv.finalPath]));
+
+    const purgeChSizes: number[] = [];
+    let purgeChRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async (n) => {
+              purgeChSizes.push(n);
+              await chatOf(U_OWNER, ws).command({ kind: "archiveChannel", workspaceId: ws, conversationId: ch });
+            },
+            (res) => { purgeChRaw = res; },
+          ),
+          { userId: U_EDITOR, emailVerified: true },
+        ),
+        ws,
+      ).listMessagePurgePaths(ch, chMsg.id),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(purgeChSizes).toEqual([3]);
+    expect(purgeChRaw.map((r) => r.results)).toEqual([[], [], []]);
+
+    // 5) Guardas vivas menores: sendMessage() relectura final, directory() y canContact() ante revocación TOCTOU
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    let demotedAfterSendBatch = false;
+    await expect(
+      new D1ChatRepository(
+        new TenantDb(
+          wrapBatch(
+            () => {},
+            async () => {
+              if (!demotedAfterSendBatch) {
+                demotedAfterSendBatch = true;
+                await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+              }
+            },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).command({ kind: "send", workspaceId: ws, conversationId: dm, retryKey: crypto.randomUUID(), body: "Mensaje en ventana" }),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+
+    // Remoción TOCTOU de U_PEER entre forAgency y el SELECT en directory() y canContact()
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const dirRes = await new D1ChatRepository(
+      new TenantDb(
+        wrapBeforeQuery("FROM workspace_members m", async () => {
+          await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_PEER);
+        }),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).directory();
+    expect(dirRes).toEqual([]);
+
+    await testEnv.DB
+      .prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)")
+      .bind(ws, U_PEER, new Date().toISOString())
+      .run();
+    const canContactRes = await new D1ChatRepository(
+      new TenantDb(
+        wrapBeforeQuery("FROM workspace_members m", async () => {
+          await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_PEER);
+        }),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).canContact(U_EDITOR);
+    expect(canContactRes).toBe(false);
+
+    // Remoción TOCTOU de U_PEER antes del batch de listMessageAttachments en canal
+    await testEnv.DB
+      .prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)")
+      .bind(ws, U_PEER, new Date().toISOString())
+      .run();
+    let removedAttRaw: Array<{ results?: unknown[] }> = [];
+    await expect(
+      new D1ChatAttachmentRepository(
+        new TenantDb(
+          wrapBatch(
+            async () => {
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_PEER);
+            },
+            (res) => { removedAttRaw = res; },
+          ),
+          { userId: U_PEER, emailVerified: true },
+        ),
+        ws,
+      ).listMessageAttachments(ch, chMsg.id),
+    ).rejects.toBeInstanceOf(ChatAccessError);
+    expect(removedAttRaw.map((r) => r.results)).toEqual([[], []]);
+  });
 });

@@ -134,6 +134,11 @@ function errorText(err: unknown): string {
 }
 
 // Guardas SQL vivas (1 parámetro: actorId) para eliminar TOCTOU dentro de binding.batch().
+const agencyMemberGuard = (wsExpr: string) => `EXISTS (
+  SELECT 1 FROM workspace_members am JOIN workspaces aw ON aw.id = am.workspace_id
+  WHERE am.workspace_id = ${wsExpr} AND am.user_id = ? AND aw.kind = 'agency'
+)`;
+
 const visibleConvGuard = (a: string) => `EXISTS (
   SELECT 1 FROM workspace_members vm JOIN workspaces vw ON vw.id = vm.workspace_id
   WHERE vm.workspace_id = ${a}.workspace_id AND vm.user_id = ? AND vw.kind = 'agency'
@@ -195,10 +200,13 @@ async function runForAgency<T>(tenant: TenantDb, workspaceId: string, fn: Agency
   }
 }
 
-async function isConversationVisible(binding: D1Database, wsId: string, convId: string, actorId: string): Promise<boolean> {
-  const row = await binding
+const visibleConvStmt = (binding: D1Database, wsId: string, convId: string, actorId: string): D1PreparedStatement =>
+  binding
     .prepare(`SELECT 1 AS ok FROM chat_conversations c WHERE c.workspace_id = ? AND c.id = ? AND ${visibleConvGuard("c")} LIMIT 1`)
-    .bind(wsId, convId, actorId).first<{ ok: number }>();
+    .bind(wsId, convId, actorId);
+
+async function isConversationVisible(binding: D1Database, wsId: string, convId: string, actorId: string): Promise<boolean> {
+  const row = await visibleConvStmt(binding, wsId, convId, actorId).first<{ ok: number }>();
   return Boolean(row);
 }
 
@@ -348,8 +356,12 @@ export class D1ChatRepository implements ChatRepository {
   canContact(userId: string): Promise<boolean> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
       const row = await binding
-        .prepare("SELECT 1 AS ok FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND role IN ('owner', 'admin', 'editor') LIMIT 1")
-        .bind(scope.workspaceId, userId).first<{ ok: number }>();
+        .prepare(
+          `SELECT 1 AS ok FROM workspace_members m
+           WHERE m.workspace_id = ? AND m.user_id = ? AND m.role IN ('owner', 'admin', 'editor')
+             AND ${agencyMemberGuard("m.workspace_id")} LIMIT 1`,
+        )
+        .bind(scope.workspaceId, userId, scope.userId).first<{ ok: number }>();
       return Boolean(row);
     });
   }
@@ -627,8 +639,11 @@ export class D1ChatRepository implements ChatRepository {
         throw new ChatRequestError("invalid");
       }
     }
-    const row = await binding.prepare(`${MESSAGE_SELECT_SQL} FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? LIMIT 1`)
-      .bind(scope.workspaceId, input.conversationId, resolvedId).first<RawMessageRow>();
+    const row = await binding.prepare(
+      `${MESSAGE_SELECT_SQL} FROM chat_messages m
+       JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+       WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? AND ${visibleConvGuard("c")} LIMIT 1`,
+    ).bind(scope.workspaceId, input.conversationId, resolvedId, scope.userId).first<RawMessageRow>();
     if (!row) throw new ChatAccessError();
     const [hydrated] = await hydrateMessages(binding, scope.workspaceId, input.conversationId, scope.userId, [row]);
     return { conversationId: input.conversationId, message: hydrated! };
@@ -831,8 +846,9 @@ export class D1ChatRepository implements ChatRepository {
       const res = await binding.prepare(
         `SELECT m.user_id AS id, u.display_name AS displayName, m.role, p.status, COALESCE(u.has_avatar, 0) AS hasAvatar
          FROM workspace_members m LEFT JOIN user u ON u.id = m.user_id LEFT JOIN user_presence p ON p.user_id = m.user_id
-         WHERE m.workspace_id = ? ORDER BY m.created_at ASC, m.user_id ASC`,
-      ).bind(scope.workspaceId).all<{ id: string; displayName: string | null; role: WorkspaceRole; status: "online" | "away" | "dnd" | null; hasAvatar: number }>();
+         WHERE m.workspace_id = ? AND ${agencyMemberGuard("m.workspace_id")}
+         ORDER BY m.created_at ASC, m.user_id ASC`,
+      ).bind(scope.workspaceId, scope.userId).all<{ id: string; displayName: string | null; role: WorkspaceRole; status: "online" | "away" | "dnd" | null; hasAvatar: number }>();
       return res.results.map((r) => ({ id: r.id, name: normalizeDisplayName(r.displayName), role: r.role, status: r.status ?? null, hasAvatar: Boolean(r.hasAvatar) }));
     });
   }
@@ -857,11 +873,15 @@ export class D1ChatRepository implements ChatRepository {
 export class D1ChatAttachmentRepository {
   constructor(private readonly tenant: TenantDb, private readonly workspaceId: string) {}
 
-  private async ownsWritableMessage(binding: D1Database, wsId: string, convId: string, msgId: string, actorId: string): Promise<boolean> {
-    const row = await binding.prepare(
+  private ownsWritableMessageStmt(binding: D1Database, wsId: string, convId: string, msgId: string, actorId: string): D1PreparedStatement {
+    return binding.prepare(
       `SELECT 1 AS ok FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
        WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? AND m.author_id = ? AND m.deleted_at IS NULL AND ${writableConvGuard("c")} LIMIT 1`,
-    ).bind(wsId, convId, msgId, actorId, actorId).first<{ ok: number }>();
+    ).bind(wsId, convId, msgId, actorId, actorId);
+  }
+
+  private async ownsWritableMessage(binding: D1Database, wsId: string, convId: string, msgId: string, actorId: string): Promise<boolean> {
+    const row = await this.ownsWritableMessageStmt(binding, wsId, convId, msgId, actorId).first<{ ok: number }>();
     return Boolean(row);
   }
 
@@ -979,42 +999,60 @@ export class D1ChatAttachmentRepository {
 
   listMessageAttachments(conversationId: string, messageId: string): Promise<D1ChatAttachmentRecord[]> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
-      const visibleMsg = await binding.prepare(
-        `SELECT 1 AS ok FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
-         WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")} LIMIT 1`,
-      ).bind(scope.workspaceId, conversationId, messageId, scope.userId).first<{ ok: number }>();
-      if (!visibleMsg) throw new ChatAccessError();
-      const res = await binding.prepare(`SELECT ${attachmentCols()} FROM chat_attachments WHERE workspace_id = ? AND conversation_id = ? AND message_id = ? ORDER BY created_at ASC, id ASC`)
-        .bind(scope.workspaceId, conversationId, messageId).all<D1ChatAttachmentRecord>();
-      return res.results.map(mapAttachmentRecord);
+      const [visibleMsgRes, attRes] = await binding.batch([
+        binding.prepare(
+          `SELECT 1 AS ok FROM chat_messages m JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+           WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")} LIMIT 1`,
+        ).bind(scope.workspaceId, conversationId, messageId, scope.userId),
+        binding.prepare(
+          `SELECT ${attachmentCols("a.")} FROM chat_attachments a
+           JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
+           JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
+           WHERE a.workspace_id = ? AND a.conversation_id = ? AND a.message_id = ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")}
+           ORDER BY a.created_at ASC, a.id ASC`,
+        ).bind(scope.workspaceId, conversationId, messageId, scope.userId),
+      ]);
+      if (!visibleMsgRes?.results?.length) throw new ChatAccessError();
+      return ((attRes?.results ?? []) as D1ChatAttachmentRecord[]).map(mapAttachmentRecord);
     });
   }
 
   listConversationAttachments(conversationId: string, messageIds?: readonly string[]): Promise<D1ChatAttachmentRecord[]> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
-      if (!(await isConversationVisible(binding, scope.workspaceId, conversationId, scope.userId))) throw new ChatAccessError();
+      const stmts: D1PreparedStatement[] = [visibleConvStmt(binding, scope.workspaceId, conversationId, scope.userId)];
       if (messageIds !== undefined) {
         const uniqueIds = [...new Set(messageIds)];
-        if (uniqueIds.length === 0) return [];
-        const collected: D1ChatAttachmentRecord[] = [];
         for (let offset = 0; offset < uniqueIds.length; offset += PAGE_SIZE) {
           const chunk = uniqueIds.slice(offset, offset + PAGE_SIZE);
           const ph = chunk.map(() => "?").join(", ");
-          const res = await binding.prepare(
+          stmts.push(
+            binding.prepare(
+              `SELECT ${attachmentCols("a.")} FROM chat_attachments a
+               JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
+               JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
+               WHERE a.workspace_id = ? AND a.conversation_id = ? AND m.deleted_at IS NULL AND a.message_id IN (${ph}) AND ${visibleConvGuard("c")}
+               ORDER BY a.created_at ASC, a.id ASC`,
+            ).bind(scope.workspaceId, conversationId, ...chunk, scope.userId),
+          );
+        }
+      } else {
+        stmts.push(
+          binding.prepare(
             `SELECT ${attachmentCols("a.")} FROM chat_attachments a
              JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
-             WHERE a.workspace_id = ? AND a.conversation_id = ? AND m.deleted_at IS NULL AND a.message_id IN (${ph}) ORDER BY a.created_at ASC, a.id ASC`,
-          ).bind(scope.workspaceId, conversationId, ...chunk).all<D1ChatAttachmentRecord>();
-          collected.push(...res.results.map(mapAttachmentRecord));
-        }
-        return collected.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+             JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
+             WHERE a.workspace_id = ? AND a.conversation_id = ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")}
+             ORDER BY a.created_at ASC, a.id ASC`,
+          ).bind(scope.workspaceId, conversationId, scope.userId),
+        );
       }
-      const res = await binding.prepare(
-        `SELECT ${attachmentCols("a.")} FROM chat_attachments a
-         JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
-         WHERE a.workspace_id = ? AND a.conversation_id = ? AND m.deleted_at IS NULL ORDER BY a.created_at ASC, a.id ASC`,
-      ).bind(scope.workspaceId, conversationId).all<D1ChatAttachmentRecord>();
-      return res.results.map(mapAttachmentRecord);
+      const [visibleRes, ...dataResults] = await binding.batch(stmts);
+      if (!visibleRes?.results?.length) throw new ChatAccessError();
+      const collected = dataResults.flatMap((res) => ((res?.results ?? []) as D1ChatAttachmentRecord[]).map(mapAttachmentRecord));
+      if (dataResults.length > 1) {
+        collected.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      }
+      return collected;
     });
   }
 
@@ -1032,13 +1070,22 @@ export class D1ChatAttachmentRepository {
 
   listMessagePurgePaths(conversationId: string, messageId: string): Promise<ChatAttachmentPurgePaths> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
-      if (!(await this.ownsWritableMessage(binding, scope.workspaceId, conversationId, messageId, scope.userId))) throw new ChatAccessError();
-      const [attRes, resvRes] = await binding.batch([
-        binding.prepare("SELECT id, object_path AS objectPath FROM chat_attachments WHERE workspace_id = ? AND conversation_id = ? AND message_id = ?")
-          .bind(scope.workspaceId, conversationId, messageId),
-        binding.prepare("SELECT quarantine_path AS quarantinePath, final_path AS finalPath FROM chat_attachment_reservations WHERE workspace_id = ? AND conversation_id = ? AND message_id = ?")
-          .bind(scope.workspaceId, conversationId, messageId),
+      const [ownsRes, attRes, resvRes] = await binding.batch([
+        this.ownsWritableMessageStmt(binding, scope.workspaceId, conversationId, messageId, scope.userId),
+        binding.prepare(
+          `SELECT a.id, a.object_path AS objectPath FROM chat_attachments a
+           JOIN chat_messages m ON m.workspace_id = a.workspace_id AND m.conversation_id = a.conversation_id AND m.id = a.message_id
+           JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
+           WHERE a.workspace_id = ? AND a.conversation_id = ? AND a.message_id = ? AND m.author_id = ? AND m.deleted_at IS NULL AND ${writableConvGuard("c")}`,
+        ).bind(scope.workspaceId, conversationId, messageId, scope.userId, scope.userId),
+        binding.prepare(
+          `SELECT r.quarantine_path AS quarantinePath, r.final_path AS finalPath FROM chat_attachment_reservations r
+           JOIN chat_messages m ON m.workspace_id = r.workspace_id AND m.conversation_id = r.conversation_id AND m.id = r.message_id
+           JOIN chat_conversations c ON c.workspace_id = r.workspace_id AND c.id = r.conversation_id
+           WHERE r.workspace_id = ? AND r.conversation_id = ? AND r.message_id = ? AND m.author_id = ? AND m.deleted_at IS NULL AND ${writableConvGuard("c")}`,
+        ).bind(scope.workspaceId, conversationId, messageId, scope.userId, scope.userId),
       ]);
+      if (!ownsRes?.results?.length) throw new ChatAccessError();
       const requiredFinalPaths: string[] = [], optionalSet = new Set<string>();
       for (const a of (attRes?.results ?? []) as Array<{ id: string; objectPath: string }>) {
         requiredFinalPaths.push(a.objectPath);
