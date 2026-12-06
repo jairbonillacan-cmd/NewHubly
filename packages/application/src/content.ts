@@ -176,6 +176,16 @@ function translate(error: unknown): never {
   if (name === 'TenantAccessError' || code === '42501') {
     throw new ContentAccessError('FORBIDDEN');
   }
+  // Invariantes de coherencia de la migración 0005 (#354): errores de datos con mensaje propio.
+  if (msg.includes('private_piece_assignee_must_be_author')) {
+    throw new ContentRequestError(
+      'VALIDATION',
+      'Una pieza privada solo puede tener como responsable a su autor. Hazla visible para el espacio o quita el responsable.',
+    );
+  }
+  if (msg.includes('content_piece_brand_archived')) {
+    throw new ContentRequestError('VALIDATION', 'Esa marca está archivada: restáurala para asignarle piezas.');
+  }
   if (
     msg.includes('invalid_content_status_transition') ||
     code === 'invalid_content_status_transition' ||
