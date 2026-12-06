@@ -1,4 +1,4 @@
-# Plantilla local para Cloudflare Workers / Wrangler (`pnpm --filter @hubly/web dev:cf`).
+# Plantilla local para Cloudflare Workers / Wrangler (`pnpm --filter @hubly/web dev`).
 # Copia este archivo a `apps/web/.dev.vars` (ignorado por Git).
 # NUNCA escribas secretos reales en este archivo ni en `apps/web/wrangler.jsonc`.
 # En entornos remotos (preview y producción), carga los secretos con `wrangler secret put`.
