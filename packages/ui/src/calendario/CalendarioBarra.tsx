@@ -20,6 +20,8 @@ export interface CalendarioBarraProps {
   onHoy: () => void;
   onFiltro: (clave: CalendarioFiltroClave, valor: string | null) => void;
   onLimpiarFiltros: () => void;
+  /** Sin él (lectores o fuera del piloto) no se ofrece crear. */
+  onNuevaPieza?: (() => void) | undefined;
 }
 
 const VISTAS: readonly { id: CalendarioVista; nombre: string }[] = [
@@ -48,7 +50,7 @@ function Flecha({ atras = false }: { atras?: boolean }) {
 }
 
 /** Barra del calendario editorial: periodo visible, navegación, vista y filtros (que la pantalla guarda en la URL). */
-export function CalendarioBarra({ titulo, vista, filtros, opciones, cargando = false, onVista, onAnterior, onSiguiente, onHoy, onFiltro, onLimpiarFiltros }: CalendarioBarraProps) {
+export function CalendarioBarra({ titulo, vista, filtros, opciones, cargando = false, onVista, onAnterior, onSiguiente, onHoy, onFiltro, onLimpiarFiltros, onNuevaPieza }: CalendarioBarraProps) {
   const hayFiltros = FILTROS.some(({ clave }) => Boolean(filtros[clave]));
   return (
     <div className="flex flex-col gap-3">
@@ -71,6 +73,7 @@ export function CalendarioBarra({ titulo, vista, filtros, opciones, cargando = f
             </Button>
           ))}
         </div>
+        {onNuevaPieza && <Button variant="primary" className="min-h-11" onPress={onNuevaPieza}>Nueva pieza</Button>}
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end" role="group" aria-label="Filtros del calendario">
         {FILTROS.filter(({ clave }) => opciones[clave].length > 0 || filtros[clave]).map(({ clave, etiqueta, todas }) => (

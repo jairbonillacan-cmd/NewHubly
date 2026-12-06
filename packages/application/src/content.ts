@@ -216,6 +216,29 @@ const guarded = <T>(run: () => Promise<T>) => run().catch(translate);
 const stripUndefined = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
+export { getNextContentStatuses } from '@hubly/domain';
+
+/**
+ * Qué puede hacer una persona con una pieza que ya ve. Es la misma regla que aplica el servicio en cada caso de uso;
+ * la interfaz la usa solo para no ofrecer acciones que el servidor va a rechazar.
+ */
+export function contentPiecePermissions(
+  piece: { visibility: ItemVisibility; createdBy: string },
+  actor: { userId: string; role: WorkspaceRole | null },
+): { canEdit: boolean; canDelete: boolean; canChangeVisibility: boolean } {
+  const isAuthor = piece.createdBy === actor.userId;
+  const canWrite = canWriteContentPiece(actor.role);
+  if (piece.visibility === 'private') {
+    const own = isAuthor && canWrite;
+    return { canEdit: own, canDelete: isAuthor, canChangeVisibility: own };
+  }
+  return {
+    canEdit: canWrite,
+    canDelete: canDeleteContentPiece(actor.role, isAuthor),
+    canChangeVisibility: canWrite && isAuthor,
+  };
+}
+
 export function createContentService(ctx: ContentServiceContext, repo: ContentRepository) {
   function requireAccess(): { userId: string; role: WorkspaceRole } {
     if (!ctx.enabled) throw new ContentAccessError('PILOT_DISABLED');
@@ -238,8 +261,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
   }
 
   function canEditItem(item: { visibility: ItemVisibility; createdBy: string }, actor: { userId: string; role: WorkspaceRole }): boolean {
-    return (item.visibility === 'private' && item.createdBy === actor.userId)
-      || (item.visibility === 'workspace' && canWriteContentPiece(actor.role));
+    return contentPiecePermissions(item, actor).canEdit;
   }
 
   async function validateBrandLink(
@@ -402,10 +424,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
-      const canDelete = current.visibility === 'private'
-        ? current.createdBy === actor.userId
-        : canDeleteContentPiece(actor.role, current.createdBy === actor.userId);
-      if (!canDelete) {
+      if (!contentPiecePermissions(current, actor).canDelete) {
         throw new ContentAccessError('FORBIDDEN');
       }
       if (!(await guarded(() => repo.deletePiece(ctx.workspaceId, parsed.data.pieceId)))) {

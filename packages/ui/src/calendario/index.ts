@@ -4,3 +4,5 @@ export { CalendarioMes, type CalendarioMesProps } from "./CalendarioMes";
 export { CalendarioSemana, type CalendarioSemanaProps } from "./CalendarioSemana";
 export { CalendarioLista, type CalendarioListaProps } from "./CalendarioLista";
 export { CalendarioBarra, type CalendarioBarraProps, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioFiltros } from "./CalendarioBarra";
+export { PiezaFormDialog, marcasDisponibles, responsablesDisponibles, type PiezaFormDialogProps, type PiezaFormMarca, type PiezaFormPersona, type PiezaFormValores } from "./PiezaFormDialog";
+export { PiezaDetalleDialog, accionEstado, formatMomentoHistorial, type PiezaDetalle, type PiezaDetalleDialogProps, type PiezaHistorialEntrada } from "./PiezaDetalleDialog";

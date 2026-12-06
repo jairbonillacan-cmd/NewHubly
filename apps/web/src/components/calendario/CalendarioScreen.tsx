@@ -1,21 +1,37 @@
 "use client";
-import type { Brand, ContentPiece, ContentWorkspaceSnapshot } from "@hubly/application";
+import { contentPiecePermissions, getNextContentStatuses, type Brand, type ContentPiece, type ContentPieceEvent, type ContentWorkspaceSnapshot } from "@hubly/application";
 import { contentChannelSchema, contentV1StatusSchema } from "@hubly/contracts";
 import {
-  CANAL_INFO, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, calendarioRango, moverAnclaCalendario, tituloPeriodoCalendario, vistaCalendarioPorDefecto,
-  type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista,
+  CANAL_INFO, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, moverAnclaCalendario,
+  tituloPeriodoCalendario, vistaCalendarioPorDefecto,
+  type CalendarioEstadoPieza, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { loadContentSnapshotAction } from "../../actions/content";
+import {
+  createContentPieceAction, deleteContentPieceAction, loadContentPieceDetailAction, loadContentSnapshotAction, rescheduleContentPieceAction,
+  transitionContentPieceStatusAction, updateContentPieceAction, type ContentActionResult,
+} from "../../actions/content";
 import { createLatestWins } from "../latest-wins";
 import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
+import { cambiosDePieza, crearPiezaInput, describirEvento, valoresDesdePieza, valoresNuevaPieza } from "./pieza-edicion";
 
 export interface CalendarioScreenProps {
   workspaceId: string;
   /** Hoy en la zona horaria de la persona (lo calcula el servidor). */
   todayDate: string;
   currentUserId: string;
+  /** Solo en una agencia se puede compartir una pieza con el equipo. */
+  workspaceKind: "personal" | "agency";
 }
+
+type Formulario = { modo: "crear"; valores: PiezaFormValores } | { modo: "editar"; valores: PiezaFormValores; piece: ContentPiece };
+
+const FALLO_GENERICO = "No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.";
+/** Una Server Action que no llega (red caída) se trata como un fallo con mensaje, igual que uno del servidor. */
+const intentar = <T,>(accion: Promise<ContentActionResult<T>>): Promise<ContentActionResult<T>> =>
+  accion.catch(() => ({ ok: false, code: "INTERNAL", message: FALLO_GENERICO }));
+
+const VALORES_VACIOS = valoresNuevaPieza("", "");
 
 /** Ningún indicador de carga antes de ~300 ms (docs/diseno/movimiento.md, regla 4). */
 const INDICADOR_DELAY_MS = 300;
@@ -39,7 +55,7 @@ export function memberName(member: ContentWorkspaceSnapshot["members"][number], 
  * Calendario editorial del piloto (ADR 0011, #196): mes, semana o lista con filtros en la URL.
  * Lee con `loadContentSnapshotAction`; si el espacio cambia, el componente se monta de nuevo (key) y nunca muestra datos del anterior.
  */
-export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: CalendarioScreenProps) {
+export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
   const [snapshot, setSnapshot] = useState<ContentWorkspaceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +63,14 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
   const [indicador, setIndicador] = useState(false);
   const latestWins = useRef(createLatestWins());
   const [reintento, setReintento] = useState(0);
+  const recargar = useCallback(() => setReintento((n) => n + 1), []);
+
+  const [detalleId, setDetalleId] = useState<string | null>(null);
+  const [detalle, setDetalle] = useState<{ piece: ContentPiece; events: ContentPieceEvent[] | null } | null>(null);
+  const [formulario, setFormulario] = useState<Formulario | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [accionError, setAccionError] = useState<string | null>(null);
+  const detalleLatest = useRef(createLatestWins());
 
   const ancla = url.fecha ?? todayDate;
   const rango = useMemo(() => calendarioRango(url.vista, ancla), [url.vista, ancla]);
@@ -90,6 +114,96 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
     campana: (snapshot?.campaigns ?? []).map((campana) => ({ id: campana, nombre: campana })),
   }), [snapshot, currentUserId]);
 
+  const rol = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
+  const actor = { userId: currentUserId, role: rol };
+  // Crear equivale a poder editar una pieza privada propia: lectores no crean (misma regla que el servicio).
+  const puedeCrear = contentPiecePermissions({ visibility: "private", createdBy: currentUserId }, actor).canEdit;
+
+  /** `fresca`: la pieza que acaba de devolver el servidor, para no mostrar la versión anterior mientras llega el historial. */
+  const abrirDetalle = useCallback((pieceId: string, fresca?: ContentPiece) => {
+    setDetalleId(pieceId);
+    setDetalle(fresca ? { piece: fresca, events: null } : null);
+    setAccionError(null);
+    void detalleLatest.current(async (isCurrent) => {
+      const result = await loadContentPieceDetailAction(workspaceId, pieceId).catch(() => null);
+      if (!isCurrent()) return;
+      if (result?.ok) setDetalle(result.data);
+      else setAccionError(result && !result.ok ? result.message : "No se pudo cargar el historial.");
+    }, () => undefined);
+  }, [workspaceId]);
+  const cerrarDetalle = () => { setDetalleId(null); setDetalle(null); setAccionError(null); };
+
+  const piezaDetalle = detalle?.piece.id === detalleId ? detalle?.piece : snapshot?.pieces.find((piece) => piece.id === detalleId);
+  const permisos = piezaDetalle ? contentPiecePermissions(piezaDetalle, actor) : null;
+
+  const abrirCrear = (fecha: string = todayDate) => { setAccionError(null); setFormulario({ modo: "crear", valores: valoresNuevaPieza(fecha, currentUserId) }); };
+  const abrirEditar = (piece: ContentPiece) => { setAccionError(null); setDetalleId(null); setFormulario({ modo: "editar", valores: valoresDesdePieza(piece), piece }); };
+
+  const ejecutar = async (tarea: () => Promise<string | null>) => {
+    setOcupado(true);
+    setAccionError(null);
+    try {
+      const fallo = await tarea();
+      if (fallo) setAccionError(fallo);
+    } finally {
+      setOcupado(false);
+    }
+  };
+
+  const guardar = (valores: PiezaFormValores) => void ejecutar(async () => {
+    if (!formulario) return null;
+    if (formulario.modo === "crear") {
+      const result = await intentar(createContentPieceAction(workspaceId, crearPiezaInput(valores)));
+      if (!result.ok) return result.message;
+      setFormulario(null);
+      // Si la pieza cae fuera del periodo visible, el calendario va a su fecha para que se vea dónde quedó.
+      if (valores.fecha < rango.from || valores.fecha > rango.to) navegar({ ...url, fecha: valores.fecha });
+      else recargar();
+      return null;
+    }
+    const { update, reschedule } = cambiosDePieza(formulario.piece, valores);
+    let fresca = formulario.piece;
+    if (update) {
+      const result = await intentar(updateContentPieceAction(workspaceId, update));
+      if (!result.ok) return result.message;
+      fresca = result.data;
+    }
+    if (reschedule) {
+      const result = await intentar(rescheduleContentPieceAction(workspaceId, reschedule));
+      if (!result.ok) { recargar(); return result.message; }
+      fresca = result.data;
+    }
+    setFormulario(null);
+    recargar();
+    abrirDetalle(fresca.id, fresca);
+    return null;
+  });
+
+  const cambiarEstado = (estado: CalendarioEstadoPieza) => void ejecutar(async () => {
+    if (!piezaDetalle) return null;
+    const status = getNextContentStatuses(piezaDetalle.status).find((siguiente) => siguiente === estado);
+    if (!status) return null;
+    const result = await intentar(transitionContentPieceStatusAction(workspaceId, { pieceId: piezaDetalle.id, status }));
+    if (!result.ok) return result.message;
+    recargar();
+    abrirDetalle(result.data.id, result.data);
+    return null;
+  });
+
+  const eliminar = () => void ejecutar(async () => {
+    if (!piezaDetalle) return null;
+    const result = await intentar(deleteContentPieceAction(workspaceId, { pieceId: piezaDetalle.id }));
+    if (!result.ok) return result.message;
+    cerrarDetalle();
+    recargar();
+    return null;
+  });
+
+  const marcasFormulario = useMemo(() => (snapshot?.brands ?? []).map((brand) => ({
+    id: brand.id, nombre: brand.name, compartida: brand.visibility === "workspace", archivada: Boolean(brand.archivedAt),
+  })), [snapshot]);
+  const personasFormulario = useMemo(() => (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: memberName(member, currentUserId) })), [snapshot, currentUserId]);
+
   const vacio = snapshot !== null && piezas.length === 0;
   const hayFiltros = Object.values(url.filtros).some(Boolean);
 
@@ -108,11 +222,12 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
         onHoy={() => navegar({ ...url, fecha: null })}
         onFiltro={(clave, valor) => navegar({ ...url, filtros: { ...url.filtros, [clave]: valor ?? undefined } })}
         onLimpiarFiltros={() => navegar({ ...url, filtros: {} })}
+        onNuevaPieza={puedeCrear ? () => abrirCrear(url.fecha ?? todayDate) : undefined}
       />
       {error && (
         <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-(--glass-hover) px-4 py-3 text-sm">
           <span className="grow">{error}</span>
-          <button type="button" className="min-h-11 rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)" onClick={() => setReintento((n) => n + 1)}>Reintentar</button>
+          <button type="button" className="min-h-11 rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)" onClick={recargar}>Reintentar</button>
         </div>
       )}
       {snapshot === null && !error ? (
@@ -129,20 +244,49 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
         <CalendarioLista
           piezas={piezas}
           todayDate={todayDate}
-          canEdit={false}
+          canEdit={puedeCrear}
+          onSelectPieza={abrirDetalle}
+          onCreatePieza={(fecha) => abrirCrear(fecha)}
           emptyTitle={hayFiltros ? "Ninguna pieza coincide con los filtros" : "Sin piezas en estas fechas"}
           emptyMessage={hayFiltros ? "Prueba con otros filtros o quítalos para ver todo el periodo." : "Las piezas que planees para este periodo aparecerán aquí."}
         />
       ) : url.vista === "semana" ? (
-        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={false} />
+        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} />
       ) : (
-        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={false} />
+        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} />
       )}
       {vacio && url.vista !== "lista" && (
         <p role="status" className="m-0 text-center text-sm text-(--text-secondary)">
           {hayFiltros ? "Ninguna pieza coincide con los filtros en este periodo." : "Sin piezas en este periodo."}
         </p>
       )}
+      <PiezaDetalleDialog
+        pieza={piezaDetalle ? { ...toPiezaItem(piezaDetalle, brands, nombres), brief: piezaDetalle.brief } : null}
+        historial={detalle?.piece.id === detalleId && detalle.events ? detalle.events.map((event) => describirEvento(event, nombres)) : null}
+        siguientesEstados={permisos?.canEdit && piezaDetalle ? getNextContentStatuses(piezaDetalle.status) : []}
+        puedeEditar={permisos?.canEdit ?? false}
+        puedeEliminar={permisos?.canDelete ?? false}
+        ocupado={ocupado}
+        error={formulario ? null : accionError}
+        onCambiarEstado={cambiarEstado}
+        onEditar={() => piezaDetalle && abrirEditar(piezaDetalle)}
+        onEliminar={eliminar}
+        onCerrar={cerrarDetalle}
+      />
+      <PiezaFormDialog
+        isOpen={formulario !== null}
+        modo={formulario?.modo ?? "crear"}
+        valoresIniciales={formulario?.valores ?? VALORES_VACIOS}
+        marcas={marcasFormulario}
+        personas={personasFormulario}
+        usuarioId={currentUserId}
+        puedeCompartir={workspaceKind === "agency"}
+        puedeCambiarVisibilidad={formulario?.modo === "editar" ? contentPiecePermissions(formulario.piece, actor).canChangeVisibility : true}
+        guardando={ocupado}
+        error={formulario ? accionError : null}
+        onGuardar={guardar}
+        onCerrar={() => { setFormulario(null); setAccionError(null); }}
+      />
     </section>
   );
 }

@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import {
   ContentAccessError,
   ContentRequestError,
+  contentPiecePermissions,
   createContentService,
   formatContentIcs,
   formatContentMarkdown,
@@ -207,5 +208,26 @@ describe('Servicio de calendario editorial (ADR 0011, #192, #228)', () => {
     expect(ics).toContain('SUMMARY:Idea libre');
     expect(ics).toContain('\r\n ');
     expect(ics.replace(/\r\n /g, '')).toContain('Guion breve\\, claro\\; con gancho.');
+  });
+});
+
+describe('Permisos de pieza que la interfaz ofrece (issue 196)', () => {
+  const ok = (promise: Promise<unknown>) => promise.then(() => true, () => false);
+
+  // La interfaz solo ofrece lo que el servidor acepta: se contrasta el helper con el servicio real en cada combinación visible.
+  it.each(
+    (['owner', 'admin', 'editor', 'viewer'] as const).flatMap((role) => [
+      { role, visibility: 'workspace' as const, author: true },
+      { role, visibility: 'workspace' as const, author: false },
+      { role, visibility: 'private' as const, author: true },
+    ]),
+  )('$role · $visibility · autor=$author coincide con el servicio', async ({ role, visibility, author }) => {
+    const piece: ContentPiece = { ...basePiece, visibility, createdBy: author ? userId : otherUserId };
+    const svc = createContentService({ ...baseCtx, role }, makeRepo({ findPieceById: vi.fn().mockResolvedValue(piece) }));
+    const permisos = contentPiecePermissions(piece, { userId, role });
+
+    expect(await ok(svc.updatePiece({ pieceId, title: 'Otro título' }))).toBe(permisos.canEdit);
+    expect(await ok(svc.updatePiece({ pieceId, visibility: visibility === 'private' ? 'workspace' : 'private' }))).toBe(permisos.canChangeVisibility);
+    expect(await ok(svc.deletePiece({ pieceId }))).toBe(permisos.canDelete);
   });
 });
