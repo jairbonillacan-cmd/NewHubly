@@ -183,6 +183,45 @@ describe("Enlaces de correo con Better Auth (/api/auth/[...all]), registro con b
     expect(location(openRedirectAttempt)).toBe(`${SITE}/hub`);
   });
 
+  it("/api/auth/[...all] ignora el Host de la petición (sin Open Redirect) y siempre redirige al origen confiable de resolveSiteUrl()", async () => {
+    const { emailAdapter } = setupRealAuth();
+
+    // 1. Host malicioso sin token → origen confiable (nunca https://evil.example)
+    const evilMissingVerify = await authGet(new Request("https://evil.example/api/auth/verify-email"));
+    expect(evilMissingVerify.status).toBe(302);
+    expect(location(evilMissingVerify)).toBe(`${SITE}/login?error=${EMAIL_LINK_ERRORS.invalid}`);
+
+    const evilMissingMagic = await authGet(new Request("https://evil.example/api/auth/magic-link/verify"));
+    expect(evilMissingMagic.status).toBe(302);
+    expect(location(evilMissingMagic)).toBe(`${SITE}/login?error=${EMAIL_LINK_ERRORS.invalid}`);
+
+    // 2. Host malicioso con token manipulado → origen confiable (nunca https://evil.example)
+    const evilTamperedVerify = await authGet(new Request("https://evil.example/api/auth/verify-email?token=manipulado"));
+    expect(evilTamperedVerify.status).toBe(302);
+    expect(location(evilTamperedVerify)).toBe(`${SITE}/login?error=${EMAIL_LINK_ERRORS.expired}`);
+
+    const evilTamperedMagic = await authGet(new Request("https://evil.example/api/auth/magic-link/verify?token=manipulado"));
+    expect(evilTamperedMagic.status).toBe(302);
+    expect(location(evilTamperedMagic)).toBe(`${SITE}/login?error=${EMAIL_LINK_ERRORS.expired}`);
+
+    // 3. Token válido solicitado con Host manipulado → redirige al origen confiable con /hub?bienvenida=1
+    await signUpWithPasswordAction({ email: "origen-confiable@agencia.es", password: "password123" });
+    const issuedVerifyUrl = new URL(extractFirstActionUrl(emailAdapter.sent[0]!.text));
+    const spoofedHostVerifyUrl = `https://evil.example${issuedVerifyUrl.pathname}${issuedVerifyUrl.search}`;
+    const verifiedWithSpoofedHost = await authGet(new Request(spoofedHostVerifyUrl));
+    expect(verifiedWithSpoofedHost.status).toBe(302);
+    expect(location(verifiedWithSpoofedHost)).toBe(`${SITE}/hub?bienvenida=1`);
+
+    // 4. Enlace mágico de usuario nuevo con Host alterno (localhost vs 127.0.0.1) → conserva ?bienvenida=1 en origen confiable
+    emailAdapter.clear();
+    await signInWithMagicLinkAction({ email: "nuevo-host@agencia.es" });
+    const issuedMagicUrl = new URL(extractFirstActionUrl(emailAdapter.sent[0]!.text));
+    const alternateHostMagicUrl = `http://localhost:3100${issuedMagicUrl.pathname}${issuedMagicUrl.search}`;
+    const verifiedAlternateHost = await authGet(new Request(alternateHostMagicUrl));
+    expect(verifiedAlternateHost.status).toBe(302);
+    expect(location(verifiedAlternateHost)).toBe(`${SITE}/hub?bienvenida=1`);
+  });
+
   it("el nombre de los metadatos y los destinos de correo se validan de forma estricta", () => {
     expect(workspaceNameFromMetadata({ workspace_name: "  Mi agencia " })).toBe("Mi agencia");
     expect(workspaceNameFromMetadata({ workspaceName: "  Estudio Sur " })).toBe("Estudio Sur");

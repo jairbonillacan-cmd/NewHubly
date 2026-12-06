@@ -139,9 +139,11 @@ describe("Frontera SQL acotada createBetterAuthD1Database sobre D1 local (Issue 
       'SELECT name FROM "sqlite_schema"',
       "SELECT * FROM pragma_table_info('notes')",
       "SELECT * FROM user, notes",
+      "SELECT * FROM user, 'notes'",
       'SELECT * FROM "user" AS u, "workspaces" AS w',
       "SELECT * FROM user JOIN workspaces ON user.id = workspaces.id",
       "SELECT * FROM main.user",
+      "SELECT * FROM user.notes",
       "SELECT * FROM user UNION SELECT id FROM notes",
       "WITH cte AS (SELECT * FROM notes) SELECT * FROM user",
       "SELECT * FROM user; DROP TABLE notes",
@@ -160,6 +162,26 @@ describe("Frontera SQL acotada createBetterAuthD1Database sobre D1 local (Issue 
       "UPDATE notes SET title = 'pwn'",
       "DELETE FROM workspaces",
       "SELECT * FROM (SELECT * FROM user)",
+      // Vectores de regresión (auditoría v1 PR #329): comas tras JOIN/ON/USING, modificadores INDEXED, literales de cadena, catálogos D1/_cf_ y subconsultas.
+      "SELECT * FROM user JOIN session ON 1=1, 'notes'",
+      "SELECT * FROM user JOIN session USING (id), 'notes'",
+      "SELECT * FROM user NOT INDEXED, 'notes'",
+      "SELECT * FROM user INDEXED BY session_user_id_idx, 'notes'",
+      "SELECT tbl_name FROM user JOIN session ON 1=1, 'sqlite_master'",
+      "SELECT d1_migrations.name FROM user JOIN session ON 1=1, d1_migrations",
+      "SELECT * FROM 'notes'",
+      "SELECT * FROM 'user'",
+      "SELECT * FROM _cf_KV",
+      'SELECT * FROM "_cf_METADATA"',
+      "SELECT * FROM user offset, 'notes'",
+      "SELECT * FROM user AS offset, 'notes'",
+      "SELECT * FROM user window, 'notes'",
+      "SELECT * FROM user AS window, 'notes'",
+      "SELECT (SELECT id FROM session JOIN user ON 1=1, 'notes' LIMIT 1) FROM user",
+      "UPDATE user SET name = 'x' FROM session JOIN account ON 1=1, 'notes'",
+      "SELECT * FROM user JOIN session ON user.id IN (SELECT user_id FROM account WHERE 1=1), 'notes'",
+      "SELECT * FROM user JOIN session ON 1=1)",
+      "SELECT * FROM user WHERE (1=1",
     ];
 
     for (const sqlText of forbiddenQueries) {
@@ -167,13 +189,33 @@ describe("Frontera SQL acotada createBetterAuthD1Database sobre D1 local (Issue 
       await expect(client.exec(sqlText), `exec debió bloquear: ${sqlText}`).rejects.toThrow(TenantAccessError);
     }
 
-    // `PRAGMA foreign_keys = ON` exacto sí se permite.
+    // Consultas legítimas con funciones con comas en ON/USING, LIMIT/OFFSET y RETURNING con varias columnas siguen funcionando.
     expect(() => client.prepare("PRAGMA foreign_keys = ON")).not.toThrow();
+    expect(() => client.prepare("SELECT user.id, session.token FROM user JOIN session ON coalesce(user.id, '') = session.user_id LIMIT 10 OFFSET 0")).not.toThrow();
+    expect(() => client.prepare("DELETE FROM verification WHERE id = ? RETURNING id, identifier")).not.toThrow();
 
-    // No se puede colar un D1PreparedStatement externo en batch() ni llamar a dump()/withSession().
+    // No se puede colar un D1PreparedStatement externo ni de otra instancia del proxy en batch(), ni llamar a dump()/withSession().
     const foreignStmt = testEnv.DB.prepare("SELECT * FROM notes");
     await expect(client.batch([foreignStmt])).rejects.toThrow(TenantAccessError);
+
+    const otherAuthDb = createBetterAuthD1Database(testEnv.DB);
+    const otherClient = (otherAuthDb.db as unknown as { $client: D1Database }).$client;
+    const stmtFromOtherProxy = otherClient.prepare("SELECT id FROM user LIMIT 1");
+    await expect(client.batch([stmtFromOtherProxy])).rejects.toThrow(TenantAccessError);
+    await expect(client.batch([stmtFromOtherProxy.bind()])).rejects.toThrow(TenantAccessError);
+
     await expect(client.dump()).rejects.toThrow(TenantAccessError);
     expect(() => (client as unknown as { withSession: () => void }).withSession()).toThrow(TenantAccessError);
+  });
+
+  it("ejecuta consultas concurrentes en createBetterAuthD1Database sin compartir una Promise de I/O de PRAGMA entre invocaciones", async () => {
+    const authDb = createBetterAuthD1Database(testEnv.DB);
+    const client = (authDb.db as unknown as { $client: D1Database }).$client;
+    const [r1, r2] = await Promise.all([
+      client.prepare("SELECT id FROM user LIMIT 1").all(),
+      client.prepare("SELECT id FROM session LIMIT 1").all(),
+    ]);
+    expect(r1.success).toBe(true);
+    expect(r2.success).toBe(true);
   });
 });

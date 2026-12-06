@@ -7,22 +7,84 @@ import { betterAuth } from "better-auth";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import { nextCookies } from "better-auth/next-js";
 import { magicLink } from "better-auth/plugins";
-import { getD1Database, resolveCloudflareEnv } from "./d1-runtime";
+import { getD1Database, resolveCloudflareEnv, type CloudflareWorkersEnv } from "./d1-runtime";
 import { normalizeDisplayName, workspaceNameFromMetadata } from "./email-link";
 
 export const BETTER_AUTH_BASE_PATH = "/api/auth";
 const MIN_SECRET_LENGTH = 32;
 const LOCAL_DEV_SECRET_PARTS = ["hubly", "local", "dev", "auth", "signing", "key", "only"] as const;
+const FORBIDDEN_ENV_KEYS = new Set(["__proto__", "constructor", "prototype"]);
 
-export function resolveSiteUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const raw = env.NEXT_PUBLIC_SITE_URL || env.SITE_URL;
-  if (!raw && env.NODE_ENV !== "development" && env.NODE_ENV !== "test") {
-    throw new Error("URL del sitio no configurada");
+export type RuntimeEnv = Record<string, string | undefined>;
+
+/**
+ * Combina las variables string del binding `env` de Cloudflare Workers (p. ej. `wrangler secret put` y `vars`)
+ * con `process.env`, dando prioridad a `cfEnv` para operar sin depender implícitamente de `nodejs_compat`.
+ */
+export function mergeRuntimeEnv(
+  cfEnv: CloudflareWorkersEnv | null | undefined,
+  baseEnv: RuntimeEnv = process.env,
+): RuntimeEnv {
+  const merged: RuntimeEnv = { ...baseEnv };
+  if (cfEnv && typeof cfEnv === "object") {
+    for (const [key, value] of Object.entries(cfEnv)) {
+      if (!FORBIDDEN_ENV_KEYS.has(key) && typeof value === "string" && value.length > 0) {
+        merged[key] = value;
+      }
+    }
   }
-  return (raw || "http://127.0.0.1:3100").replace(/\/+$/, "");
+  return merged;
 }
 
-export function resolveBetterAuthSecret(env: NodeJS.ProcessEnv = process.env): string {
+export async function resolveRuntimeEnv(baseEnv: RuntimeEnv = process.env): Promise<RuntimeEnv> {
+  const cfEnv = await resolveCloudflareEnv();
+  return mergeRuntimeEnv(cfEnv, baseEnv);
+}
+
+function parseAndValidateSiteUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (
+    !trimmed
+    || trimmed.includes("*")
+    || trimmed.includes("?")
+    || trimmed.includes("#")
+    || /[\u0000-\u001f\u007f]/.test(trimmed)
+  ) {
+    throw new Error("URL del sitio inválida");
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error("URL del sitio inválida");
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("URL del sitio inválida");
+  }
+  if (parsed.username || parsed.password || !parsed.hostname || parsed.origin === "null") {
+    throw new Error("URL del sitio inválida");
+  }
+  if (parsed.pathname !== "/" && !/^\/+$/.test(parsed.pathname)) {
+    throw new Error("URL del sitio inválida");
+  }
+  if (parsed.search || parsed.hash) {
+    throw new Error("URL del sitio inválida");
+  }
+  return parsed.origin;
+}
+
+export function resolveSiteUrl(env: RuntimeEnv = process.env): string {
+  const raw = env.NEXT_PUBLIC_SITE_URL?.trim() || env.SITE_URL?.trim();
+  if (!raw) {
+    if (env.NODE_ENV !== "development" && env.NODE_ENV !== "test") {
+      throw new Error("URL del sitio no configurada");
+    }
+    return "http://127.0.0.1:3100";
+  }
+  return parseAndValidateSiteUrl(raw);
+}
+
+export function resolveBetterAuthSecret(env: RuntimeEnv = process.env): string {
   const raw = env.BETTER_AUTH_SECRET?.trim();
   if (raw) {
     if (raw.length < MIN_SECRET_LENGTH) {
@@ -53,13 +115,14 @@ export function createInMemoryEmailAdapterForTests(): InMemoryEmailAdapter {
   return new InMemoryEmailAdapter();
 }
 
-export async function resolveEmailPort(env: NodeJS.ProcessEnv = process.env): Promise<EmailPort> {
-  if (env.NODE_ENV === "test" && testEmailPortOverride) {
+export async function resolveEmailPort(env?: RuntimeEnv): Promise<EmailPort> {
+  const runtimeEnv = env ?? (await resolveRuntimeEnv());
+  if (runtimeEnv.NODE_ENV === "test" && testEmailPortOverride) {
     return testEmailPortOverride;
   }
-  const from = env.EMAIL_FROM?.trim() || undefined;
-  const rawProvider = env.EMAIL_PROVIDER?.trim().toLowerCase();
-  const isDevOrTest = env.NODE_ENV === "development" || env.NODE_ENV === "test";
+  const from = runtimeEnv.EMAIL_FROM?.trim() || undefined;
+  const rawProvider = runtimeEnv.EMAIL_PROVIDER?.trim().toLowerCase();
+  const isDevOrTest = runtimeEnv.NODE_ENV === "development" || runtimeEnv.NODE_ENV === "test";
 
   if (rawProvider === "cloudflare") {
     const cfEnv = await resolveCloudflareEnv();
@@ -79,11 +142,11 @@ export async function resolveEmailPort(env: NodeJS.ProcessEnv = process.env): Pr
     return defaultDevMemoryEmailAdapter;
   }
 
-  if (rawProvider === "resend" || !isDevOrTest || env.RESEND_API_KEY?.trim()) {
+  if (rawProvider === "resend" || !isDevOrTest || runtimeEnv.RESEND_API_KEY?.trim()) {
     return createEmailAdapter({
       provider: "resend",
-      ...(env.RESEND_API_KEY ? { resendApiKey: env.RESEND_API_KEY } : {}),
-      ...(env.RESEND_API_BASE_URL ? { resendApiBaseUrl: env.RESEND_API_BASE_URL } : {}),
+      ...(runtimeEnv.RESEND_API_KEY ? { resendApiKey: runtimeEnv.RESEND_API_KEY } : {}),
+      ...(runtimeEnv.RESEND_API_BASE_URL ? { resendApiBaseUrl: runtimeEnv.RESEND_API_BASE_URL } : {}),
       ...(from ? { from } : {}),
     });
   }
@@ -97,14 +160,15 @@ export interface CreateBetterAuthOptions {
   emailPort?: EmailPort;
   siteUrl?: string;
   secret?: string;
-  env?: NodeJS.ProcessEnv;
+  env?: RuntimeEnv;
 }
 
 export function createBetterAuthInstance(options: CreateBetterAuthOptions) {
   const env = options.env ?? process.env;
-  const siteUrl = (options.siteUrl ?? resolveSiteUrl(env)).replace(/\/+$/, "");
+  const siteUrl = options.siteUrl !== undefined ? parseAndValidateSiteUrl(options.siteUrl) : resolveSiteUrl(env);
   const secret = options.secret ?? resolveBetterAuthSecret(env);
-  const isProduction = env.NODE_ENV === "production";
+  const isProduction = env.NODE_ENV !== "development" && env.NODE_ENV !== "test";
+  const useSecureCookies = isProduction || siteUrl.startsWith("https://");
   const { db, schema, provider } = createBetterAuthD1Database(options.binding);
 
   return betterAuth({
@@ -128,7 +192,7 @@ export function createBetterAuthInstance(options: CreateBetterAuthOptions) {
       sendOnSignUp: true,
       autoSignInAfterVerification: true,
       sendVerificationEmail: async ({ user, url }) => {
-        const emailPort = options.emailPort ?? (await resolveEmailPort(env));
+        const emailPort = options.emailPort ?? (await resolveEmailPort(options.env));
         const workspaceName = workspaceNameFromMetadata({
           workspace_name: (user as { workspaceName?: unknown }).workspaceName,
         });
@@ -186,19 +250,19 @@ export function createBetterAuthInstance(options: CreateBetterAuthOptions) {
       database: {
         generateId: () => crypto.randomUUID(),
       },
-      useSecureCookies: isProduction,
+      useSecureCookies,
       defaultCookieAttributes: {
         httpOnly: true,
         sameSite: "lax",
         path: "/",
-        secure: isProduction,
+        secure: useSecureCookies,
       },
     },
     plugins: [
       magicLink({
         storeToken: "hashed",
         sendMagicLink: async ({ email, url }) => {
-          const emailPort = options.emailPort ?? (await resolveEmailPort(env));
+          const emailPort = options.emailPort ?? (await resolveEmailPort(options.env));
           const message = buildMagicLinkEmail({ to: email, actionUrl: url });
           await emailPort.send(message);
         },
@@ -211,8 +275,20 @@ export function createBetterAuthInstance(options: CreateBetterAuthOptions) {
 
 export type BetterAuthInstance = ReturnType<typeof createBetterAuthInstance>;
 
+interface CachedAuthEntry {
+  nodeEnv: string | undefined;
+  siteUrl: string;
+  secret: string;
+  emailProvider: string | undefined;
+  emailFrom: string | undefined;
+  emailReplyTo: string | undefined;
+  resendApiKey: string | undefined;
+  resendApiBaseUrl: string | undefined;
+  instance: BetterAuthInstance;
+}
+
 let testBetterAuthOverride: BetterAuthInstance | null = null;
-const AUTH_INSTANCE_CACHE = new WeakMap<D1Database, { cacheKey: string; secret: string; instance: BetterAuthInstance }>();
+const AUTH_INSTANCE_CACHE = new WeakMap<D1Database, CachedAuthEntry>();
 
 export function setBetterAuthForTests(instance: BetterAuthInstance | null): void {
   if (process.env.NODE_ENV !== "test") {
@@ -225,15 +301,35 @@ export async function getBetterAuth(): Promise<BetterAuthInstance> {
   if (process.env.NODE_ENV === "test" && testBetterAuthOverride) {
     return testBetterAuthOverride;
   }
+  const runtimeEnv = await resolveRuntimeEnv();
   const binding = await getD1Database();
-  const siteUrl = resolveSiteUrl();
-  const secret = resolveBetterAuthSecret();
-  const cacheKey = `${process.env.NODE_ENV ?? ""}|${siteUrl}`;
+  const siteUrl = resolveSiteUrl(runtimeEnv);
+  const secret = resolveBetterAuthSecret(runtimeEnv);
   const cached = AUTH_INSTANCE_CACHE.get(binding);
-  if (cached && cached.cacheKey === cacheKey && cached.secret === secret) {
+  if (
+    cached
+    && cached.nodeEnv === runtimeEnv.NODE_ENV
+    && cached.siteUrl === siteUrl
+    && cached.secret === secret
+    && cached.emailProvider === runtimeEnv.EMAIL_PROVIDER
+    && cached.emailFrom === runtimeEnv.EMAIL_FROM
+    && cached.emailReplyTo === runtimeEnv.EMAIL_REPLY_TO
+    && cached.resendApiKey === runtimeEnv.RESEND_API_KEY
+    && cached.resendApiBaseUrl === runtimeEnv.RESEND_API_BASE_URL
+  ) {
     return cached.instance;
   }
-  const instance = createBetterAuthInstance({ binding, siteUrl, secret });
-  AUTH_INSTANCE_CACHE.set(binding, { cacheKey, secret, instance });
+  const instance = createBetterAuthInstance({ binding, siteUrl, secret, env: runtimeEnv });
+  AUTH_INSTANCE_CACHE.set(binding, {
+    nodeEnv: runtimeEnv.NODE_ENV,
+    siteUrl,
+    secret,
+    emailProvider: runtimeEnv.EMAIL_PROVIDER,
+    emailFrom: runtimeEnv.EMAIL_FROM,
+    emailReplyTo: runtimeEnv.EMAIL_REPLY_TO,
+    resendApiKey: runtimeEnv.RESEND_API_KEY,
+    resendApiBaseUrl: runtimeEnv.RESEND_API_BASE_URL,
+    instance,
+  });
   return instance;
 }

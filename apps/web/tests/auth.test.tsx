@@ -15,11 +15,14 @@ import { middleware } from "../src/middleware";
 import {
   GENERIC_MAGIC_LINK_MESSAGE,
   cookieHeaderFromSetCookies,
+  createBetterAuthInstance,
   createHttpOnlyCookieMethods,
   createInMemoryEmailAdapterForTests,
   enforceHttpOnlyCookieOptions,
+  getBetterAuth,
   getVerifiedServerClaims,
   getVerifiedServerSession,
+  mergeRuntimeEnv,
   resolveActiveWorkspaceCookie,
   resolveBetterAuthSecret,
   resolveEmailPort,
@@ -28,6 +31,7 @@ import {
   SessionExpiredError,
   setActiveWorkspaceCookieForTests,
   setBetterAuthForTests,
+  setCloudflareEnvForTests,
   setD1DatabaseForTests,
   setEmailPortForTests,
   setSessionResolverForTests,
@@ -95,6 +99,7 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     setBetterAuthForTests(null);
     setSessionResolverForTests(null);
     setEmailPortForTests(null);
+    setCloudflareEnvForTests(null);
     setD1DatabaseForTests(null);
     setSupabaseServerClientFactoryForTests(null);
     setWorkspaceDbForTests(undefined);
@@ -116,11 +121,18 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     expect(() => resolveSupabaseConfig({ NODE_ENV: "production" })).toThrow("Configuración de Supabase incompleta");
     expect(() => resolveSiteUrl({ NODE_ENV: "production" })).toThrow("URL del sitio no configurada");
     expect(resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx/" })).toBe("https://hubly.mx");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://*.hubly.mx" })).toThrow("URL del sitio inválida");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://user:pass@hubly.mx" })).toThrow("URL del sitio inválida");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx/subruta" })).toThrow("URL del sitio inválida");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx?a=1" })).toThrow("URL del sitio inválida");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx#frag" })).toThrow("URL del sitio inválida");
+    expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "javascript:alert(1)" })).toThrow("URL del sitio inválida");
 
     vi.stubEnv("NODE_ENV", "production");
     try {
       expect(() => setBetterAuthForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setSessionResolverForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => setCloudflareEnvForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setD1DatabaseForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setEmailPortForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => createInMemoryEmailAdapterForTests()).toThrow("Solo permitido en entorno de pruebas");
@@ -129,6 +141,97 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     } finally {
       vi.unstubAllEnvs();
     }
+  });
+
+  it("emite cookies Secure y prefijo __Secure- fail-closed en workerd (NODE_ENV=undefined) y respeta secretos en cfEnv sin caché obsoleta", async () => {
+    d1 = createTestD1Database();
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    const secretA = "a".repeat(32);
+    const secretB = "b".repeat(32);
+
+    // 1. En workerd process.env.NODE_ENV es undefined: enforceHttpOnlyCookieOptions y Better Auth deben fallar cerrado con Secure.
+    const previousNodeEnv = process.env.NODE_ENV;
+    delete (process.env as Record<string, string | undefined>).NODE_ENV;
+    try {
+      expect(enforceHttpOnlyCookieOptions()).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/", secure: true });
+      expect(enforceHttpOnlyCookieOptions({ secure: false })).toMatchObject({ httpOnly: true, secure: true });
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = previousNodeEnv;
+    }
+    // Incluso en NODE_ENV=test nunca se degrada una cookie que ya viene marcada Secure.
+    expect(enforceHttpOnlyCookieOptions({ secure: true })).toMatchObject({ httpOnly: true, secure: true });
+
+    const workerdAuth = createBetterAuthInstance({
+      binding: d1.binding,
+      emailPort: emailAdapter,
+      siteUrl: "https://hubly.mx",
+      secret: secretA,
+      env: {},
+    });
+    expect(workerdAuth.options.advanced?.useSecureCookies).toBe(true);
+    expect(workerdAuth.options.advanced?.defaultCookieAttributes?.secure).toBe(true);
+
+    await workerdAuth.api.signUpEmail({
+      body: { email: "workerd@hubly.mx", password: "password123", name: "" },
+    });
+    const verifyUrl = extractFirstUrl(emailAdapter.sent[0]!.text);
+    const verifyRes = await workerdAuth.handler(new Request(verifyUrl));
+    const setCookie = verifyRes.headers.get("set-cookie") ?? "";
+    expect(setCookie).toContain("__Secure-better-auth.session_token=");
+    expect(setCookie.toLowerCase()).toContain("secure");
+    expect(setCookie.toLowerCase()).toContain("httponly");
+
+    // 2. mergeRuntimeEnv prioriza variables string de cfEnv (wrangler secret put) sobre process.env.
+    const merged = mergeRuntimeEnv(
+      {
+        DB: d1.binding,
+        BETTER_AUTH_SECRET: secretA,
+        SITE_URL: "https://hubly.mx",
+        EMAIL_PROVIDER: "resend",
+        RESEND_API_KEY: "clave-prueba-correo-0",
+        EMAIL_FROM: "Hubly <hola@hubly.mx>",
+      },
+      { SITE_URL: "http://127.0.0.1:3100", NODE_ENV: undefined },
+    );
+    expect(merged.BETTER_AUTH_SECRET).toBe(secretA);
+    expect(merged.SITE_URL).toBe("https://hubly.mx");
+    expect(merged.EMAIL_PROVIDER).toBe("resend");
+    expect(merged.RESEND_API_KEY).toBe("clave-prueba-correo-0");
+    expect("DB" in merged).toBe(false);
+
+    // 3. getBetterAuth lee cfEnv e invalida AUTH_INSTANCE_CACHE si cambia el secreto o la configuración.
+    setD1DatabaseForTests(d1.binding);
+    setCloudflareEnvForTests({
+      BETTER_AUTH_SECRET: secretA,
+      SITE_URL: "https://hubly.mx",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "clave-prueba-correo-1",
+    });
+    const instA1 = await getBetterAuth();
+    const instA2 = await getBetterAuth();
+    expect(instA1).toBe(instA2);
+    expect(instA1.options.secret).toBe(secretA);
+    expect(instA1.options.baseURL).toBe("https://hubly.mx");
+    expect(instA1.options.advanced?.useSecureCookies).toBe(true);
+
+    setCloudflareEnvForTests({
+      BETTER_AUTH_SECRET: secretB,
+      SITE_URL: "https://hubly.mx",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "clave-prueba-correo-1",
+    });
+    const instB = await getBetterAuth();
+    expect(instB).not.toBe(instA1);
+    expect(instB.options.secret).toBe(secretB);
+
+    setCloudflareEnvForTests({
+      BETTER_AUTH_SECRET: secretB,
+      SITE_URL: "https://hubly.mx",
+      EMAIL_PROVIDER: "resend",
+      RESEND_API_KEY: "clave-prueba-correo-2",
+    });
+    const instC = await getBetterAuth();
+    expect(instC).not.toBe(instB);
   });
 
   it("resolveEmailPort falla cerrado en producción ante memoria o credenciales faltantes", async () => {

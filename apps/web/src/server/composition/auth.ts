@@ -1,12 +1,14 @@
 import "server-only";
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
-import { parseSetCookieHeader, splitSetCookieHeader, toCookieOptions } from "better-auth/cookies";
+import { cookieNameRegex, parseCookies, parseSetCookieHeader, splitSetCookieHeader, toCookieOptions } from "better-auth/cookies";
 import { cookies, headers } from "next/headers";
 import type { UserClaims } from "@hubly/db";
 import {
   BETTER_AUTH_BASE_PATH,
   getBetterAuth,
+  mergeRuntimeEnv,
   resolveBetterAuthSecret,
+  resolveRuntimeEnv,
   resolveSiteUrl,
   setBetterAuthForTests,
   setEmailPortForTests,
@@ -16,7 +18,9 @@ import { workspaceNameFromMetadata } from "./email-link";
 export {
   BETTER_AUTH_BASE_PATH,
   getBetterAuth,
+  mergeRuntimeEnv,
   resolveBetterAuthSecret,
+  resolveRuntimeEnv,
   resolveSiteUrl,
   setBetterAuthForTests,
   setEmailPortForTests,
@@ -79,7 +83,11 @@ export interface CookieStoreAdapter {
 }
 
 export const enforceHttpOnlyCookieOptions = (options?: CookieOptions): CookieOptions => ({
-  ...options, httpOnly: true, sameSite: "lax", path: "/", secure: process.env.NODE_ENV === "production",
+  ...options,
+  httpOnly: true,
+  sameSite: "lax",
+  path: "/",
+  secure: options?.secure === true || (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test"),
 });
 
 export const createHttpOnlyCookieMethods = (store: CookieStoreAdapter) => ({
@@ -106,7 +114,7 @@ export function parseResponseCookies(hdrs: Headers | null | undefined): Array<{ 
   for (const raw of rawList) {
     const entries = parseSetCookieHeader(raw);
     entries.forEach((attrs, name) => {
-      if (!name) return;
+      if (!name || !cookieNameRegex.test(name)) return;
       const opts = toCookieOptions(attrs);
       const cookieOpts: CookieOptions = {
         ...(opts.domain !== undefined ? { domain: opts.domain } : {}),
@@ -127,14 +135,27 @@ export function parseResponseCookies(hdrs: Headers | null | undefined): Array<{ 
   return parsedList;
 }
 
+function encodeCookiePair(name: string, value: string): string | null {
+  if (!cookieNameRegex.test(name)) return null;
+  try {
+    return `${name}=${encodeURIComponent(value)}`;
+  } catch {
+    return null;
+  }
+}
+
 export function cookieHeaderFromSetCookies(hdrs: Headers | null | undefined): string {
   const cookiesList = parseResponseCookies(hdrs);
   const active = new Map<string, string>();
   for (const item of cookiesList) {
+    if (!cookieNameRegex.test(item.name)) continue;
     if (item.options.maxAge === 0 || item.value === "") active.delete(item.name);
     else active.set(item.name, item.value);
   }
-  return Array.from(active.entries(), ([name, value]) => `${name}=${value}`).join("; ");
+  return Array.from(active.entries())
+    .map(([name, value]) => encodeCookiePair(name, value))
+    .filter((pair): pair is string => pair !== null)
+    .join("; ");
 }
 
 export async function applySetCookieHeadersToNextCookies(hdrs: Headers | null | undefined): Promise<void> {
@@ -163,20 +184,18 @@ export async function resolveServerRequestHeaders(explicitHeaders?: Headers): Pr
   try {
     const storeCookies = (await cookies()).getAll();
     if (storeCookies.length > 0) {
-      const merged = new Map<string, string>();
-      const rawExisting = result.get("cookie");
-      if (rawExisting) {
-        for (const pair of rawExisting.split(";")) {
-          const eq = pair.indexOf("=");
-          if (eq > 0) merged.set(pair.slice(0, eq).trim(), pair.slice(eq + 1).trim());
-        }
-      }
+      const merged = parseCookies(result.get("cookie") ?? "");
       for (const item of storeCookies) {
+        if (!cookieNameRegex.test(item.name)) continue;
         if (item.value === "") merged.delete(item.name);
         else merged.set(item.name, item.value);
       }
-      if (merged.size > 0) {
-        result.set("cookie", Array.from(merged.entries(), ([k, v]) => `${k}=${v}`).join("; "));
+      const serialized = Array.from(merged.entries())
+        .map(([k, v]) => encodeCookiePair(k, v))
+        .filter((pair): pair is string => pair !== null)
+        .join("; ");
+      if (serialized) {
+        result.set("cookie", serialized);
       } else {
         result.delete("cookie");
       }

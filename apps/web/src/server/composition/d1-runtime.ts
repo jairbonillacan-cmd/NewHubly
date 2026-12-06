@@ -12,6 +12,7 @@ type CloudflareWorkersModule = {
 };
 
 let testD1Override: D1Database | null = null;
+let testCloudflareEnvOverride: CloudflareWorkersEnv | null = null;
 let cachedWorkersModulePromise: Promise<CloudflareWorkersModule | null> | null = null;
 
 export function setD1DatabaseForTests(binding: D1Database | null): void {
@@ -21,12 +22,22 @@ export function setD1DatabaseForTests(binding: D1Database | null): void {
   testD1Override = binding;
 }
 
+export function setCloudflareEnvForTests(env: CloudflareWorkersEnv | null): void {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("Solo permitido en entorno de pruebas");
+  }
+  testCloudflareEnvOverride = env;
+}
+
 async function loadCloudflareWorkersModule(): Promise<CloudflareWorkersModule | null> {
   if (!cachedWorkersModulePromise) {
     const specifier = ["cloudflare", "workers"].join(":");
     cachedWorkersModulePromise = import(/* webpackIgnore: true */ specifier)
       .then((mod: unknown) => (mod && typeof mod === "object" ? (mod as CloudflareWorkersModule) : null))
-      .catch(() => null);
+      .catch(() => {
+        cachedWorkersModulePromise = null;
+        return null;
+      });
   }
   return cachedWorkersModulePromise;
 }
@@ -36,6 +47,9 @@ async function loadCloudflareWorkersModule(): Promise<CloudflareWorkersModule | 
  * Lee `mod.env` en cada invocación para respetar el aislamiento por petición de `workerd`.
  */
 export async function resolveCloudflareEnv(): Promise<CloudflareWorkersEnv | null> {
+  if (process.env.NODE_ENV === "test" && testCloudflareEnvOverride) {
+    return testCloudflareEnvOverride;
+  }
   const mod = await loadCloudflareWorkersModule();
   const env = mod?.env;
   return env && typeof env === "object" ? env : null;

@@ -135,7 +135,7 @@ const ALLOWED_START_KEYWORDS = new Set(["select", "insert", "update", "delete"])
 const FORBIDDEN_AUTH_SQL_KEYWORDS = new Set([
   "attach", "detach", "drop", "alter", "create", "vacuum", "pragma", "reindex", "explain",
   "analyze", "with", "replace", "begin", "commit", "rollback", "savepoint", "release",
-  "union", "intersect", "except", "load_extension",
+  "union", "intersect", "except", "load_extension", "indexed", "window",
 ]);
 const FORBIDDEN_BUSINESS_TABLES = new Set([
   "workspaces", "workspace_members", "workspace_invitations", "notes", "todos",
@@ -143,9 +143,14 @@ const FORBIDDEN_BUSINESS_TABLES = new Set([
   "chat_reactions", "chat_mentions", "chat_typing", "chat_quotas", "chat_attachments",
   "chat_attachment_reservations",
 ]);
-const FROM_CLAUSE_END_KEYWORDS = new Set([
-  "where", "group", "having", "order", "limit", "offset", "window", "returning", "set",
-  "values", "inner", "left", "right", "full", "cross", "natural", "outer", "join", "on", "using",
+/**
+ * Palabras clave reservadas de SQLite que cierran una cláusula FROM a su nivel de paréntesis.
+ * Nota: `on` y `using` NO cierran `FROM`; `offset` y `window` tampoco porque SQLite los admite como alias sin comillas
+ * (`FROM user offset, 'notes'`), mientras que `limit` ya cierra `FROM` antes de cualquier `OFFSET` legítimo.
+ */
+const FROM_CLAUSE_TERMINATORS = new Set([
+  "where", "group", "having", "order", "limit", "returning", "set", "values",
+  "union", "intersect", "except",
 ]);
 const PRAGMA_FK_RE = /^PRAGMA\s+foreign_keys\s*=\s*ON$/i;
 
@@ -264,7 +269,9 @@ function assertAuthScopedSql(rawQuery: string): void {
     }
     if (tok.kind === "word" || tok.kind === "ident") {
       if (
-        tok.value.startsWith("sqlite_")
+        tok.value === "d1_migrations"
+        || tok.value.startsWith("_cf_")
+        || tok.value.startsWith("sqlite_")
         || tok.value.startsWith("pragma_")
         || tok.value.startsWith("chat_")
         || FORBIDDEN_BUSINESS_TABLES.has(tok.value)
@@ -275,7 +282,7 @@ function assertAuthScopedSql(rawQuery: string): void {
   }
 
   let referencedTables = 0;
-  const assertTableTarget = (idx: number): number => {
+  const assertTableTarget = (idx: number, allowParenAfter = false): number => {
     const target = tokens[idx];
     if (!target) {
       throw new TenantAccessError("Falta tabla destino en consulta de autenticación");
@@ -287,20 +294,47 @@ function assertAuthScopedSql(rawQuery: string): void {
     if (afterTarget?.kind === "punct" && afterTarget.value === ".") {
       throw new TenantAccessError("No se permiten referencias calificadas por esquema en el cliente de autenticación");
     }
+    if (!allowParenAfter && afterTarget?.kind === "punct" && afterTarget.value === "(") {
+      throw new TenantAccessError("No se permiten funciones de tabla en el cliente de autenticación");
+    }
     referencedTables += 1;
     return idx + 1;
   };
 
+  let depth = 0;
+  const inFromAtDepth = new Set<number>();
+
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i]!;
+
+    if (tok.kind === "punct") {
+      if (tok.value === "(") {
+        depth += 1;
+      } else if (tok.value === ")") {
+        if (depth === 0) {
+          throw new TenantAccessError("Paréntesis desbalanceados en la consulta de autenticación");
+        }
+        inFromAtDepth.delete(depth);
+        depth -= 1;
+      } else if (tok.value === "," && inFromAtDepth.has(depth)) {
+        throw new TenantAccessError("No se permiten uniones implícitas por coma en el cliente de autenticación");
+      }
+      continue;
+    }
+
     if (tok.kind !== "word") continue;
+
+    if (FROM_CLAUSE_TERMINATORS.has(tok.value)) {
+      inFromAtDepth.delete(depth);
+    }
 
     if (tok.value === "insert") {
       const next = tokens[i + 1];
       if (!next || next.kind !== "word" || next.value !== "into") {
         throw new TenantAccessError("INSERT debe usar la forma parametrizada INSERT INTO en autenticación");
       }
-      assertTableTarget(i + 2);
+    } else if (tok.value === "into") {
+      assertTableTarget(i + 1, true);
     } else if (tok.value === "update") {
       if (i !== 0) {
         throw new TenantAccessError("Cláusula UPDATE anidada no permitida en el cliente de autenticación");
@@ -312,29 +346,15 @@ function assertAuthScopedSql(rawQuery: string): void {
         throw new TenantAccessError("DELETE debe especificar FROM en el cliente de autenticación");
       }
     } else if (tok.value === "from") {
-      const nextIdx = assertTableTarget(i + 1);
-      let cursor = nextIdx;
-      const maybeAlias = tokens[cursor];
-      if (maybeAlias?.kind === "word" && maybeAlias.value === "as") {
-        const aliasTok = tokens[cursor + 1];
-        if (!aliasTok || (aliasTok.kind !== "word" && aliasTok.kind !== "ident")) {
-          throw new TenantAccessError("Alias inválido tras AS en el cliente de autenticación");
-        }
-        cursor += 2;
-      } else if (
-        maybeAlias
-        && (maybeAlias.kind === "word" || maybeAlias.kind === "ident")
-        && !FROM_CLAUSE_END_KEYWORDS.has(maybeAlias.value)
-      ) {
-        cursor += 1;
-      }
-      const afterFromItem = tokens[cursor];
-      if (afterFromItem?.kind === "punct" && afterFromItem.value === ",") {
-        throw new TenantAccessError("No se permiten uniones implícitas por coma en el cliente de autenticación");
-      }
+      assertTableTarget(i + 1);
+      inFromAtDepth.add(depth);
     } else if (tok.value === "join") {
       assertTableTarget(i + 1);
     }
+  }
+
+  if (depth !== 0) {
+    throw new TenantAccessError("Paréntesis sin cerrar en la consulta de autenticación");
   }
 
   if (referencedTables === 0) {
@@ -342,21 +362,18 @@ function assertAuthScopedSql(rawQuery: string): void {
   }
 }
 
-const AUTH_SCOPED_STATEMENTS = new WeakMap<object, D1PreparedStatement>();
-
 function createAuthScopedD1Proxy(binding: D1Database): D1Database {
   if (!binding || typeof binding.prepare !== "function" || typeof binding.batch !== "function") {
     throw new TenantAccessError("Binding de Cloudflare D1 inválido");
   }
-  let fkReadyPromise: Promise<void> | null = null;
-  const ensureFk = (): Promise<void> => {
-    if (!fkReadyPromise) {
-      fkReadyPromise = ensureD1ForeignKeys(binding).catch((err) => {
-        fkReadyPromise = null;
-        throw err;
-      });
-    }
-    return fkReadyPromise;
+  // Registro privado por instancia del proxy: impide cruzar statements entre proxies o bindings distintos.
+  const scopedStatements = new WeakMap<object, D1PreparedStatement>();
+  // Bandera booleana sin Promise en vuelo compartida: evita violar el aislamiento I/O por petición en workerd.
+  let fkReady = false;
+  const ensureFk = async (): Promise<void> => {
+    if (fkReady) return;
+    await ensureD1ForeignKeys(binding);
+    fkReady = true;
   };
 
   const wrapStatement = (rawStmt: D1PreparedStatement, isFkPragma: boolean): D1PreparedStatement => {
@@ -384,7 +401,7 @@ function createAuthScopedD1Proxy(binding: D1Database): D1Database {
         return rawStmt.raw<T>();
       },
     }) as unknown as D1PreparedStatement;
-    AUTH_SCOPED_STATEMENTS.set(wrapped, rawStmt);
+    scopedStatements.set(wrapped, rawStmt);
     return wrapped;
   };
 
@@ -398,7 +415,7 @@ function createAuthScopedD1Proxy(binding: D1Database): D1Database {
       if (!Array.isArray(statements)) throw new TenantAccessError("Lote D1 inválido en el cliente de autenticación");
       const rawStatements: D1PreparedStatement[] = [];
       for (const stmt of statements) {
-        const inner = stmt && typeof stmt === "object" ? AUTH_SCOPED_STATEMENTS.get(stmt) : undefined;
+        const inner = stmt && typeof stmt === "object" ? scopedStatements.get(stmt) : undefined;
         if (!inner) {
           throw new TenantAccessError("Todas las sentencias del lote deben crearse desde el proxy de autenticación");
         }

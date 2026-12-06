@@ -5,6 +5,7 @@ import {
   HUB_PATH,
   HUB_WELCOME_PATH,
   getBetterAuth,
+  resolveRuntimeEnv,
   resolveSafeEmailCallbackDestination,
   resolveSiteUrl,
 } from "../../../../server/composition";
@@ -74,13 +75,17 @@ async function handleAuthRequest(request: Request, method: "GET" | "POST"): Prom
   const isVerifyMagicLink = method === "GET" && url.pathname.endsWith("/magic-link/verify");
 
   if (isVerifyEmail || isVerifyMagicLink) {
+    const runtimeEnv = await resolveRuntimeEnv();
+    const siteUrl = resolveSiteUrl(runtimeEnv);
+    const trustedOrigin = new URL(siteUrl).origin;
     const token = url.searchParams.get("token")?.trim();
     if (!token) {
-      return redirectWithNoStore(new URL(`/login?error=${EMAIL_LINK_ERRORS.invalid}`, url.origin));
+      return redirectWithNoStore(new URL(`/login?error=${EMAIL_LINK_ERRORS.invalid}`, trustedOrigin));
     }
-    const siteUrl = resolveSiteUrl();
     const safeDestination = resolveSafeEmailCallbackDestination(url, siteUrl);
-    const sanitizedUrl = new URL(url.toString());
+    const sanitizedUrl = new URL(trustedOrigin);
+    sanitizedUrl.pathname = url.pathname;
+    sanitizedUrl.search = url.search;
     sanitizedUrl.searchParams.set("callbackURL", safeDestination);
     sanitizedUrl.searchParams.delete("flujo");
     sanitizedUrl.searchParams.delete("next");
@@ -95,7 +100,7 @@ async function handleAuthRequest(request: Request, method: "GET" | "POST"): Prom
     const auth = await getBetterAuth();
     const handler = toNextJsHandler(auth);
     const response = await handler.GET(sanitizedRequest);
-    return finalizeEmailLinkResponse(response, url.origin, safeDestination);
+    return finalizeEmailLinkResponse(response, trustedOrigin, safeDestination);
   }
 
   const auth = await getBetterAuth();

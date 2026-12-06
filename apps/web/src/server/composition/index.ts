@@ -13,14 +13,14 @@ import { DrizzleNoteRepository, DrizzleTodoRepository, DrizzleUserPreferencesRep
 import {
   BETTER_AUTH_BASE_PATH, DEFAULT_APP_TIMEZONE, GENERIC_AUTH_ERROR, GENERIC_MAGIC_LINK_MESSAGE, HUBLY_TIMEZONE_COOKIE, HUBLY_WORKSPACE_COOKIE,
   applySetCookieHeadersToNextCookies, cookieHeaderFromSetCookies, createHttpOnlyCookieMethods, createSupabaseServerClient, enforceHttpOnlyCookieOptions,
-  getBetterAuth, getVerifiedServerClaims, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone, persistActiveWorkspaceCookie,
-  resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveRequestTimeZone, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig,
+  getBetterAuth, getVerifiedServerClaims, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone, mergeRuntimeEnv, persistActiveWorkspaceCookie,
+  resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveRequestTimeZone, resolveRuntimeEnv, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig,
   SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setEmailPortForTests, setSessionResolverForTests,
   setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, verifyMiddlewareSession,
   type SessionResolverForTests, type VerifiedServerSession,
 } from "./auth";
 import { createBetterAuthInstance, createInMemoryEmailAdapterForTests, resolveEmailPort, type BetterAuthInstance, type CreateBetterAuthOptions } from "./better-auth";
-import { getD1Database, getOptionalD1Database, resolveCloudflareEnv, setD1DatabaseForTests } from "./d1-runtime";
+import { getD1Database, getOptionalD1Database, resolveCloudflareEnv, setCloudflareEnvForTests, setD1DatabaseForTests } from "./d1-runtime";
 import { WALLPAPER_BUCKET, removeUserWallpaper, signUserWallpaper, uploadUserWallpaper, wallpaperObjectPath } from "./wallpaper-storage";
 import { WALLPAPER_MAX_BYTES, WallpaperImageError, sanitizeWallpaperImage } from "./wallpaper-image";
 import { AVATAR_BUCKET, DISPLAY_NAME_MAX, avatarObjectPath, loadUserPresence, loadUserProfile, normalizeDisplayName, removeUserAvatar, saveUserDisplayName, saveUserPresence, signUserAvatar, uploadUserAvatar, type UserProfile } from "./profile";
@@ -36,9 +36,9 @@ export {
   acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, applySetCookieHeadersToNextCookies, classifyInvitationError, cookieHeaderFromSetCookies,
   createBetterAuthInstance, createHttpOnlyCookieMethods, createInMemoryEmailAdapterForTests, createSupabaseServerClient, currentSessionEmail, enforceHttpOnlyCookieOptions,
   getBetterAuth, getD1Database, getOptionalD1Database, getVerifiedServerClaims, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone,
-  issueWorkspaceInvitation, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveCloudflareEnv, resolveEmailPort,
-  resolveRequestTimeZone, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig, revokePendingWorkspaceInvitation,
-  SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setD1DatabaseForTests, setEmailPortForTests, setSessionResolverForTests,
+  issueWorkspaceInvitation, mergeRuntimeEnv, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveCloudflareEnv, resolveEmailPort,
+  resolveRequestTimeZone, resolveRuntimeEnv, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig, revokePendingWorkspaceInvitation,
+  SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setCloudflareEnvForTests, setD1DatabaseForTests, setEmailPortForTests, setSessionResolverForTests,
   setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, verifyMiddlewareSession,
   type AcceptInvitationResult, type BetterAuthInstance, type CreateBetterAuthOptions, type SessionResolverForTests, type UserWorkspaceSummary,
   type VerifiedServerSession, type WorkspaceInvitationRecord,
