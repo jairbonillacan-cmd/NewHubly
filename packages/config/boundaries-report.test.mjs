@@ -260,6 +260,21 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[0]).toContain('la ruta "/vieja-pantalla" no está registrada en KNOWN_APP_ROUTES');
     expect(violations[1]).toContain('la ruta "/vieja-pantalla" es huérfana');
     expect(violations[2]).toContain('la ruta "/terminos" es huérfana');
+
+    // Rutas dinámicas huérfanas en raíz (/[orphan], /[...slug]) no pueden burlar la detección al normalizar referencePath a ""
+    const rootDynamicViolations = findOrphanRouteViolations(
+      [
+        { path: "apps/web/src/app/[orphan]/page.tsx", content: "export default function Orphan() {}" },
+        { path: "apps/web/src/app/[...slug]/page.tsx", content: "export default function CatchAll() {}" },
+      ],
+      [{ path: "apps/web/src/app/page.tsx", content: '<a href="/hub">Hub</a>' }],
+      { repoRoot: "" },
+    );
+    expect(rootDynamicViolations).toHaveLength(4);
+    expect(rootDynamicViolations[0]).toContain('la ruta "/[orphan]" no está registrada en KNOWN_APP_ROUTES');
+    expect(rootDynamicViolations[1]).toContain('la ruta "/[orphan]" es huérfana');
+    expect(rootDynamicViolations[2]).toContain('la ruta "/[...slug]" no está registrada en KNOWN_APP_ROUTES');
+    expect(rootDynamicViolations[3]).toContain('la ruta "/[...slug]" es huérfana');
   });
 
   it("Regla 2 (Base de datos solo en servidor): prohíbe importar @hubly/db, Supabase o Drizzle en archivos con 'use client'", () => {

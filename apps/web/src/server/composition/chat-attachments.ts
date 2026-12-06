@@ -78,8 +78,13 @@ function buildQuarantineUploadUrl(
 }
 
 export function sanitizeAttachmentFileName(raw: string): string {
-  const cleaned = (raw.split(/[/\\]/).pop() ?? "").replace(/[\u0000-\u001f\u007f"<>|?*:\\]/g, "_").trim().slice(0, 120);
-  return cleaned.length > 0 && /\S/.test(cleaned) ? cleaned : "adjunto";
+  const cleaned = (raw.toWellFormed().split(/[/\\]/).pop() ?? "")
+    .replace(/[\u0000-\u001f\u007f-\u009f"<>|?*:\\]/g, "_")
+    .trim()
+    .slice(0, 120)
+    .trim()
+    .toWellFormed();
+  return cleaned.length > 0 && cleaned !== "." && cleaned !== ".." ? cleaned : "adjunto";
 }
 
 export function sniffChatAttachmentType(bytes: Uint8Array): ChatAttachmentMimeType | null {

@@ -7,6 +7,7 @@ import {
   listSignedChatMessageAttachments,
   loadVerifiedChatAttachmentBinary,
   reserveChatAttachmentUploads,
+  sanitizeAttachmentFileName,
   uploadChatAttachmentToQuarantine,
 } from "../../../../server/composition/chat-attachments";
 import { isJsonContentType, isSameOriginRequest } from "../../../../server/composition/http";
@@ -44,7 +45,7 @@ export async function GET(request: Request): Promise<Response> {
         requestHeaders,
       });
       const download = params.get("download") === "1" || params.get("download") === "true";
-      const disposition = buildSafeContentDisposition(media.fileName, !download);
+      const disposition = buildSafeContentDisposition(sanitizeAttachmentFileName(media.fileName), !download);
       return new Response(new Uint8Array(media.bytes), {
         status: 200,
         headers: {

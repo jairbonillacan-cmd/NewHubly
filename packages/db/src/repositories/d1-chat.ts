@@ -934,12 +934,13 @@ export class D1ChatAttachmentRepository {
 
   findActiveReservation(conversationId: string, messageId: string, reservationId: string): Promise<D1ChatAttachmentReservation | null> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
+      if (!canWriteRole(scope.role)) return null;
       const row = await binding.prepare(
         `SELECT ${reservationCols("r.")} FROM chat_attachment_reservations r
          JOIN chat_messages m ON m.workspace_id = r.workspace_id AND m.conversation_id = r.conversation_id AND m.id = r.message_id
          JOIN chat_conversations c ON c.workspace_id = r.workspace_id AND c.id = r.conversation_id
-         WHERE r.id = ? AND r.workspace_id = ? AND r.conversation_id = ? AND r.message_id = ? AND r.author_id = ? AND r.expires_at > ? AND m.deleted_at IS NULL AND ${visibleConvGuard("c")} LIMIT 1`,
-      ).bind(reservationId, scope.workspaceId, conversationId, messageId, scope.userId, isoNow(), scope.userId).first<D1ChatAttachmentReservation>();
+         WHERE r.id = ? AND r.workspace_id = ? AND r.conversation_id = ? AND r.message_id = ? AND r.author_id = ? AND r.expires_at > ? AND m.author_id = ? AND m.deleted_at IS NULL AND ${writableConvGuard("c")} LIMIT 1`,
+      ).bind(reservationId, scope.workspaceId, conversationId, messageId, scope.userId, isoNow(), scope.userId, scope.userId).first<D1ChatAttachmentReservation>();
       return row ? { ...row, expiresAt: toIso(row.expiresAt) } : null;
     });
   }

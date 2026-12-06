@@ -160,9 +160,12 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
     }
     if (route !== "/") {
       const referencePath = route.replace(/\/\[(?:\.\.\.)?[^\]]+\]$/, "");
-      const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const refRe = new RegExp(`["'\`][^"'\`]*${escaped}(?:["'\`/?#]|$)`);
-      const isReferenced = sources.some((src) => src.rel !== rel && refRe.test(src.content));
+      let isReferenced = false;
+      if (referencePath.length > 0) {
+        const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        const refRe = new RegExp(`["'\`][^"'\`]*${escaped}(?:["'\`/?#]|$)`);
+        isReferenced = sources.some((src) => src.rel !== rel && refRe.test(src.content));
+      }
       if (!isReferenced) {
         violations.push(
           `${rel}: la ruta "${route}" es huérfana (sin enlaces ni referencias en apps/web/src). Enlázala o elimínala con redirección permanente en next.config.ts (#69).`,

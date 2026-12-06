@@ -456,4 +456,142 @@ describe("Adjuntos de chat sobre Cloudflare D1 + R2 (StoragePort): cuarentena, P
     actAs(OUTSIDER_ID);
     expect((await GET(batchGet(editorMsgId))).status).toBe(404);
   });
+
+  it("revocar escritura tras reservar (canal archivado, par DM a viewer o autor a viewer) hace fallar PUT y commit con 404 sin tocar StoragePort", async () => {
+    const png = makePng(8, 8);
+
+    // Crear un canal archivable y un mensaje del editor en él
+    actAs(OWNER_ID);
+    const chRes = await chatPOST(chatRequest({ kind: "createChannel", workspaceId: WS_ID, slug: "temporal" }));
+    expect(chRes.status).toBe(200);
+    const archConvId = ((await chRes.json()) as { conversationId: string }).conversationId;
+
+    actAs(EDITOR_ID);
+    const archMsgRes = await chatPOST(chatRequest({
+      kind: "send", workspaceId: WS_ID, conversationId: archConvId, retryKey: crypto.randomUUID(), body: "Antes de archivar",
+    }));
+    const archMsgId = ((await archMsgRes.json()) as { message: { id: string } }).message.id;
+
+    const reserveOne = async (convId: string, msgId: string) => {
+      const res = await POST(jsonRequest({
+        op: "reserve",
+        workspaceId: WS_ID,
+        conversationId: convId,
+        messageId: msgId,
+        files: [{ fileName: "foto.png", mimeType: "image/png", byteSize: png.byteLength }],
+      }));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { reservations: Array<{ id: string; quarantinePath: string; signedUrl: string }> };
+      return body.reservations[0]!;
+    };
+
+    const archResv = await reserveOne(archConvId, archMsgId);
+    const dmResv = await reserveOne(dmConvId, dmMsgId);
+    const genResv = await reserveOne(generalConvId, editorMsgId);
+
+    const assertPutAndCommitBlocked = async (convId: string, msgId: string, resv: { id: string; quarantinePath: string; signedUrl: string }) => {
+      const finalPath = chatAttachmentObjectPath(WS_ID, convId, resv.id);
+      const putSpy = vi.spyOn(storage, "put");
+      const getSpy = vi.spyOn(storage, "get");
+      try {
+        const putRes = await PUT(new Request(`${ORIGIN}${resv.signedUrl}`, {
+          method: "PUT",
+          headers: { origin: ORIGIN, "content-type": "image/png", "content-length": String(png.byteLength) },
+          body: new Uint8Array(png),
+        }));
+        expect(putRes.status).toBe(404);
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(storage.has(resv.quarantinePath)).toBe(false);
+
+        // Incluso si el archivo ya hubiera llegado a cuarentena antes de la revocación, commit responde 404 sin descargar ni escribir en ruta final
+        await storage.put(resv.quarantinePath, png, { contentType: "image/png" });
+        putSpy.mockClear();
+        getSpy.mockClear();
+
+        const commitRes = await POST(jsonRequest({
+          op: "commit",
+          workspaceId: WS_ID,
+          conversationId: convId,
+          messageId: msgId,
+          reservationIds: [resv.id],
+        }));
+        expect(commitRes.status).toBe(404);
+        expect(getSpy).not.toHaveBeenCalled();
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(storage.has(finalPath)).toBe(false);
+      } finally {
+        putSpy.mockRestore();
+        getSpy.mockRestore();
+      }
+    };
+
+    // 1) Canal archivado
+    actAs(OWNER_ID);
+    expect((await chatPOST(chatRequest({ kind: "archiveChannel", workspaceId: WS_ID, conversationId: archConvId }))).status).toBe(200);
+    actAs(EDITOR_ID);
+    await assertPutAndCommitBlocked(archConvId, archMsgId, archResv);
+
+    // 2) Par del DM degradado a viewer
+    d1.sqlite.prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").run(WS_ID, PEER_ID);
+    await assertPutAndCommitBlocked(dmConvId, dmMsgId, dmResv);
+
+    // 3) Autor degradado a viewer
+    d1.sqlite.prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").run(WS_ID, EDITOR_ID);
+    await assertPutAndCommitBlocked(generalConvId, editorMsgId, genResv);
+  });
+
+  it("sanea nombres degenerados, controles C1 y sustitutos Unicode rotos en sanitizeAttachmentFileName y en todo el flujo reserve → PUT → commit → GET (200 OK)", async () => {
+    expect(sanitizeAttachmentFileName(".")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("..")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("foo/..")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("foo/.")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("  ..  ")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName(`.${" ".repeat(119)}x`)).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("nombre\u0085.png")).toBe("nombre_.png");
+    expect(sanitizeAttachmentFileName("ctrl\u0080\u009f.png")).toBe("ctrl__.png");
+    expect(sanitizeAttachmentFileName("malo\uD800.png")).toBe("malo\uFFFD.png");
+    expect(sanitizeAttachmentFileName(`${"a".repeat(119)}😀`)).toBe(`${"a".repeat(119)}\uFFFD`);
+
+    actAs(EDITOR_ID);
+    const png = makePng(8, 8);
+    const trickyCases: Array<{ raw: string; expected: string }> = [
+      { raw: ".", expected: "adjunto" },
+      { raw: "..", expected: "adjunto" },
+      { raw: "foo/..", expected: "adjunto" },
+      { raw: "nombre\u0085.png", expected: "nombre_.png" },
+      { raw: "malo\uD800.png", expected: "malo\uFFFD.png" },
+    ];
+
+    for (const { raw, expected } of trickyCases) {
+      const { attachment } = await uploadAndCommit({
+        msgId: editorMsgId,
+        fileName: raw,
+        mimeType: "image/png",
+        bytes: png,
+      });
+      expect(attachment.fileName).toBe(expected);
+
+      const inlineRes = await GET(new Request(`${ORIGIN}${attachment.url}`));
+      expect(inlineRes.status).toBe(200);
+      expect(inlineRes.headers.get("content-disposition")).toMatch(/^inline; filename="[^"]+"; filename\*=UTF-8''/);
+
+      const dlRes = await GET(new Request(`${ORIGIN}${attachment.downloadUrl}`));
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get("content-disposition")).toMatch(/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
+    }
+
+    // Defensa en profundidad en GET: incluso ante filas legadas o corruptas en D1, nunca responde 500
+    const { attachment: legacyAtt } = await uploadAndCommit({
+      msgId: editorMsg2Id,
+      fileName: "normal.png",
+      mimeType: "image/png",
+      bytes: png,
+    });
+    for (const dirtyName of [".", "..", "nombre\u0085.png", "malo\uD800.png"]) {
+      d1.sqlite.prepare("UPDATE chat_attachments SET file_name = ? WHERE id = ?").run(dirtyName, legacyAtt.id);
+      const res = await GET(new Request(`${ORIGIN}${legacyAtt.downloadUrl}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
+    }
+  });
 });
