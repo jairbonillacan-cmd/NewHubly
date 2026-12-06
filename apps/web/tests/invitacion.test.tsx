@@ -9,7 +9,7 @@ import { NextRequest } from "next/server";
 import { middleware } from "../src/middleware";
 import {
   acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, classifyInvitationError,
-  resolveActiveWorkspaceCookie, setSupabaseServerClientFactoryForTests,
+  resolveActiveWorkspaceCookie, setBetterAuthForTests, setSessionResolverForTests,
 } from "../src/server/composition";
 
 describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
@@ -44,13 +44,13 @@ describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
   });
 
   it("el middleware refresca la sesión en /invitacion y no la redirige a /login", async () => {
-    const getUser = vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("Expired") });
+    const getSession = vi.fn().mockResolvedValue({ response: null, headers: new Headers() });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser } }) as any);
+    setBetterAuthForTests({ api: { getSession } } as any);
     const res = await middleware(new NextRequest("http://localhost:3100/invitacion"));
-    expect(getUser).toHaveBeenCalledTimes(1);
+    expect(getSession).toHaveBeenCalledTimes(1);
     expect(res.status).toBe(200);
-    setSupabaseServerClientFactoryForTests(null);
+    setBetterAuthForTests(null);
   });
 
   it("acceptWorkspaceInvitationByToken aprovisiona el espacio personal si no existe y rechaza tokens no-string como INVALIDA (issue 293)", async () => {
@@ -76,8 +76,7 @@ describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
       })),
     };
     const fakeDb = { transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u-inv", email: "inv@agencia.es" } }, error: null }) } }) as any);
+    setSessionResolverForTests(() => ({ claims: { sub: "u-inv", role: "authenticated" }, email: "inv@agencia.es", displayName: null }));
 
     try {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -90,7 +89,7 @@ describe("Página /invitacion (#64; revisión de #86, puntos 2 y 3)", () => {
       // Token no-string devuelve INVALIDA sin lanzar TypeError antes de Zod.
       expect(await acceptWorkspaceInvitationSafely(123 as unknown as string)).toMatchObject({ ok: false, code: "INVALIDA" });
     } finally {
-      setSupabaseServerClientFactoryForTests(null);
+      setSessionResolverForTests(null);
     }
   });
 });

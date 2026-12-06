@@ -1,0 +1,62 @@
+import "server-only";
+import type { D1Database } from "@cloudflare/workers-types";
+
+export interface CloudflareWorkersEnv {
+  DB?: D1Database;
+  EMAIL?: unknown;
+  [key: string]: unknown;
+}
+
+type CloudflareWorkersModule = {
+  env?: CloudflareWorkersEnv;
+};
+
+let testD1Override: D1Database | null = null;
+let cachedWorkersModulePromise: Promise<CloudflareWorkersModule | null> | null = null;
+
+export function setD1DatabaseForTests(binding: D1Database | null): void {
+  if (process.env.NODE_ENV !== "test") {
+    throw new Error("Solo permitido en entorno de pruebas");
+  }
+  testD1Override = binding;
+}
+
+async function loadCloudflareWorkersModule(): Promise<CloudflareWorkersModule | null> {
+  if (!cachedWorkersModulePromise) {
+    const specifier = ["cloudflare", "workers"].join(":");
+    cachedWorkersModulePromise = import(/* webpackIgnore: true */ specifier)
+      .then((mod: unknown) => (mod && typeof mod === "object" ? (mod as CloudflareWorkersModule) : null))
+      .catch(() => null);
+  }
+  return cachedWorkersModulePromise;
+}
+
+/**
+ * Resuelve el objeto `env` activo de Cloudflare Workers sin provocar resolución estática en `next build` ni Node/Vitest.
+ * Lee `mod.env` en cada invocación para respetar el aislamiento por petición de `workerd`.
+ */
+export async function resolveCloudflareEnv(): Promise<CloudflareWorkersEnv | null> {
+  const mod = await loadCloudflareWorkersModule();
+  const env = mod?.env;
+  return env && typeof env === "object" ? env : null;
+}
+
+export async function getOptionalD1Database(): Promise<D1Database | null> {
+  if (process.env.NODE_ENV === "test" && testD1Override) {
+    return testD1Override;
+  }
+  const cfEnv = await resolveCloudflareEnv();
+  const binding = cfEnv?.DB;
+  if (binding && typeof binding.prepare === "function" && typeof binding.batch === "function") {
+    return binding;
+  }
+  return null;
+}
+
+export async function getD1Database(): Promise<D1Database> {
+  const binding = await getOptionalD1Database();
+  if (!binding) {
+    throw new Error("Binding de Cloudflare D1 (DB) no disponible en este entorno");
+  }
+  return binding;
+}

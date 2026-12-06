@@ -222,6 +222,8 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(findOrphanRouteViolations(routeFiles, webSourceFiles, { repoRoot })).toEqual([]);
     expect(KNOWN_APP_ROUTES.has("/hub")).toBe(true);
     expect(KNOWN_APP_ROUTES.has("/api/auth/[...all]")).toBe(true);
+    expect(KNOWN_APP_ROUTES.has("/auth/callback")).toBe(false);
+    expect(KNOWN_APP_ROUTES.has("/auth/confirm")).toBe(false);
     expect(KNOWN_APP_ROUTES.has("/hoy")).toBe(false);
 
     expect(

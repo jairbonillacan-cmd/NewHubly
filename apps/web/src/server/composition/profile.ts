@@ -1,14 +1,18 @@
 import "server-only";
 import type { PresenceStatus } from "@hubly/contracts";
-import { createSupabaseServerClient } from "./auth";
+import { D1UserPresenceRepository, TenantDb } from "@hubly/db";
+import { createSupabaseServerClient, getBetterAuth, resolveServerRequestHeaders } from "./auth";
+import { getD1Database, getOptionalD1Database } from "./d1-runtime";
+import { DISPLAY_NAME_MAX, normalizeDisplayName } from "./email-link";
 import { sanitizeWallpaperImage } from "./wallpaper-image";
 
-// Perfil de la persona (issue 135): nombre visible en los metadatos de Auth y foto en un bucket privado, una carpeta
-// por persona, igual que «Tu imagen» (ADR 0008). Siempre con la sesión de la persona: RLS decide; nunca service_role.
+export { DISPLAY_NAME_MAX, normalizeDisplayName };
+
+// Perfil de la persona (issue 135, ADR 0015): `display_name` y `user_presence` persisten en D1
+// (Better Auth + TenantDb). La foto de avatar conserva temporalmente Storage legacy hasta PR 8 (R2).
 
 export const AVATAR_BUCKET = "user-avatars";
 export const AVATAR_SIGNED_URL_SECONDS = 60 * 60;
-export const DISPLAY_NAME_MAX = 60;
 
 /** Un solo archivo por persona, en su carpeta: subir otra foto la reemplaza. */
 export const avatarObjectPath = (userId: string) => `${userId}/foto`;
@@ -22,42 +26,55 @@ export async function loadUserProfile(userId: string, displayName: string | null
   return { name: displayName, avatarUrl, presence };
 }
 
-/** Estado elegido por la persona (issue 143); sin fila guardada, o si no se puede leer, cuenta como «en línea». */
+/** Estado elegido por la persona (issue 143) en D1 vía TenantDb; sin fila guardada, o si no se puede leer, cuenta como «en línea». */
 export async function loadUserPresence(userId: string): Promise<PresenceStatus> {
   try {
-    const { data } = await (await createSupabaseServerClient()).from("user_presence").select("status").eq("user_id", userId).maybeSingle();
-    const status = (data as { status?: unknown } | null)?.status;
+    const binding = await getOptionalD1Database();
+    if (!binding) return "online";
+    const tenant = new TenantDb(binding, { userId });
+    const status = await new D1UserPresenceRepository(tenant).get(userId);
     return status === "away" || status === "dnd" ? status : "online";
   } catch {
     return "online";
   }
 }
 
+/** Guarda el estado de presencia del usuario verificado en D1 a través de `TenantDb` + `D1UserPresenceRepository`. */
 export async function saveUserPresence(userId: string, status: PresenceStatus): Promise<PresenceStatus> {
-  const { error } = await (await createSupabaseServerClient()).from("user_presence")
-    .upsert({ user_id: userId, status, updated_at: new Date().toISOString() }, { onConflict: "user_id" });
-  if (error) throw new Error("No se pudo cambiar tu estado.");
-  return status;
+  if (status !== "online" && status !== "away" && status !== "dnd") {
+    throw new Error("Estado inválido.");
+  }
+  try {
+    const binding = await getD1Database();
+    const tenant = new TenantDb(binding, { userId });
+    return await new D1UserPresenceRepository(tenant).upsert(status);
+  } catch {
+    throw new Error("No se pudo cambiar tu estado.");
+  }
 }
 
-/** Limpia caracteres de control/bidi/invisibles y espacios repetidos, corta al máximo y rechaza vacíos. */
-export function normalizeDisplayName(input: string): string | null {
-  const sanitized = input
-    .replace(/\s+/g, " ")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, DISPLAY_NAME_MAX);
-  return sanitized || null;
-}
-
-export async function saveUserDisplayName(input: string): Promise<string> {
+/** Actualiza `user.display_name` en D1 a través de Better Auth `updateUser` usando la sesión verificada. */
+export async function saveUserDisplayName(input: string, requestHeaders?: Headers): Promise<string> {
   const name = normalizeDisplayName(input);
   if (!name) throw new Error("Escribe tu nombre.");
-  const { error } = await (await createSupabaseServerClient()).auth.updateUser({ data: { display_name: name } });
-  if (error) throw new Error("No se pudo guardar tu nombre. Inténtalo de nuevo.");
-  return name;
+  try {
+    const auth = await getBetterAuth();
+    const hdrs = await resolveServerRequestHeaders(requestHeaders);
+    const result = await auth.api.updateUser({
+      headers: hdrs,
+      body: { displayName: name },
+    });
+    if (!result?.status) {
+      throw new Error("No se pudo guardar tu nombre. Inténtalo de nuevo.");
+    }
+    return name;
+  } catch (err) {
+    if (err instanceof Error && err.message === "Escribe tu nombre.") throw err;
+    throw new Error("No se pudo guardar tu nombre. Inténtalo de nuevo.");
+  }
 }
+
+// Legacy temporal solo para Storage; los métodos de avatar migran a R2 en PR 8.
 
 /** Valida, limpia los metadatos y sube la foto; devuelve una URL firmada de una hora. */
 export async function uploadUserAvatar(userId: string, input: Uint8Array): Promise<string> {

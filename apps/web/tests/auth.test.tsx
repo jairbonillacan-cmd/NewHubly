@@ -1,21 +1,40 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { resolve } from "node:path";
 import { NextRequest } from "next/server";
-import manifest from "../src/app/manifest";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
-import { signInWithMagicLinkAction, signInWithPasswordAction, signUpWithPasswordAction } from "../src/actions/auth";
+import { signInWithMagicLinkAction, signInWithPasswordAction, signOutAction, signUpWithPasswordAction } from "../src/actions/auth";
 import { LoginScreen } from "../src/app/(public)/login/page";
+import { GET as authGet, POST as authPost } from "../src/app/api/auth/[...all]/route";
+import manifest from "../src/app/manifest";
 import { middleware } from "../src/middleware";
 import {
-  GENERIC_MAGIC_LINK_MESSAGE, createHttpOnlyCookieMethods, enforceHttpOnlyCookieOptions, getVerifiedServerSession,
-  resolveSiteUrl, resolveSupabaseConfig, setSupabaseServerClientFactoryForTests, setWorkspaceDbForTests,
+  GENERIC_MAGIC_LINK_MESSAGE,
+  cookieHeaderFromSetCookies,
+  createHttpOnlyCookieMethods,
+  createInMemoryEmailAdapterForTests,
+  enforceHttpOnlyCookieOptions,
+  getVerifiedServerClaims,
+  getVerifiedServerSession,
+  resolveActiveWorkspaceCookie,
+  resolveBetterAuthSecret,
+  resolveEmailPort,
+  resolveSiteUrl,
+  resolveSupabaseConfig,
+  SessionExpiredError,
+  setActiveWorkspaceCookieForTests,
+  setBetterAuthForTests,
+  setD1DatabaseForTests,
+  setEmailPortForTests,
+  setSessionResolverForTests,
+  setSupabaseServerClientFactoryForTests,
+  setWorkspaceDbForTests,
 } from "../src/server/composition";
-import { SessionExpiredError, getVerifiedServerClaims } from "../src/server/composition/auth";
+import { createTestD1Database, type TestD1Handle } from "./helpers/test-d1";
 
 type LoginNode = React.ReactElement<Record<string, unknown>>;
 
@@ -63,21 +82,48 @@ function loginHarness() {
   return { focus, render };
 }
 
-describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Server Actions seguras (#46)", () => {
-  afterEach(() => { setSupabaseServerClientFactoryForTests(null); setWorkspaceDbForTests(undefined); });
+function extractFirstUrl(text: string): string {
+  const match = /https?:\/\/[^\s"'<>]+/.exec(text);
+  if (!match?.[0]) throw new Error(`No se encontró URL en el correo:\n${text}`);
+  return match[0];
+}
 
-  it("fuerza httpOnly/sameSite lax/path /, valida config y bloquea ganchos de prueba fuera de NODE_ENV=test", () => {
+describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware y Server Actions seguras (issue 327)", () => {
+  let d1: TestD1Handle | null = null;
+
+  afterEach(() => {
+    setBetterAuthForTests(null);
+    setSessionResolverForTests(null);
+    setEmailPortForTests(null);
+    setD1DatabaseForTests(null);
+    setSupabaseServerClientFactoryForTests(null);
+    setWorkspaceDbForTests(undefined);
+    d1?.close();
+    d1 = null;
+  });
+
+  it("fuerza httpOnly/sameSite lax/path /, valida config y secretos en producción y bloquea ganchos de prueba fuera de NODE_ENV=test", () => {
     expect(enforceHttpOnlyCookieOptions({ httpOnly: false, sameSite: "none", path: "/custom" })).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" });
     const recorded: Array<{ name: string; value: string; options: unknown }> = [];
     const adapter = createHttpOnlyCookieMethods({ getAll: () => [], set: (name, value, options) => recorded.push({ name, value, options }) });
-    adapter.setAll([{ name: "sb-access-token", value: "tok", options: { httpOnly: false } }]);
+    adapter.setAll([{ name: "better-auth.session_token", value: "tok", options: { httpOnly: false } }]);
     expect(recorded[0]?.options).toMatchObject({ httpOnly: true, sameSite: "lax", path: "/" });
+
+    expect(() => resolveBetterAuthSecret({ NODE_ENV: "production" })).toThrow("BETTER_AUTH_SECRET no configurado");
+    expect(() => resolveBetterAuthSecret({ NODE_ENV: "production", BETTER_AUTH_SECRET: "corto" })).toThrow("al menos 32 caracteres");
+    expect(resolveBetterAuthSecret({ NODE_ENV: "test" }).length).toBeGreaterThanOrEqual(32);
+
     expect(() => resolveSupabaseConfig({ NODE_ENV: "production" })).toThrow("Configuración de Supabase incompleta");
     expect(() => resolveSiteUrl({ NODE_ENV: "production" })).toThrow("URL del sitio no configurada");
-    expect(resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.es/" })).toBe("https://hubly.es");
+    expect(resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx/" })).toBe("https://hubly.mx");
 
     vi.stubEnv("NODE_ENV", "production");
     try {
+      expect(() => setBetterAuthForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => setSessionResolverForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => setD1DatabaseForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => setEmailPortForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => createInMemoryEmailAdapterForTests()).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setSupabaseServerClientFactoryForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setWorkspaceDbForTests(undefined)).toThrow("Solo permitido en entorno de pruebas");
     } finally {
@@ -85,33 +131,41 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     }
   });
 
-  it("getVerifiedServerClaims valida con getClaims, sin getUser, y rechaza tokens sin sujeto, anónimos o con error (issue 312)", async () => {
-    const getUser = vi.fn();
-    const getClaims = vi.fn();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser, getClaims } }) as any);
-    getClaims.mockResolvedValueOnce({ data: { claims: { sub: "user-a", role: "authenticated" } }, error: null });
-    await expect(getVerifiedServerClaims()).resolves.toEqual({ claims: { sub: "user-a", role: "authenticated" } });
-    for (const result of [
-      { data: null, error: new Error("firma inválida") },
-      { data: { claims: { role: "authenticated" } }, error: null },
-      { data: { claims: { sub: "", role: "authenticated" } }, error: null },
-      { data: { claims: { sub: "user-a", role: "anon" } }, error: null },
-    ]) {
-      getClaims.mockResolvedValueOnce(result);
-      await expect(getVerifiedServerClaims()).rejects.toThrow("Sesión caducada");
-    }
-    // Un JWT manipulado hace que getClaims lance errores que no son AuthError: deben ser 401, no 500.
-    for (const thrown of [new Error("Invalid alg claim"), new SyntaxError("payload")]) {
-      getClaims.mockRejectedValueOnce(thrown);
-      await expect(getVerifiedServerClaims()).rejects.toBeInstanceOf(SessionExpiredError);
-    }
-    expect(getUser).not.toHaveBeenCalled();
+  it("resolveEmailPort falla cerrado en producción ante memoria o credenciales faltantes", async () => {
+    await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "memory" })).rejects.toThrow("solo está permitido en desarrollo o pruebas");
+    await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "resend" })).rejects.toThrow("Falta resendApiKey");
+    await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "cloudflare" })).rejects.toThrow("Falta cloudflareBinding");
+  });
+
+  it("getVerifiedServerClaims y getVerifiedServerSession validan la sesión real en Better Auth y rechazan cookies ausentes, manipuladas o revocadas", async () => {
+    d1 = createTestD1Database();
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setD1DatabaseForTests(d1.binding);
+    setEmailPortForTests(emailAdapter);
+
+    // Sin cookie ni sesión válida → SessionExpiredError
+    await expect(getVerifiedServerSession(new Headers())).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getVerifiedServerClaims(new Headers())).rejects.toThrow("Sesión caducada");
+    await expect(getVerifiedServerClaims(new Headers({ cookie: "better-auth.session_token=manipulada.invalida" }))).rejects.toBeInstanceOf(SessionExpiredError);
+
+    // Registro + verificación real → sesión válida
+    await signUpWithPasswordAction({ email: "ana@agencia.es", password: "password123" });
+    const verifyRes = await authGet(new Request(extractFirstUrl(emailAdapter.sent[0]!.text)));
+    const cookieHeader = cookieHeaderFromSetCookies(verifyRes.headers);
+    const verifiedSession = await getVerifiedServerSession(new Headers({ cookie: cookieHeader }));
+    expect(verifiedSession.claims.role).toBe("authenticated");
+    expect(verifiedSession.claims.sub).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+    expect(verifiedSession.email).toBe("ana@agencia.es");
+    expect(await getVerifiedServerClaims(new Headers({ cookie: cookieHeader }))).toEqual({ claims: verifiedSession.claims });
+
+    // Revocar sesión en D1 → rechaza inmediatamente
+    d1.sqlite.prepare("DELETE FROM session").run();
+    await expect(getVerifiedServerSession(new Headers({ cookie: cookieHeader }))).rejects.toBeInstanceOf(SessionExpiredError);
+    await expect(getVerifiedServerClaims(new Headers({ cookie: cookieHeader }))).rejects.toBeInstanceOf(SessionExpiredError);
   });
 
   it("Server Actions exigen sesión verificada ('Sesión caducada') y bloquean acceso cruzado al espacio o datos de otro usuario", async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("No session") }) } }) as any);
+    setSessionResolverForTests(() => null);
     await expect(getVerifiedServerSession()).rejects.toThrow("Sesión caducada");
     // Sin sesión, las acciones redirigen a /login: en producción un error lanzado no llega legible al cliente (#92).
     await expect(listNotesAction()).rejects.toEqual(expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;[a-z]+;\/login;/) }));
@@ -146,8 +200,11 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "user-a", email: "a@agencia.es" } }, error: null }) } }) as any);
+    setSessionResolverForTests(() => ({
+      claims: { sub: "user-a", role: "authenticated" },
+      email: "a@agencia.es",
+      displayName: null,
+    }));
 
     members.length = 0;
     const noteWhereParams: string[] = [];
@@ -165,61 +222,77 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     expect(todosB[0]?.isDone).toBe(false);
   });
 
-  it("middleware omite getUser en rutas públicas estáticas, refresca sesión con cookies httpOnly y redirige /hub -> /login si no hay sesión", async () => {
-    const getUserSpy = vi.fn();
+  it("middleware omite sesión en rutas públicas y /api/auth, rechaza cookies falsas, redirige /hub -> /login y conserva cookies HttpOnly renovadas", async () => {
+    const getSessionSpy = vi.fn();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: getUserSpy } }) as any);
-    const publicRes = await middleware(new NextRequest("http://localhost:3100/privacidad"));
-    expect(publicRes.status).toBe(200);
-    expect(getUserSpy).not.toHaveBeenCalled();
+    setBetterAuthForTests({ api: { getSession: getSessionSpy } } as any);
+    expect((await middleware(new NextRequest("http://localhost:3100/privacidad"))).status).toBe(200);
+    expect((await middleware(new NextRequest("http://localhost:3100/api/auth/get-session"))).status).toBe(200);
+    expect(getSessionSpy).not.toHaveBeenCalled();
 
-    setSupabaseServerClientFactoryForTests((cookieMethods) => ({
-      auth: {
-        getUser: vi.fn().mockImplementation(async () => {
-          cookieMethods?.setAll([{ name: "sb-refresh-token", value: "renovado", options: { httpOnly: false } }]);
-          return { data: { user: null }, error: new Error("Expired") };
-        }),
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
+    // Sesión caducada/inexistente → /hub redirige a /login; Server Action (next-action) no se redirige.
+    getSessionSpy.mockResolvedValue({ response: null, headers: new Headers() });
     const unauthRes = await middleware(new NextRequest("http://localhost:3100/hub"));
     expect(unauthRes.status).toBe(307);
     expect(unauthRes.headers.get("location")).toBe("http://localhost:3100/login");
-    // Una Server Action sin sesión no se redirige en el middleware: la acción misma redirige con NEXT_REDIRECT (#92).
+
     const actionRes = await middleware(new NextRequest("http://localhost:3100/hub", { method: "POST", headers: { "next-action": "abc123" } }));
     expect(actionRes.status).toBe(200);
     expect(actionRes.headers.get("location")).toBeNull();
 
-    setSupabaseServerClientFactoryForTests((cookieMethods) => ({
-      auth: {
-        getUser: vi.fn().mockImplementation(async () => {
-          cookieMethods?.setAll([{ name: "sb-access-token", value: "nuevo-jwt", options: { httpOnly: false } }]);
-          return { data: { user: { id: "u-1", email: "ana@agencia.es" } }, error: null };
-        }),
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
+    // Sesión válida con cookie renovada → fuerza httpOnly y pasa /hub.
+    const refreshedHeaders = new Headers({
+      "set-cookie": "better-auth.session_token=renovado; Path=/; SameSite=Lax",
+    });
+    getSessionSpy.mockResolvedValue({
+      response: { user: { id: "u-1", email: "ana@agencia.es" }, session: { id: "s-1" } },
+      headers: refreshedHeaders,
+    });
     const authRes = await middleware(new NextRequest("http://localhost:3100/hub"));
     expect(authRes.status).toBe(200);
-    expect(authRes.cookies.get("sb-access-token")?.httpOnly).toBe(true);
+    expect(authRes.cookies.get("better-auth.session_token")?.value).toBe("renovado");
+    expect(authRes.cookies.get("better-auth.session_token")?.httpOnly).toBe(true);
+
+    // Con Better Auth real en D1: cookie falsificada se rechaza y cookie legítima pasa.
+    setBetterAuthForTests(null);
+    d1 = createTestD1Database();
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setD1DatabaseForTests(d1.binding);
+    setEmailPortForTests(emailAdapter);
+    const forgedRes = await middleware(new NextRequest("http://localhost:3100/hub", {
+      headers: { cookie: "better-auth.session_token=falsa.firma" },
+    }));
+    expect(forgedRes.status).toBe(307);
+    expect(forgedRes.headers.get("location")).toBe("http://localhost:3100/login");
+
+    await signUpWithPasswordAction({ email: "mw@agencia.es", password: "password123" });
+    const verified = await authGet(new Request(extractFirstUrl(emailAdapter.sent[0]!.text)));
+    const validCookie = cookieHeaderFromSetCookies(verified.headers);
+    const realAuthRes = await middleware(new NextRequest("http://localhost:3100/hub", {
+      headers: { cookie: validCookie },
+    }));
+    expect(realAuthRes.status).toBe(200);
   });
 
-  it("middleware lleva /login a /hub con sesión válida y conserva las cookies renovadas", async () => {
-    setSupabaseServerClientFactoryForTests((cookieMethods) => ({
-      auth: {
-        getUser: vi.fn().mockImplementation(async () => {
-          cookieMethods?.setAll([{ name: "sb-access-token", value: "nuevo-jwt", options: { httpOnly: false } }]);
-          return { data: { user: { id: "u-1", email: "ana@agencia.es" } }, error: null };
+  it("middleware lleva /login y /registro a /hub con sesión válida y conserva las cookies renovadas", async () => {
+    const refreshedHeaders = new Headers({
+      "set-cookie": "better-auth.session_token=nuevo-token; Path=/; SameSite=Lax",
+    });
+    setBetterAuthForTests({
+      api: {
+        getSession: vi.fn().mockResolvedValue({
+          response: { user: { id: "u-1", email: "ana@agencia.es" }, session: { id: "s-1" } },
+          headers: refreshedHeaders,
         }),
       },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
-    for (const url of ["http://localhost:3100/login", "http://localhost:3100/login?modo=registro"]) {
+    } as any);
+    for (const url of ["http://localhost:3100/login", "http://localhost:3100/login?modo=registro", "http://localhost:3100/registro"]) {
       const res = await middleware(new NextRequest(url));
       expect(res.status).toBe(307);
       expect(res.headers.get("location")).toBe("http://localhost:3100/hub");
-      expect(res.cookies.get("sb-access-token")?.value).toBe("nuevo-jwt");
-      expect(res.cookies.get("sb-access-token")?.httpOnly).toBe(true);
+      expect(res.cookies.get("better-auth.session_token")?.value).toBe("nuevo-token");
+      expect(res.cookies.get("better-auth.session_token")?.httpOnly).toBe(true);
     }
     // Las Server Actions del formulario de /login no se redirigen: el cliente decide a dónde ir.
     const actionRes = await middleware(new NextRequest("http://localhost:3100/login", { method: "POST", headers: { "next-action": "abc123" } }));
@@ -227,19 +300,24 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     expect(actionRes.headers.get("location")).toBeNull();
 
     // Sin sesión, /login muestra el formulario.
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("No session") }) } }) as any);
+    setSessionResolverForTests(() => null);
     const anonRes = await middleware(new NextRequest("http://localhost:3100/login"));
     expect(anonRes.status).toBe(200);
     expect(anonRes.headers.get("location")).toBeNull();
   });
 
-  it("acciones de auth ocultan errores de enumeración, pasan emailRedirectTo a /auth/callback y crean espacio al primer inicio", async () => {
+  it("acciones de auth con Better Auth real en D1 ocultan enumeración, envían verificación y magic link por EmailPort y crean espacio al primer inicio", async () => {
+    d1 = createTestD1Database();
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setD1DatabaseForTests(d1.binding);
+    setEmailPortForTests(emailAdapter);
+
     const members: Array<{ workspaceId: string; userId: string; role: string }> = [];
+    let activeUserId = "";
     const tx = {
       execute: vi.fn().mockImplementation(async () => {
         if (members.length === 0 && tx.execute.mock.calls.length >= 5) {
-          members.push({ workspaceId: "ws-primer-inicio", userId: "u-login", role: "owner" });
+          members.push({ workspaceId: "ws-primer-inicio", userId: activeUserId, role: "owner" });
           return [{ id: "ws-primer-inicio" }];
         }
         return [];
@@ -249,34 +327,55 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
 
-    const signInWithPassword = vi
-      .fn()
-      .mockResolvedValueOnce({ data: { user: null }, error: new Error("Invalid login credentials") })
-      .mockResolvedValue({ data: { user: { id: "u-login", email: "ana@agencia.es" } }, error: null });
-    const signUp = vi
-      .fn()
-      .mockResolvedValueOnce({ data: { user: null }, error: new Error("User already registered") })
-      .mockResolvedValue({ data: { user: { id: "u-login", email: "ana@agencia.es" }, session: { access_token: "ok" } }, error: null });
-    const signInWithOtp = vi.fn().mockResolvedValue({ data: {}, error: new Error("User not found") });
-
-    setSupabaseServerClientFactoryForTests(() => ({
-      auth: {
-        getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u-login", email: "ana@agencia.es" } }, error: null }),
-        signInWithPassword,
-        signUp,
-        signInWithOtp,
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
-
-    // Los fallos de autenticación se devuelven con un mensaje genérico, para que lleguen al cliente en producción (#92).
-    expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" })).toEqual({ ok: false, message: "No se pudo iniciar sesión" });
-    expect(await signUpWithPasswordAction({ email: "ana@agencia.es", password: "password123" })).toEqual({ ok: false, message: "No se pudo iniciar sesión" });
+    // Validación Zod + usuario inexistente (mensaje genérico)
     expect(await signInWithPasswordAction({ email: "no-es-correo", password: "password123" })).toEqual({ ok: false, message: "Correo electrónico inválido" });
-    expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" })).toEqual({ ok: true, workspaceId: "ws-primer-inicio", userId: "u-login" });
-    expect(await signUpWithPasswordAction({ email: "ana@agencia.es", password: "password123", workspaceName: "Agencia Ana" })).toEqual({ ok: true, workspaceId: "ws-primer-inicio", requiresEmailConfirmation: false });
+    expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" })).toEqual({ ok: false, message: "No se pudo iniciar sesión" });
+
+    // Registro envía correo de verificación; duplicado devuelve exactamente la misma respuesta sin enumeración.
+    expect(await signUpWithPasswordAction({ email: "ana@agencia.es", password: "password123", workspaceName: "Agencia Ana" }))
+      .toEqual({ ok: true, workspaceId: null, requiresEmailConfirmation: true });
+    expect(emailAdapter.sent).toHaveLength(1);
+    expect(await signUpWithPasswordAction({ email: "ana@agencia.es", password: "otra-password" }))
+      .toEqual({ ok: true, workspaceId: null, requiresEmailConfirmation: true });
+
+    // Antes de verificar el correo, iniciar sesión falla con el mismo mensaje genérico.
+    expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" }))
+      .toEqual({ ok: false, message: "No se pudo iniciar sesión" });
+
+    // Confirmar correo vía /api/auth/verify-email
+    const verifyRes = await authGet(new Request(extractFirstUrl(emailAdapter.sent[0]!.text)));
+    expect(verifyRes.status).toBe(302);
+    const verifiedSession = await getVerifiedServerSession(new Headers({ cookie: cookieHeaderFromSetCookies(verifyRes.headers) }));
+    activeUserId = verifiedSession.claims.sub;
+
+    // Contraseña incorrecta → mensaje genérico; contraseña correcta → entra y crea espacio personal.
+    expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "incorrecta" }))
+      .toEqual({ ok: false, message: "No se pudo iniciar sesión" });
+    const signedIn = await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" });
+    expect(signedIn).toEqual({ ok: true, workspaceId: "ws-primer-inicio", userId: activeUserId });
+
+    // Magic link responde siempre con mensaje genérico y envía correo con enlace a /api/auth/magic-link/verify.
+    emailAdapter.clear();
     expect(await signInWithMagicLinkAction({ email: "ana@agencia.es" })).toEqual({ ok: true, message: GENERIC_MAGIC_LINK_MESSAGE });
-    expect(signInWithOtp).toHaveBeenCalledWith({ email: "ana@agencia.es", options: { emailRedirectTo: "http://127.0.0.1:3100/auth/callback" } });
+    expect(emailAdapter.sent).toHaveLength(1);
+    expect(extractFirstUrl(emailAdapter.sent[0]!.text)).toContain("/api/auth/magic-link/verify?token=");
+
+    // signOut real vía /api/auth/sign-out borra la sesión en D1, expira la cookie y caduca getVerifiedServerSession.
+    const verifyCookie = cookieHeaderFromSetCookies(verifyRes.headers);
+    const signOutRes = await authPost(new Request("http://127.0.0.1:3100/api/auth/sign-out", {
+      method: "POST",
+      headers: { cookie: verifyCookie, origin: "http://127.0.0.1:3100", "content-type": "application/json" },
+      body: "{}",
+    }));
+    expect(signOutRes.status).toBe(200);
+    expect(signOutRes.headers.get("cache-control")).toBe("no-store");
+    expect(signOutRes.headers.get("set-cookie") ?? "").toContain("Max-Age=0");
+    await expect(getVerifiedServerSession(new Headers({ cookie: verifyCookie }))).rejects.toBeInstanceOf(SessionExpiredError);
+
+    // signOutAction limpia cookie de espacio activo.
+    setActiveWorkspaceCookieForTests("ws-primer-inicio");
+    expect(await signOutAction()).toEqual({ ok: true });
+    expect(await resolveActiveWorkspaceCookie()).toBeNull();
   });
 
   it("renderiza /login con campos etiquetados y acciones de HeroUI, sin pestañas", () => {
@@ -318,14 +417,17 @@ describe("Autenticación con Supabase Auth, cookies httpOnly, middleware y Serve
   });
 
   it("pasa por los cinco estados, muestra el error recibido y enfoca el h1 al cambiar", async () => {
-    setSupabaseServerClientFactoryForTests(() => ({
-      auth: {
-        signInWithPassword: vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("Invalid login credentials") }),
-        signInWithOtp: vi.fn().mockResolvedValue({ data: {}, error: null }),
-        signUp: vi.fn().mockResolvedValue({ data: { user: { id: "u-nuevo" }, session: null }, error: null }),
+    setBetterAuthForTests({
+      api: {
+        signInEmail: vi.fn().mockRejectedValue(new Error("Invalid credentials")),
+        signInMagicLink: vi.fn().mockResolvedValue({ status: true }),
+        signUpEmail: vi.fn().mockResolvedValue({
+          headers: new Headers(),
+          response: { user: { id: "u-nuevo" }, token: null },
+        }),
       },
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
+    } as any);
     vi.stubGlobal("window", { setInterval: vi.fn(), clearInterval: vi.fn() });
     try {
       const { render, focus } = loginHarness();

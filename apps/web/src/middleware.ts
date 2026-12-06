@@ -1,40 +1,33 @@
-import type { CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
-import { createSupabaseServerClient, enforceHttpOnlyCookieOptions, HUBLY_WORKSPACE_COOKIE } from "./server/composition/auth";
+import { enforceHttpOnlyCookieOptions, HUBLY_WORKSPACE_COOKIE, verifyMiddlewareSession } from "./server/composition/auth";
 import { cleanLegacyUrl, isAuthPath, isWorkspacePath } from "./server/composition/clean-urls";
 
 export async function updateSession(request: NextRequest) {
   const path = request.nextUrl.pathname;
-  // /invitacion lee la sesión en el servidor: hay que refrescarla aquí, porque un componente de servidor no puede escribir cookies.
-  if (!isWorkspacePath(path) && !isAuthPath(path) && !path.startsWith("/auth") && !path.startsWith("/invitacion")) {
+  // /invitacion lee la sesión en el servidor: se verifica/refresca aquí porque un RSC no escribe cookies.
+  if (!isWorkspacePath(path) && !isAuthPath(path) && !path.startsWith("/invitacion")) {
     return NextResponse.next({ request });
   }
+  const { signedIn, cookiesToSet } = await verifyMiddlewareSession(request.headers);
   let response = NextResponse.next({ request });
-  const supabase = await createSupabaseServerClient({
-    getAll: () => request.cookies.getAll(),
-    setAll: (cookiesToSet: Array<{ name: string; value: string; options?: CookieOptions }>) => {
-      for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
-      response = NextResponse.next({ request });
-      for (const { name, value, options } of cookiesToSet) {
-        response.cookies.set(name, value, enforceHttpOnlyCookieOptions(options));
-      }
-    },
-  });
-  const { data, error } = await supabase.auth.getUser();
-  const signedIn = !error && Boolean(data?.user?.id);
-  // Una redirección debe llevarse las cookies renovadas por getUser(): si se perdieran, el refresh token ya rotado
-  // dejaría la sesión inservible.
+  if (cookiesToSet.length > 0) {
+    for (const { name, value } of cookiesToSet) request.cookies.set(name, value);
+    response = NextResponse.next({ request });
+    for (const { name, value, options } of cookiesToSet) {
+      response.cookies.set(name, value, enforceHttpOnlyCookieOptions(options));
+    }
+  }
+  // Una redirección conserva las cookies renovadas por Better Auth para no invalidar la sesión.
   const redirectTo = (target: URL) => {
     const redirect = NextResponse.redirect(target);
     for (const cookie of response.cookies.getAll()) redirect.cookies.set(cookie);
     return redirect;
   };
-  // Una Server Action (POST con cabecera «next-action») no se redirige aquí: el cliente recibiría el HTML de /login como
-  // respuesta inesperada. Se deja pasar y la propia acción redirige a /login con una respuesta que Next entiende (#92).
+  // Una Server Action (POST con cabecera «next-action») no se redirige aquí: la acción redirige con NEXT_REDIRECT (#92).
   const isServerAction = request.method === "POST" && request.headers.has("next-action");
   if (isServerAction) return response;
   if (isWorkspacePath(path) && !signedIn) return redirectTo(new URL("/login", request.url));
-  // Con sesión válida, /login y /registro (p. ej. «Entrar» desde la landing) llevan directo al Hub (#198).
+  // Con sesión válida, /login y /registro llevan directo al Hub (#198).
   if (isAuthPath(path) && signedIn) return redirectTo(new URL("/hub", request.url));
   const clean = cleanLegacyUrl(request.nextUrl);
   if (clean) {

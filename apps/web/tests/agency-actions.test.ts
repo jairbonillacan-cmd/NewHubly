@@ -5,7 +5,7 @@ import {
   createAgencyWorkspaceAction, createNoteAction, createTodoAction, exportWorkspaceAction, inviteWorkspaceMemberAction, listNotesAction,
   loadWorkspaceDashboardAction, removeOrLeaveWorkspaceMemberAction, revokeWorkspaceInvitationAction, saveNoteAction, selectActiveWorkspaceAction,
 } from "../src/actions";
-import { ensureAuthenticatedWorkspace, issueWorkspaceInvitation, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setSupabaseServerClientFactoryForTests } from "../src/server/composition";
+import { ensureAuthenticatedWorkspace, issueWorkspaceInvitation, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setSessionResolverForTests } from "../src/server/composition";
 import { seedAuthUserForTests } from "../src/server/composition/testing";
 
 describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visibilidad (#63)", { timeout: 30000 }, () => {
@@ -13,11 +13,10 @@ describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visib
   const owner = { id: crypto.randomUUID(), email: `owner-${runId}@hubly.local` }, admin = { id: crypto.randomUUID(), email: `admin-${runId}@hubly.local` };
   const editor = { id: crypto.randomUUID(), email: `editor-${runId}@hubly.local` }, viewer = { id: crypto.randomUUID(), email: `viewer-${runId}@hubly.local` }, outsider = { id: crypto.randomUUID(), email: `outsider-${runId}@hubly.local` };
   const actAs = (user: { id: string; email: string } | null) =>
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue(user ? { data: { user }, error: null } : { data: { user: null }, error: new Error("No session") }) } }) as any);
+    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, displayName: null }) : () => null);
 
   beforeAll(async () => { for (const u of [owner, admin, editor, viewer, outsider]) await seedAuthUserForTests(u.id, u.email, true); });
-  afterEach(() => { setSupabaseServerClientFactoryForTests(null); });
+  afterEach(() => { setSessionResolverForTests(null); });
 
   it("1. Crea agencia, selecciona espacio activo con cookie httpOnly hubly_ws y cae a personal si la cookie no es miembro", async () => {
     actAs(owner);
