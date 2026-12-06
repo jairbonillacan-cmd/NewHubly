@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createNoteAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
+import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createNoteAction, createTodoAction, exportWorkspaceAction, listNotesAction, loadMoreNotesAction, loadWorkspaceDashboardAction, saveNoteAction, toggleTodoAction } from "../src/actions";
 import { signInWithMagicLinkAction, signInWithPasswordAction, signOutAction, signUpWithPasswordAction } from "../src/actions/auth";
 import { LoginScreen } from "../src/app/(public)/login/LoginScreen";
 import { GET as authGet, POST as authPost } from "../src/app/api/auth/[...all]/route";
@@ -335,6 +335,22 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     await expect(toggleTodoAction("bad\nid", wsUserA)).rejects.toThrow(/Identificador inválido/);
     const todoBRow = d1.sqlite.prepare("SELECT is_done FROM todos WHERE id = ?").get(todoB.id) as { is_done: number } | undefined;
     expect(todoBRow?.is_done).toBe(0);
+
+    // Paginación de notas desde dashboard (>100 notas): señala hasMoreNotes y permite cargar páginas siguientes (NV-7)
+    const insertNote = d1.sqlite.prepare(
+      "INSERT INTO notes (id, workspace_id, created_by, visibility, title, content, is_pinned, is_archived, version, created_at, updated_at) VALUES (?, ?, ?, 'private', ?, '', 0, 0, 1, ?, ?)",
+    );
+    for (let i = 0; i < 103; i += 1) {
+      const ts = new Date(Date.UTC(2026, 10, 1, 0, 0, i)).toISOString();
+      insertNote.run(`bulk-note-${i}`, wsUserA, userA, `Nota ${i}`, ts, ts);
+    }
+    const dash = await loadWorkspaceDashboardAction(wsUserA);
+    expect(dash.notes).toHaveLength(100);
+    expect(dash.hasMoreNotes).toBe(true);
+    const nextPage = await loadMoreNotesAction(dash.notes.length, wsUserA);
+    expect(nextPage.notes).toHaveLength(5); // 103 bulk + 2 previas (105 en total - 100)
+    expect(nextPage.hasMore).toBe(false);
+    expect(new Set([...dash.notes, ...nextPage.notes].map((n) => n.id)).size).toBe(105);
   });
 
   it("middleware omite sesión en rutas públicas y /api/auth, rechaza cookies falsas, redirige /hub -> /login y conserva cookies HttpOnly renovadas", async () => {

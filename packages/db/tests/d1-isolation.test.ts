@@ -321,5 +321,30 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     const tPage3 = await todoOwner.findByWorkspace(agencyId, U_OWNER, { limit: 2, offset: 4 });
     expect([tPage1.length, tPage2.length, tPage3.length]).toEqual([2, 2, 1]);
     expect(new Set([...tPage1, ...tPage2, ...tPage3].map((t) => t.id)).size).toBe(5);
+
+    // En SQLite los NULL ordenan primero en ASC: 205 tareas sin fecha jamás deben desplazar a las vencidas/de Hoy
+    const noDateStatements = [];
+    for (let i = 1; i <= 205; i += 1) {
+      noDateStatements.push(
+        testEnv.DB.prepare(
+          "INSERT INTO todos (id, workspace_id, created_by, visibility, title, detail, due_date, priority, is_done, created_at, updated_at) VALUES (?, ?, ?, 'private', ?, '', NULL, 'low', 0, ?, ?)",
+        ).bind(`todo-nodate-${i}`, agencyId, U_OWNER, `Sin fecha ${i}`, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"),
+      );
+    }
+    await testEnv.DB.batch(noDateStatements);
+    await todoOwner.save({
+      id: "todo-overdue-priority", workspaceId: agencyId, createdBy: U_OWNER, noteId: null, title: "Vencida crítica", detail: "",
+      dueDate: "2026-12-04", priority: "high", visibility: "private", isDone: false, doneAt: null, createdAt: nowTs, updatedAt: nowTs,
+    });
+    const defaultTodoPage = await todoOwner.findByWorkspace(agencyId, U_OWNER);
+    expect(defaultTodoPage).toHaveLength(200);
+    expect(defaultTodoPage[0]?.id).toBe("todo-overdue-priority");
+
+    // Filtrado por vista en SQL antes del LIMIT
+    const dueByToday = await todoOwner.findByWorkspace(agencyId, U_OWNER, { isDone: false, dueDateLte: "2026-12-06", limit: 10 });
+    expect(dueByToday.map((t) => t.id)).toEqual(["todo-overdue-priority"]);
+    const noDatePage = await todoOwner.findByWorkspace(agencyId, U_OWNER, { isDone: false, hasDueDate: false, limit: 10 });
+    expect(noDatePage).toHaveLength(10);
+    expect(noDatePage.every((t) => t.dueDate === null)).toBe(true);
   });
 });

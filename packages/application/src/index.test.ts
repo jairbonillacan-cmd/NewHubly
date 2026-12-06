@@ -221,7 +221,57 @@ describe('Paginación acotada y exportación por lotes (NV-7)', () => {
     const exported = await exportWorkspaceData(noteRepo, todoRepo, testClock, ctxOwn);
     expect(exported.json.notes).toHaveLength(totalOwn);
     expect(exported.json.todos).toHaveLength(totalOwn);
+    expect(exported.truncated).toEqual({ notes: false, todos: false });
     expect(exported.json.notes.every((n) => !n.id.startsWith('other-n-'))).toBe(true);
+
+    // Nunca trunca en silencio si se supera el límite: lanza ExportLimitExceededError por defecto
+    const { ExportLimitExceededError } = await import('@hubly/domain');
+    await expect(exportWorkspaceData(noteRepo, todoRepo, testClock, ctxOwn, { maxItems: 50 })).rejects.toThrow(ExportLimitExceededError);
+    // Con allowPartial explícito informa exactamente qué colecciones quedaron truncadas
+    const partial = await exportWorkspaceData(noteRepo, todoRepo, testClock, ctxOwn, { maxItems: 50, allowPartial: true });
+    expect(partial.json.notes).toHaveLength(50);
+    expect(partial.truncated).toEqual({ notes: true, todos: true });
+    expect(partial.json.truncated).toEqual({ notes: true, todos: true });
+    expect(partial.markdown).toContain('exportación parcial');
+  });
+
+  it('filtra pendientes por vista antes de aplicar el límite y no pierde tareas de Hoy por tareas sin fecha', async () => {
+    const { DEFAULT_TODOS_PAGE_LIMIT } = await import('@hubly/domain');
+    const todoRepo = new InMemoryTodoRepository();
+    const testClock = { now: () => new Date('2026-11-03T12:00:00Z'), todayString: () => '2026-11-03' };
+    const ctx = { workspaceId: 'w-views', userId: 'u-1', role: 'owner' as const };
+
+    // 205 tareas sin fecha + 1 vencida + 1 de hoy + 1 completada
+    for (let i = 0; i < DEFAULT_TODOS_PAGE_LIMIT + 5; i += 1) {
+      const ts = new Date(Date.UTC(2026, 10, 1, 0, 0, i)).toISOString();
+      await todoRepo.save({
+        id: `nodate-${i}`, workspaceId: 'w-views', createdBy: 'u-1', noteId: null,
+        title: `Sin fecha ${i}`, detail: '', dueDate: null, priority: 'low',
+        visibility: 'private', isDone: false, doneAt: null, createdAt: ts, updatedAt: ts,
+      });
+    }
+    await todoRepo.save({
+      id: 'overdue-1', workspaceId: 'w-views', createdBy: 'u-1', noteId: null,
+      title: 'Vencida', detail: '', dueDate: '2026-11-01', priority: 'high',
+      visibility: 'private', isDone: false, doneAt: null, createdAt: '2026-11-03T00:00:00Z', updatedAt: '2026-11-03T00:00:00Z',
+    });
+    await todoRepo.save({
+      id: 'today-1', workspaceId: 'w-views', createdBy: 'u-1', noteId: null,
+      title: 'Hoy', detail: '', dueDate: '2026-11-03', priority: 'medium',
+      visibility: 'private', isDone: false, doneAt: null, createdAt: '2026-11-03T00:00:01Z', updatedAt: '2026-11-03T00:00:01Z',
+    });
+    await todoRepo.save({
+      id: 'done-1', workspaceId: 'w-views', createdBy: 'u-1', noteId: null,
+      title: 'Hecha', detail: '', dueDate: '2026-11-02', priority: 'low',
+      visibility: 'private', isDone: true, doneAt: '2026-11-03T01:00:00Z', createdAt: '2026-11-02T00:00:00Z', updatedAt: '2026-11-03T01:00:00Z',
+    });
+
+    const dash = await listTodosForDashboard(todoRepo, testClock, ctx);
+    expect(dash.slice(0, 2).map((t) => t.id)).toEqual(['overdue-1', 'today-1']);
+    const todayOnly = await listTodosByView(todoRepo, testClock, 'today', ctx);
+    expect(todayOnly.map((t) => t.id)).toEqual(['overdue-1', 'today-1']);
+    const doneOnly = await listTodosByView(todoRepo, testClock, 'done', ctx);
+    expect(doneOnly.map((t) => t.id)).toEqual(['done-1']);
   });
 });
 

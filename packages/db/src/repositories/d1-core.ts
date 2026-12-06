@@ -1,6 +1,6 @@
 import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
-import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { ItemVisibility, Note as DomainNote, Todo as DomainTodo, WorkspaceKind, WorkspaceRole } from "@hubly/domain";
 import {
   ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT,
@@ -276,11 +276,22 @@ export class D1TodoRepository implements TodoRepository {
       if (filter?.noteId !== undefined) conds.push(filter.noteId === null ? isNull(todos.noteId) : eq(todos.noteId, filter.noteId));
       if (filter?.isDone !== undefined) conds.push(eq(todos.isDone, filter.isDone));
       if (filter?.visibility !== undefined) conds.push(eq(todos.visibility, filter.visibility));
+      if (filter?.hasDueDate !== undefined) conds.push(filter.hasDueDate ? isNotNull(todos.dueDate) : isNull(todos.dueDate));
+      if (filter?.dueDateLte !== undefined) conds.push(and(isNotNull(todos.dueDate), lte(todos.dueDate, filter.dueDateLte))!);
+      if (filter?.dueDateGt !== undefined) conds.push(and(isNotNull(todos.dueDate), gt(todos.dueDate, filter.dueDateGt))!);
+      // En SQLite `NULL` ordena primero en `ASC`: colocar los pendientes activos con fecha antes que `NULL` y completados
+      // evita que tareas sin fecha desplacen a los pendientes vencidos o de «Hoy» al aplicar `LIMIT`.
       const rows = await db
         .select()
         .from(todos)
         .where(and(...conds))
-        .orderBy(asc(todos.dueDate), asc(todos.createdAt), asc(todos.id))
+        .orderBy(
+          asc(todos.isDone),
+          sql`CASE WHEN ${todos.dueDate} IS NULL THEN 1 ELSE 0 END ASC`,
+          asc(todos.dueDate),
+          asc(todos.createdAt),
+          asc(todos.id),
+        )
         .limit(limit)
         .offset(offset);
       return rows.map((r) => this.mapRow(r));

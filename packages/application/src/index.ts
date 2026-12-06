@@ -2,8 +2,8 @@
 import type { ItemVisibility, Note, Todo, TodoView, WorkspaceEntity, WorkspaceInvitationEntity, WorkspaceMemberEntity, WorkspaceRole } from '@hubly/domain';
 import {
   AgencyLimitExceededError, ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE,
-  ForbiddenWorkspaceActionError, InvitationError, LastOwnerProtectionError, MAX_AGENCIES_PER_OWNER, MAX_EXPORT_ITEMS,
-  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NoteNotFoundError, TodoNotFoundError, UnauthorizedWorkspaceError,
+  ExportLimitExceededError, ForbiddenWorkspaceActionError, InvitationError, LastOwnerProtectionError, MAX_AGENCIES_PER_OWNER,
+  MAX_EXPORT_ITEMS, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NoteNotFoundError, TodoNotFoundError, UnauthorizedWorkspaceError,
   archiveNote as domainArchiveNote, canChangeMemberRole, canCreateWithVisibility, canEditItem, canLinkTodoToNote,
   canManageInvitation, canReadItem, canRemoveOrLeaveMember, changeItemVisibility, emailsMatchNormalized,
   getEffectiveVisibility, getInvitationStatus, isDoneView, isNoDate, isToday, isUpcoming, normalizeInvitationEmail,
@@ -23,7 +23,19 @@ export interface IdGenerator { generate(): string; }
 export interface AppContext { workspaceId: string; userId: string; role: WorkspaceRole; }
 export interface PageOptions { limit?: number; offset?: number; }
 export interface NoteFilter extends PageOptions { isPinned?: boolean; isArchived?: boolean; visibility?: ItemVisibility; query?: string; onlyOwn?: boolean; }
-export interface TodoFilter extends PageOptions { noteId?: string | null; isDone?: boolean; visibility?: ItemVisibility; onlyOwn?: boolean; }
+export interface TodoFilter extends PageOptions {
+  noteId?: string | null;
+  isDone?: boolean;
+  visibility?: ItemVisibility;
+  onlyOwn?: boolean;
+  dueDateLte?: string;
+  dueDateGt?: string;
+  hasDueDate?: boolean;
+}
+export interface ExportOptions {
+  maxItems?: number;
+  allowPartial?: boolean;
+}
 
 function clampPageLimit(limit: number | undefined, fallback: number, max: number): number {
   if (typeof limit !== 'number' || !Number.isFinite(limit)) return fallback;
@@ -81,8 +93,15 @@ export class InMemoryTodoRepository implements TodoRepository {
     const limit = clampPageLimit(f?.limit, DEFAULT_TODOS_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT);
     const offset = clampPageOffset(f?.offset);
     return Array.from(this.items.values())
-      .filter(t => t.workspaceId === wId && (f?.onlyOwn ? t.createdBy === uId : t.createdBy === uId || getEffectiveVisibility(t) === 'workspace') && (f?.noteId === undefined || t.noteId === f.noteId) && (f?.isDone === undefined || t.isDone === f.isDone) && (f?.visibility === undefined || getEffectiveVisibility(t) === f.visibility))
-      .sort((a, b) => (a.dueDate ?? '\uffff').localeCompare(b.dueDate ?? '\uffff') || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .filter(t => t.workspaceId === wId
+        && (f?.onlyOwn ? t.createdBy === uId : t.createdBy === uId || getEffectiveVisibility(t) === 'workspace')
+        && (f?.noteId === undefined || t.noteId === f.noteId)
+        && (f?.isDone === undefined || t.isDone === f.isDone)
+        && (f?.visibility === undefined || getEffectiveVisibility(t) === f.visibility)
+        && (f?.hasDueDate === undefined || (f.hasDueDate ? Boolean(t.dueDate) : !t.dueDate))
+        && (f?.dueDateLte === undefined || (Boolean(t.dueDate) && t.dueDate! <= f.dueDateLte))
+        && (f?.dueDateGt === undefined || (Boolean(t.dueDate) && t.dueDate! > f.dueDateGt)))
+      .sort((a, b) => Number(a.isDone) - Number(b.isDone) || (a.dueDate ?? '\uffff').localeCompare(b.dueDate ?? '\uffff') || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
       .slice(offset, offset + limit);
   }
   async findTodayAndOverdue(wId: string, uId: string, ref: string) {
@@ -210,7 +229,15 @@ export async function toggleTodoDone(repo: TodoRepository, clock: Clock, id: str
 export async function listTodosByView(repo: TodoRepository, clock: Clock, view: TodoView, ctx: AppContext, page?: PageOptions): Promise<Todo[]> {
   const limit = clampPageLimit(page?.limit, DEFAULT_TODOS_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT);
   const offset = clampPageOffset(page?.offset);
-  const all = await repo.findByWorkspace(ctx.workspaceId, ctx.userId, { limit, offset }), ref = clock.todayString();
+  const ref = clock.todayString();
+  const viewFilter: TodoFilter = view === 'done'
+    ? { isDone: true, limit, offset }
+    : view === 'today'
+      ? { isDone: false, dueDateLte: ref, limit, offset }
+      : view === 'upcoming'
+        ? { isDone: false, dueDateGt: ref, limit, offset }
+        : { isDone: false, hasDueDate: false, limit, offset };
+  const all = await repo.findByWorkspace(ctx.workspaceId, ctx.userId, viewFilter);
   const filtered = all.filter(t => (view === 'done' ? isDoneView(t) : view === 'today' ? isToday(t, ref) : view === 'upcoming' ? isUpcoming(t, ref) : isNoDate(t)));
   return sortTodosForView(filtered, view, ref);
 }
@@ -226,12 +253,16 @@ async function collectOwnItemsPaginated<T extends { id: string; createdBy: strin
   userId: string,
   pageSize = EXPORT_PAGE_SIZE,
   maxItems = MAX_EXPORT_ITEMS,
-): Promise<T[]> {
+): Promise<{ items: T[]; hasMore: boolean }> {
   const collected: T[] = [];
   const seen = new Set<string>();
-  const safePageSize = clampPageLimit(pageSize, EXPORT_PAGE_SIZE, EXPORT_PAGE_SIZE);
-  const maxPages = Math.ceil(maxItems / safePageSize);
-  for (let pageIndex = 0; pageIndex < maxPages && collected.length < maxItems; pageIndex += 1) {
+  const safeMaxItems = clampPageLimit(maxItems, MAX_EXPORT_ITEMS, MAX_EXPORT_ITEMS);
+  const safePageSize = clampPageLimit(Math.min(pageSize, safeMaxItems), EXPORT_PAGE_SIZE, EXPORT_PAGE_SIZE);
+  const maxPages = Math.ceil(safeMaxItems / safePageSize);
+  let hasMore = false;
+  let nextOffset = 0;
+
+  for (let pageIndex = 0; pageIndex < maxPages; pageIndex += 1) {
     const offset = pageIndex * safePageSize;
     const chunk = await fetchPage(safePageSize, offset);
     let newlySeen = 0;
@@ -240,22 +271,55 @@ async function collectOwnItemsPaginated<T extends { id: string; createdBy: strin
       seen.add(item.id);
       newlySeen += 1;
       if (item.createdBy === userId) {
-        collected.push(item);
-        if (collected.length >= maxItems) break;
+        if (collected.length < safeMaxItems) {
+          collected.push(item);
+        } else {
+          hasMore = true;
+          break;
+        }
       }
     }
-    if (chunk.length < safePageSize || newlySeen === 0) break;
+    nextOffset = offset + chunk.length;
+    if (hasMore || chunk.length < safePageSize || newlySeen === 0) break;
+    if (collected.length >= safeMaxItems) {
+      // Comprueba si existe al menos un elemento propio adicional tras alcanzar el techo (Constitución #5).
+      const probe = await fetchPage(1, nextOffset);
+      if (probe.some((item) => !seen.has(item.id) && item.createdBy === userId)) {
+        hasMore = true;
+      }
+      break;
+    }
   }
-  return collected;
+  return { items: collected, hasMore };
 }
 
-export async function exportWorkspaceData(nRepo: NoteRepository, tRepo: TodoRepository, c: Clock, ctx: AppContext): Promise<{ json: ExportData; markdown: string }> {
+export async function exportWorkspaceData(
+  nRepo: NoteRepository,
+  tRepo: TodoRepository,
+  c: Clock,
+  ctx: AppContext,
+  options?: ExportOptions,
+): Promise<{ json: ExportData; markdown: string; truncated: { notes: boolean; todos: boolean } }> {
   // Solo los elementos propios (ADR 0007) leídos por lotes paginados para proteger D1 y latencia (NV-7).
-  const [notes, todos] = await Promise.all([
-    collectOwnItemsPaginated((limit, offset) => nRepo.findByWorkspace(ctx.workspaceId, ctx.userId, { onlyOwn: true, limit, offset }), ctx.userId),
-    collectOwnItemsPaginated((limit, offset) => tRepo.findByWorkspace(ctx.workspaceId, ctx.userId, { onlyOwn: true, limit, offset }), ctx.userId),
+  const maxItems = clampPageLimit(options?.maxItems, MAX_EXPORT_ITEMS, MAX_EXPORT_ITEMS);
+  const [notesRes, todosRes] = await Promise.all([
+    collectOwnItemsPaginated((limit, offset) => nRepo.findByWorkspace(ctx.workspaceId, ctx.userId, { onlyOwn: true, limit, offset }), ctx.userId, EXPORT_PAGE_SIZE, maxItems),
+    collectOwnItemsPaginated((limit, offset) => tRepo.findByWorkspace(ctx.workspaceId, ctx.userId, { onlyOwn: true, limit, offset }), ctx.userId, EXPORT_PAGE_SIZE, maxItems),
   ]);
-  const json: ExportData = { version: 1, exportedAt: c.now().toISOString(), workspaceId: ctx.workspaceId, notes, todos };
+  const truncated = { notes: notesRes.hasMore, todos: todosRes.hasMore };
+  if ((truncated.notes || truncated.todos) && !options?.allowPartial) {
+    throw new ExportLimitExceededError(maxItems);
+  }
+  const notes = notesRes.items;
+  const todos = todosRes.items;
+  const json: ExportData = {
+    version: 1,
+    exportedAt: c.now().toISOString(),
+    workspaceId: ctx.workspaceId,
+    notes,
+    todos,
+    ...(truncated.notes || truncated.todos ? { truncated } : {}),
+  };
   const prios: Record<string, string> = { high: 'ALTA', medium: 'NORMAL', low: 'BAJA' };
   const mdNotes = notes.map(n => {
     const flags = [n.isPinned && 'Fijada', n.isArchived && 'Archivada'].filter(Boolean).join(', ');
@@ -267,7 +331,14 @@ export async function exportWorkspaceData(nRepo: NoteRepository, tRepo: TodoRepo
     if (t.noteId) meta.push(`(Nota: ${t.noteId})`);
     return t.detail ? `${meta.join(' ')}\n  ${t.detail}` : meta.join(' ');
   }).join('\n');
-  return { json, markdown: `# Exportación de datos\n\n# Notas\n${mdNotes || 'Sin notas.'}\n\n# Pendientes\n${mdTodos || 'Sin pendientes.'}\n` };
+  const notice = truncated.notes || truncated.todos
+    ? `> Aviso: exportación parcial acotada a ${maxItems} elementos por tipo.\n\n`
+    : '';
+  return {
+    json,
+    markdown: `# Exportación de datos\n\n${notice}# Notas\n${mdNotes || 'Sin notas.'}\n\n# Pendientes\n${mdTodos || 'Sin pendientes.'}\n`,
+    truncated,
+  };
 }
 
 export async function createAgency(repo: AgencyWorkspaceRepository, clock: Clock, idGen: IdGenerator, input: CreateAgencyInput, userId: string): Promise<{ workspace: WorkspaceEntity; ownerMember: WorkspaceMemberEntity }> {

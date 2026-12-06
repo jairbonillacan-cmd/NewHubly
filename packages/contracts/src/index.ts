@@ -95,6 +95,7 @@ export const exportDataSchema = z.object({
   version: z.literal(1), exportedAt: z.string(), workspaceId: z.string(),
   notes: z.array(z.object({ id: z.string(), title: z.string(), content: z.string(), isPinned: z.boolean(), isArchived: z.boolean(), visibility: itemVisibilitySchema.optional(), version: z.number(), createdAt: z.string(), updatedAt: z.string() })),
   todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
+  truncated: z.object({ notes: z.boolean(), todos: z.boolean() }).optional(),
 });
 const emailField = z.string().trim().email('Correo electrónico inválido');
 const passField = z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128);

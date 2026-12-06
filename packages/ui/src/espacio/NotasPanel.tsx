@@ -1,6 +1,7 @@
 "use client";
 
 import { Button } from "@heroui/react";
+import { useState } from "react";
 import { GlassPanel, IconButton } from "./GlassPanel";
 import type { EspacioNote } from "./types";
 
@@ -11,6 +12,9 @@ export interface NotasPanelProps {
   openNoteId: string | null;
   onOpen: (id: string) => void;
   onCreateNote: () => void;
+  hasMoreNotes?: boolean | undefined;
+  loadingMoreNotes?: boolean | undefined;
+  onLoadMoreNotes?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
   className?: string | undefined;
 }
@@ -33,10 +37,13 @@ function NoteButton({ note, active, onOpen }: { note: EspacioNote; active: boole
 }
 
 /** Panel «Notas» (#75): fijadas arriba y recientes debajo; al pulsar una se abre en el panel de nota. */
-export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, onClose, className }: NotasPanelProps) {
+export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, hasMoreNotes, loadingMoreNotes, onLoadMoreNotes, onClose, className }: NotasPanelProps) {
+  const [showAllRecent, setShowAllRecent] = useState(false);
   const live = notes.filter((note) => !note.isArchived);
   const pinned = live.filter((note) => note.isPinned);
-  const recent = live.filter((note) => !note.isPinned).slice(0, RECENT_LIMIT);
+  const allRecent = live.filter((note) => !note.isPinned);
+  const recent = showAllRecent ? allRecent : allRecent.slice(0, RECENT_LIMIT);
+  const canRevealMore = !showAllRecent && allRecent.length > RECENT_LIMIT;
 
   return (
     <GlassPanel
@@ -63,6 +70,26 @@ export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, onClose, c
               {recent.map((note) => <NoteButton key={note.id} note={note} active={note.id === openNoteId} onOpen={onOpen} />)}
             </ul>
           </>
+        )}
+        {canRevealMore && (
+          <Button variant="ghost" size="sm" fullWidth onPress={() => setShowAllRecent(true)} className="text-xs text-(--text-secondary)">
+            Ver todas las notas cargadas ({allRecent.length})
+          </Button>
+        )}
+        {hasMoreNotes && onLoadMoreNotes && (
+          <Button
+            variant="ghost"
+            size="sm"
+            fullWidth
+            isDisabled={Boolean(loadingMoreNotes)}
+            onPress={() => {
+              setShowAllRecent(true);
+              onLoadMoreNotes();
+            }}
+            className="text-xs text-(--accent-primary)"
+          >
+            {loadingMoreNotes ? "Cargando más notas…" : "Cargar más notas"}
+          </Button>
         )}
       </div>
     </GlassPanel>

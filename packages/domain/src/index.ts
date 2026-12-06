@@ -47,6 +47,11 @@ export class ForbiddenWorkspaceActionError extends DomainError {}
 export class LastOwnerProtectionError extends DomainError { constructor() { super('El espacio de trabajo debe conservar al menos un propietario (owner)'); } }
 export class InvitationError extends DomainError {}
 export class AgencyLimitExceededError extends DomainError { constructor() { super(`Límite máximo de ${MAX_AGENCIES_PER_OWNER} agencias por propietario alcanzado`); } }
+export class ExportLimitExceededError extends DomainError {
+  constructor(limit = MAX_EXPORT_ITEMS) {
+    super(`La exportación supera el límite de ${limit} elementos por lote; exporta por partes para no omitir datos`);
+  }
+}
 export class InvalidTodoStateError extends DomainError {}
 export class ConcurrencyError extends DomainError { constructor(exp: number, act: number) { super(`Conflicto versión: esperada ${exp}, actual ${act}`); } }
 
