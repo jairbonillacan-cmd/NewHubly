@@ -26,6 +26,11 @@ const CalendarioScreen = dynamic(() => import("./calendario/CalendarioScreen").t
   ssr: false,
   loading: () => <section aria-label="Cargando calendario" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
 });
+// Clientes (marcas del piloto, ADR 0011): también se descarga solo al abrirla.
+const ClientesScreen = dynamic(() => import("./clientes/ClientesScreen").then((mod) => mod.ClientesScreen), {
+  ssr: false,
+  loading: () => <section aria-label="Cargando clientes" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+});
 
 export type ScreenStatus = "loading" | "unauthenticated" | "error" | "ready";
 export type AutosaveState = NoteSaveState;
@@ -518,7 +523,10 @@ export function WorkspaceScreen({
     <EspacioHoy
       {...(contentEnabled && activeWs ? {
         // key: al cambiar de espacio el calendario se monta de nuevo y nunca muestra piezas del anterior (movimiento.md).
-        herramientas: { calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} /> },
+        herramientas: {
+          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
+          clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} />,
+        },
       } : {})}
       {...(chat && activeWs ? {
         chatUnreadMentions: chat.unreadMentions ?? undefined,

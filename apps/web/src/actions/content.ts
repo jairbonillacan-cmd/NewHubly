@@ -4,6 +4,7 @@ import {
   ContentAccessError,
   ContentRequestError,
   type Brand,
+  type ContentBrandsOverview,
   type ContentErrorCode,
   type ContentPiece,
   type ContentPieceEvent,
@@ -81,6 +82,14 @@ export async function countWeekContentPiecesAction(
   return runContentAction(async () => {
     const service = await getContentService(workspaceId, { readOnly: true });
     return service.countPiecesForWeek(from, to);
+  });
+}
+
+/** Marcas del espacio (incluidas archivadas) para la pantalla de Clientes, y si la persona puede gestionarlas. */
+export async function loadBrandsOverviewAction(workspaceId: string): Promise<ContentActionResult<ContentBrandsOverview>> {
+  return runContentAction(async () => {
+    const service = await getContentService(workspaceId, { readOnly: true });
+    return service.getBrandsOverview();
   });
 }
 
