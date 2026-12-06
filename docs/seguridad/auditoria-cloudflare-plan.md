@@ -1,7 +1,7 @@
 # Plan de Auditoría de Seguridad — Arquitectura Cloudflare (pre-clientes de pago)
 
 Fecha de preparación: diciembre de 2026.
-Alcance: plataforma 100 % Cloudflare según [ADR 0015](../adr/0015-migracion-cloudflare.md) (`Cloudflare Workers` + `vinext` + `D1` + `TenantDb` + `Better Auth` + `R2` + `Turnstile` + `WAF`).
+Alcance: plataforma 100 % Cloudflare según [ADR 0015](../adr/0015-arquitectura-cloudflare.md) (`Cloudflare Workers` + `vinext` + `D1` + `TenantDb` + `Better Auth` + `R2` + `Turnstile` + `WAF`).
 
 > **Propósito:** sustituir las suposiciones de Supabase/Postgres/Vercel de [auditoria-run-2.md](./auditoria-run-2.md) por una corrida focalizada y verificable sobre el stack Cloudflare real, antes de incorporar clientes de pago en `https://hubly.mx`.
 
@@ -35,7 +35,7 @@ La corrida deberá auditar las 6 superficies reales del nuevo stack antes de ace
 
 ### 2.1 D1, `TenantDb` y atomicidad en `binding.batch()`
 - Confirmar que la regla `d1-client-cerrado` (`packages/config/dependency-cruiser.cjs`) impide importar el cliente D1 fuera de `packages/db/src/tenant-db.ts` y pruebas.
-- Revisar todas las mutaciones en `packages/db/src/repositories/d1-core.ts` y `packages/db/src/repositories/d1-chat/` (`commands.ts`, `attachments.ts`) buscando ventanas TOCTOU si un rol cambia o un miembro es removido en paralelo.
+- Revisar todas las mutaciones en `packages/db/src/repositories/d1-core.ts` y el repositorio D1 de chat (`packages/db/src/repositories/d1-chat`, comandos y adjuntos) buscando ventanas TOCTOU si un rol cambia o un miembro es removido en paralelo.
 - Verificar aislamiento estricto de `visibility = 'private'` frente a miembros del mismo workspace en notas, pendientes, vinculación `todo.noteId`, exportación y búsqueda `LIKE`.
 - Validar cuotas del chat (`chat_quotas`), idempotencia por `retry_key` y que NV-6 quede documentada o resuelta antes de abrir invitaciones a múltiples administradores.
 
@@ -47,7 +47,7 @@ La corrida deberá auditar las 6 superficies reales del nuevo stack antes de ace
 ### 2.3 Almacenamiento privado en R2 y saneamiento binario
 - Confirmar que tanto `hubly-media-dev` como `hubly-media-prod` permanecen 100 % privados (sin dominio público R2 ni `r2.dev`).
 - Verificar la regla de ciclo de vida de 24 h sobre `quarantine/` en ambos buckets y confirmar borrado efectivo tras 24 h con un objeto de prueba.
-- Auditar `apps/web/src/server/composition/chat-attachments.ts`, `wallpaper-image.ts`, `profile.ts` y `packages/integrations/src/storage/` (`presign.ts`, `r2-adapter.ts`):
+- Auditar `apps/web/src/server/composition/chat-attachments.ts`, `wallpaper-image.ts`, `profile.ts` y el adaptador de almacenamiento (`packages/integrations/src/storage`):
   - verificación por firmas mágicas reales (no solo `Content-Type` declarado),
   - bloqueo de PDF con contenido activo (`/JavaScript`, `/JS`, `/OpenAction`, `/AA`, `/Launch`, `/ObjStm`),
   - servicio exclusivo same-origin autenticado con `X-Content-Type-Options: nosniff` y `Content-Disposition` seguro,
