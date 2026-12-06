@@ -21,6 +21,13 @@ describe("URL limpias, sin datos internos", () => {
     expect(herramientaDeRuta("/chat")).toBe("hoy");
   });
 
+  it("en /calendario conserva «vista» (mes, semana o lista) y sigue limpiando los parámetros heredados", () => {
+    expect(cleanLegacyUrl(new URL("http://localhost:3100/calendario?vista=semana&fecha=2026-12-07"))).toBeNull();
+    const cleaned = cleanLegacyUrl(new URL("http://localhost:3100/calendario?vista=lista&herramienta=hoy"));
+    expect(cleaned?.target.search).toBe("?vista=lista");
+    expect(cleanLegacyUrl(new URL("http://localhost:3100/hub?vista=hechos"))?.target.search).toBe("");
+  });
+
   it("deja igual una URL ya limpia", () => {
     expect(cleanLegacyUrl(new URL("http://localhost:3100/hub"))).toBeNull();
     expect(cleanLegacyUrl(new URL("http://localhost:3100/hub?bienvenida=1"))).toBeNull();

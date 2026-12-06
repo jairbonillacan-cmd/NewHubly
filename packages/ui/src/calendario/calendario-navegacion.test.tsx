@@ -1,0 +1,67 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import { Carril } from "../espacio/Carril";
+import { HERRAMIENTAS, herramientasDisponibles } from "../espacio/herramientas";
+import { CalendarioBarra, calendarioRango, moverAnclaCalendario, tituloPeriodoCalendario, type CalendarioBarraProps } from "../index";
+
+describe("Navegación del calendario editorial (issue 196)", () => {
+  it("cada vista pide exactamente el rango que dibuja, de lunes a domingo", () => {
+    // Diciembre de 2026 empieza en martes y termina en jueves: la cuadrícula va del lunes 30 nov al domingo 3 ene.
+    expect(calendarioRango("mes", "2026-12-06")).toEqual({ from: "2026-11-30", to: "2027-01-03" });
+    expect(calendarioRango("semana", "2026-12-06")).toEqual({ from: "2026-11-30", to: "2026-12-06" });
+    expect(calendarioRango("lista", "2026-12-06")).toEqual({ from: "2026-12-01", to: "2026-12-31" });
+  });
+
+  it("anterior y siguiente mueven una semana o un mes sin saltarse meses cortos", () => {
+    expect(moverAnclaCalendario("semana", "2026-12-06", 1)).toBe("2026-12-13");
+    expect(moverAnclaCalendario("semana", "2027-01-01", -1)).toBe("2026-12-25");
+    // Desde el 31 de enero, «siguiente» es febrero (no marzo) porque se ancla al día 1.
+    expect(moverAnclaCalendario("mes", "2027-01-31", 1)).toBe("2027-02-01");
+    expect(moverAnclaCalendario("lista", "2027-01-15", -1)).toBe("2026-12-01");
+  });
+
+  it("titula el periodo en es-MX", () => {
+    expect(tituloPeriodoCalendario("mes", "2026-12-06")).toBe("Diciembre de 2026");
+    expect(tituloPeriodoCalendario("semana", "2026-12-06")).toMatch(/^30 nov – 6 dic 2026$/);
+  });
+
+  it("una herramienta en piloto solo está disponible donde el servidor la habilitó", () => {
+    expect(HERRAMIENTAS.find((h) => h.id === "calendario")?.disponible).toBe(false);
+    expect(herramientasDisponibles().find((h) => h.id === "calendario")?.disponible).toBe(false);
+    expect(herramientasDisponibles(new Set(["calendario"])).find((h) => h.id === "calendario")?.disponible).toBe(true);
+    expect(herramientasDisponibles(new Set(["calendario"])).find((h) => h.id === "contenido")?.disponible).toBe(false);
+
+    const props = { expandido: true, onToggleExpandido: vi.fn(), activa: "hoy" as const, onSelect: vi.fn(), hoyPendientes: 0 };
+    const sinPiloto = renderToStaticMarkup(createElement(Carril, props));
+    expect(sinPiloto).toContain('aria-label="Calendario, próximamente"');
+    const conPiloto = renderToStaticMarkup(createElement(Carril, { ...props, habilitadas: new Set(["calendario"] as const) }));
+    expect(conPiloto).toContain('aria-label="Calendario"');
+    expect(conPiloto).not.toContain('aria-label="Calendario, próximamente"');
+    expect(conPiloto).toContain('aria-label="Contenido, próximamente"');
+  });
+
+  it("la barra muestra vista activa, filtros con opciones y «Quitar filtros» solo si hay alguno", () => {
+    const base: CalendarioBarraProps = {
+      titulo: "Diciembre de 2026", vista: "semana", filtros: {},
+      opciones: { marca: [{ id: "m1", nombre: "Café Aurora" }], canal: [{ id: "instagram", nombre: "Instagram" }], estado: [], responsable: [], campana: [] },
+      onVista: vi.fn(), onAnterior: vi.fn(), onSiguiente: vi.fn(), onHoy: vi.fn(), onFiltro: vi.fn(), onLimpiarFiltros: vi.fn(),
+    };
+    const html = renderToStaticMarkup(createElement(CalendarioBarra, base));
+    expect(html).toContain("Diciembre de 2026");
+    const botonVista = (nombre: string) => html.split("<button").find((segmento) => segmento.includes(`>${nombre}</button>`)) ?? "";
+    expect(botonVista("Semana")).toContain('aria-pressed="true"');
+    expect(botonVista("Mes")).toContain('aria-pressed="false"');
+    expect(html).toContain('aria-label="Periodo anterior"');
+    expect(html).toContain('aria-label="Marca"');
+    expect(html).toContain('aria-label="Canal"');
+    // Sin opciones (p. ej. una sola persona en el espacio) no se ofrece un filtro vacío.
+    expect(html).not.toContain('aria-label="Responsable"');
+    expect(html).not.toContain("Quitar filtros");
+    expect(html).not.toContain("Actualizando");
+
+    const filtrado = renderToStaticMarkup(createElement(CalendarioBarra, { ...base, filtros: { canal: "instagram" }, cargando: true }));
+    expect(filtrado).toContain("Quitar filtros");
+    expect(filtrado).toContain("Actualizando");
+  });
+});

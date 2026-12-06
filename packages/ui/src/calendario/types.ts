@@ -113,3 +113,43 @@ export function formatCalendarioDateLong(isoDate: string): string {
   }).format(new Date(`${isoDate}T00:00:00Z`));
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
+
+/** Rango de fechas (inclusivo) que cubre cada vista: el mes completo en su cuadrícula de lunes a domingo, la semana o el mes para la lista. */
+export function calendarioRango(vista: CalendarioVista, anchorIsoDate: string): { from: string; to: string } {
+  const anchor = parseDate(anchorIsoDate);
+  if (vista === "semana") {
+    return { from: startOfWeek(anchor, CALENDARIO_LOCALE, "mon").toString(), to: endOfWeek(anchor, CALENDARIO_LOCALE, "mon").toString() };
+  }
+  if (vista === "lista") return { from: startOfMonth(anchor).toString(), to: endOfMonth(anchor).toString() };
+  return {
+    from: startOfWeek(startOfMonth(anchor), CALENDARIO_LOCALE, "mon").toString(),
+    to: endOfWeek(endOfMonth(anchor), CALENDARIO_LOCALE, "mon").toString(),
+  };
+}
+
+/** Mueve la fecha ancla un periodo de la vista hacia atrás (-1) o adelante (1): una semana en «semana», un mes en las demás. */
+export function moverAnclaCalendario(vista: CalendarioVista, anchorIsoDate: string, paso: -1 | 1): string {
+  const anchor = parseDate(anchorIsoDate);
+  return (vista === "semana" ? anchor.add({ weeks: paso }) : startOfMonth(anchor).add({ months: paso })).toString();
+}
+
+/** Título del periodo visible en es-MX: «Diciembre de 2026» o, en semana, «30 nov – 6 dic 2026». */
+export function tituloPeriodoCalendario(vista: CalendarioVista, anchorIsoDate: string): string {
+  const fecha = (iso: string, opciones: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat(CALENDARIO_LOCALE, { ...opciones, timeZone: "UTC" }).format(new Date(`${iso}T00:00:00Z`));
+  if (vista === "semana") {
+    const { from, to } = calendarioRango("semana", anchorIsoDate);
+    return `${fecha(from, { day: "numeric", month: "short" })} – ${fecha(to, { day: "numeric", month: "short", year: "numeric" })}`.replaceAll(".", "");
+  }
+  const mes = fecha(anchorIsoDate, { month: "long", year: "numeric" });
+  return mes.charAt(0).toUpperCase() + mes.slice(1);
+}
+
+/** Ancho desde el que la cuadrícula mensual cabe cómoda (el mismo corte de escritorio que el espacio). */
+const CALENDARIO_ANCHO_ESCRITORIO = 1024;
+
+/** Vista por defecto: el mes en escritorio y la lista en pantallas angostas (siete columnas no caben a 390 px). */
+export function vistaCalendarioPorDefecto(): CalendarioVista {
+  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "mes";
+  return window.matchMedia(`(min-width: ${CALENDARIO_ANCHO_ESCRITORIO}px)`).matches ? "mes" : "lista";
+}

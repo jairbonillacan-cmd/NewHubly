@@ -22,6 +22,13 @@ export const HERRAMIENTAS: readonly Herramienta[] = [
   { id: "reportes", nombre: "Reportes", descripcion: "El reporte del mes de cada cliente, con datos reales de cada red y listo para compartir.", disponible: false },
 ];
 
+/**
+ * Las herramientas con su disponibilidad real en el espacio activo: una herramienta en piloto (p. ej. el calendario
+ * editorial, ADR 0011) solo está disponible donde el servidor la habilitó; fuera de ahí sigue en «Próximamente».
+ */
+export const herramientasDisponibles = (habilitadas: ReadonlySet<HerramientaId> = new Set()): readonly Herramienta[] =>
+  HERRAMIENTAS.map((herramienta) => (herramienta.disponible || habilitadas.has(herramienta.id) ? { ...herramienta, disponible: true } : herramienta));
+
 export const isHerramientaId = (value: string | null | undefined): value is HerramientaId =>
   HERRAMIENTAS.some((herramienta) => herramienta.id === value);
 
