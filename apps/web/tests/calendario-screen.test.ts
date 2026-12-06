@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/actions/content", () => ({ loadContentSnapshotAction: vi.fn() }));
 
-import { memberName, toPiezaItem } from "../src/components/calendario/CalendarioScreen";
+import { datosVisibles, memberName, toPiezaItem } from "../src/components/calendario/CalendarioScreen";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -31,5 +31,13 @@ describe("Piezas del servicio editorial en el calendario (issue 196)", () => {
     expect(toPiezaItem({ ...base, brandId: null, campaign: "", assigneeId: OTRA }, brands, nombres)).toMatchObject({
       marcaId: null, marcaNombre: null, marcaColor: null, campana: null, responsableNombre: null,
     });
+  });
+
+  it("no deja los datos de otro periodo o filtro bajo el título nuevo si la carga falla (issue 362)", () => {
+    const datos = { pieces: [] };
+    expect(datosVisibles(datos, "marzo", "marzo", false)).toBe(datos);
+    expect(datosVisibles(datos, "marzo", "abril", true)).toBe(datos);
+    expect(datosVisibles(datos, "marzo", "abril", false)).toBeNull();
+    expect(datosVisibles(null, null, "abril", true)).toBeNull();
   });
 });

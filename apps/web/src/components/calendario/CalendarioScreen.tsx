@@ -7,6 +7,7 @@ import {
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadContentSnapshotAction } from "../../actions/content";
+import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
 import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
 
@@ -17,9 +18,6 @@ export interface CalendarioScreenProps {
   currentUserId: string;
 }
 
-/** Ningún indicador de carga antes de ~300 ms (docs/diseno/movimiento.md, regla 4). */
-const INDICADOR_DELAY_MS = 300;
-
 /** Una pieza del servicio editorial, lista para los componentes del calendario. */
 export function toPiezaItem(piece: ContentPiece, brands: ReadonlyMap<string, Brand>, nombres: ReadonlyMap<string, string>): CalendarioPiezaItem {
   const brand = piece.brandId ? brands.get(piece.brandId) : undefined;
@@ -28,6 +26,15 @@ export function toPiezaItem(piece: ContentPiece, brands: ReadonlyMap<string, Bra
     canal: piece.channel, estado: piece.status, fecha: piece.plannedDate, hora: piece.plannedTime, campana: piece.campaign || null,
     responsableNombre: piece.assigneeId ? nombres.get(piece.assigneeId) ?? null : null, visibilidad: piece.visibility,
   };
+}
+
+/**
+ * Qué datos se pueden mostrar: los de la consulta actual o, mientras llega la nueva, los anteriores (movimiento.md, regla 5).
+ * Si la consulta nueva falla, los de otro periodo o filtro no se quedan bajo el título nuevo.
+ */
+export function datosVisibles<T>(snapshot: T | null, claveSnapshot: string | null, claveActual: string, cargando: boolean): T | null {
+  if (snapshot === null) return null;
+  return claveSnapshot === claveActual || cargando ? snapshot : null;
 }
 
 export function memberName(member: ContentWorkspaceSnapshot["members"][number], currentUserId: string): string {
@@ -41,7 +48,8 @@ export function memberName(member: ContentWorkspaceSnapshot["members"][number], 
  */
 export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
-  const [snapshot, setSnapshot] = useState<ContentWorkspaceSnapshot | null>(null);
+  const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
+  const [claveGuardado, setClaveGuardado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
   const [indicador, setIndicador] = useState(false);
@@ -51,6 +59,8 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
   const ancla = url.fecha ?? todayDate;
   const rango = useMemo(() => calendarioRango(url.vista, ancla), [url.vista, ancla]);
   const filtro = useMemo(() => toContentFilter(url.filtros, rango), [url.filtros, rango]);
+  const clave = useMemo(() => JSON.stringify(filtro), [filtro]);
+  const snapshot = datosVisibles(guardado, claveGuardado, clave, cargando);
 
   useEffect(() => {
     const onPopState = () => setUrl(parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto()));
@@ -63,14 +73,18 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
     void latestWins.current(async (isCurrent) => {
       const result = await loadContentSnapshotAction(workspaceId, filtro).catch(() => null);
       if (!isCurrent()) return;
-      if (result?.ok) { setSnapshot(result.data); setError(null); } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
+      if (result?.ok) { setGuardado(result.data); setClaveGuardado(clave); setError(null); } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
     }, () => setCargando(false));
-  }, [workspaceId, filtro, reintento]);
+  }, [workspaceId, filtro, clave, reintento]);
 
+  const controlIndicador = useRef<ReturnType<typeof createIndicadorCarga> | null>(null);
   useEffect(() => {
-    if (!cargando) { setIndicador(false); return; }
-    const timer = setTimeout(() => setIndicador(true), INDICADOR_DELAY_MS);
-    return () => clearTimeout(timer);
+    const control = createIndicadorCarga(setIndicador);
+    controlIndicador.current = control;
+    return () => control.destruir();
+  }, []);
+  useEffect(() => {
+    if (cargando) controlIndicador.current?.iniciar(); else controlIndicador.current?.terminar();
   }, [cargando]);
 
   const navegar = useCallback((next: CalendarioUrlState) => {
@@ -115,8 +129,8 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId }: Cale
           <button type="button" className="min-h-11 rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)" onClick={() => setReintento((n) => n + 1)}>Reintentar</button>
         </div>
       )}
-      {snapshot === null && !error ? (
-        url.vista === "lista" ? (
+      {snapshot === null ? (
+        error ? null : url.vista === "lista" ? (
           <div aria-hidden="true" className="flex min-h-80 grow flex-col gap-3">
             {Array.from({ length: 3 }, (_, i) => <div key={i} className="min-h-24 rounded-xl bg-(--glass-hover)" />)}
           </div>
