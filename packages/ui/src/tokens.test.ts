@@ -1,5 +1,6 @@
 import tailwindcssPostcss from "@tailwindcss/postcss";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import postcss from "postcss";
@@ -59,6 +60,11 @@ describe("tokens semánticos de @hubly/ui, paleta Grafito y azul tinta (#52) e i
     const deps = pkg.dependencies ?? {};
     for (const name of ["@heroui/react", "@heroui/styles", "@internationalized/date", "@react-aria/ssr", "@react-aria/utils", "react-aria", "react-aria-components", "tailwind-variants", "tailwindcss"]) {
       expect(deps[name], `Dependencia HeroUI/UI ${name} debe usar versión semver exacta`).toMatch(EXACT_SEMVER_RE);
+    }
+    // Las variantes propias (ADR 0006) usan la misma versión de tailwind-variants que HeroUI: sin dos mayores en el lockfile (#334).
+    for (const heroui of ["@heroui/react", "@heroui/styles"]) {
+      const heroPkg = JSON.parse(readFileSync(createRequire(import.meta.url).resolve(`${heroui}/package.json`), "utf8")) as { dependencies?: Record<string, string> };
+      expect(stripRange(heroPkg.dependencies?.["tailwind-variants"]), `${heroui} y @hubly/ui deben compartir tailwind-variants`).toBe(deps["tailwind-variants"]);
     }
     expect(stripRange(pkg.devDependencies?.["@tailwindcss/postcss"])).toBe(deps["tailwindcss"]);
     expect(stripRange(webPkg.devDependencies?.["@tailwindcss/postcss"])).toBe(deps["tailwindcss"]);
