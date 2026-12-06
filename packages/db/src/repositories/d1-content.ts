@@ -248,33 +248,50 @@ export class D1ContentRepository implements ContentRepository {
         .bind(scope.workspaceId, input.brandId, scope.userId)
         .first<RawBrandRow>();
       if (!existing) return null;
-      const nextVisibility = input.visibility ?? existing.visibility;
-      if (nextVisibility !== existing.visibility && existing.createdBy !== scope.userId) {
+      if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.createdBy !== scope.userId) {
         throw new TenantAccessError("Solo el autor puede cambiar la visibilidad de esta marca");
       }
-      const ts = nowIso();
-      const nextName = input.name !== undefined ? input.name.trim() : existing.name;
-      const nextColor = input.color ?? existing.color;
-      const nextArchivedAt =
-        input.archived === undefined ? existing.archivedAt : input.archived ? (existing.archivedAt ?? ts) : null;
+      const ts = nextTimestamp(existing.updatedAt);
+      const setClauses: string[] = [];
+      const setBinds: unknown[] = [];
+      if (input.name !== undefined) { setClauses.push("name = ?"); setBinds.push(input.name.trim()); }
+      if (input.color !== undefined) { setClauses.push("color = ?"); setBinds.push(input.color); }
+      if (input.visibility !== undefined) { setClauses.push("visibility = ?"); setBinds.push(input.visibility); }
+      if (input.archived !== undefined) {
+        if (input.archived) { setClauses.push("archived_at = COALESCE(archived_at, ?)"); setBinds.push(ts); }
+        else { setClauses.push("archived_at = NULL"); }
+      }
+      setClauses.push("updated_at = ?");
+      setBinds.push(ts);
 
-      // El trigger `trg_brands_unlink_pieces_on_privatized` desvincula atómicamente piezas compartidas o privadas ajenas (#228).
+      const whereClauses = [
+        "workspace_id = ?",
+        "id = ?",
+        ADMIN_ROLE_GUARD,
+        "(visibility = 'workspace' OR created_by = ?)",
+      ];
+      const whereBinds: unknown[] = [
+        scope.workspaceId,
+        input.brandId,
+        scope.workspaceId,
+        scope.userId,
+        scope.userId,
+      ];
+      if (input.visibility !== undefined) {
+        whereClauses.push("(visibility = ? OR created_by = ?)");
+        whereBinds.push(input.visibility, scope.userId);
+      }
+
+      // Solo escribe columnas pedidas (evita que una edición parcial restaure visibility/estado previo) y el trigger
+      // `trg_brands_unlink_pieces_on_privatized` desvincula atómicamente piezas compartidas o privadas ajenas (#228).
       const res = await binding
         .prepare(
           `UPDATE brands
-           SET name = ?, color = ?, visibility = ?, archived_at = ?, updated_at = ?
-           WHERE workspace_id = ? AND id = ?
-             AND ${ADMIN_ROLE_GUARD}
-             AND (visibility = 'workspace' OR created_by = ?)
-             AND (visibility = ? OR created_by = ?)
+           SET ${setClauses.join(", ")}
+           WHERE ${whereClauses.join(" AND ")}
            RETURNING ${BRAND_COLS}`,
         )
-        .bind(
-          nextName, nextColor, nextVisibility, nextArchivedAt, ts,
-          scope.workspaceId, input.brandId,
-          scope.workspaceId, scope.userId,
-          scope.userId, nextVisibility, scope.userId,
-        )
+        .bind(...setBinds, ...whereBinds)
         .all<RawBrandRow>();
       return res.results[0] ? mapBrand(res.results[0]) : null;
     });
@@ -437,42 +454,76 @@ export class D1ContentRepository implements ContentRepository {
         .first<RawPieceRow>();
       if (!existing) return null;
 
-      const nextVisibility = input.visibility ?? existing.visibility;
-      if (nextVisibility !== existing.visibility && existing.createdBy !== scope.userId) {
+      if (input.visibility !== undefined && input.visibility !== existing.visibility && existing.createdBy !== scope.userId) {
         throw new TenantAccessError("Solo el autor puede cambiar la visibilidad de esta pieza");
       }
-      const nextBrandId = input.brandId !== undefined ? input.brandId : existing.brandId;
-      const nextTitle = input.title !== undefined ? input.title.trim() : existing.title;
-      const nextBrief = input.brief !== undefined ? input.brief : existing.brief;
-      const nextCampaign = input.campaign !== undefined ? input.campaign.trim() : existing.campaign;
-      const nextChannel = input.channel ?? existing.channel;
-      const nextAssigneeId = input.assigneeId !== undefined ? input.assigneeId : existing.assigneeId;
       const ts = nextTimestamp(existing.updatedAt);
-      const nextArchivedAt =
-        input.archived === undefined ? existing.archivedAt : input.archived ? (existing.archivedAt ?? ts) : null;
+      const setClauses: string[] = [];
+      const setBinds: unknown[] = [];
+      if (input.brandId !== undefined) { setClauses.push("brand_id = ?"); setBinds.push(input.brandId); }
+      if (input.title !== undefined) { setClauses.push("title = ?"); setBinds.push(input.title.trim()); }
+      if (input.brief !== undefined) { setClauses.push("brief = ?"); setBinds.push(input.brief); }
+      if (input.campaign !== undefined) { setClauses.push("campaign = ?"); setBinds.push(input.campaign.trim()); }
+      if (input.channel !== undefined) { setClauses.push("channel = ?"); setBinds.push(input.channel); }
+      if (input.assigneeId !== undefined) { setClauses.push("assignee_id = ?"); setBinds.push(input.assigneeId); }
+      if (input.visibility !== undefined) { setClauses.push("visibility = ?"); setBinds.push(input.visibility); }
+      if (input.archived !== undefined) {
+        if (input.archived) { setClauses.push("archived_at = COALESCE(archived_at, ?)"); setBinds.push(ts); }
+        else { setClauses.push("archived_at = NULL"); }
+      }
+      setClauses.push("updated_at = ?");
+      setBinds.push(ts);
+
+      const whereClauses = [
+        "workspace_id = ?",
+        "id = ?",
+        EDIT_PIECE_ROW_GUARD,
+      ];
+      const whereBinds: unknown[] = [
+        scope.workspaceId,
+        input.pieceId,
+        scope.userId,
+        scope.userId,
+        scope.userId,
+      ];
+      if (input.visibility !== undefined) {
+        whereClauses.push("(visibility = ? OR created_by = ?)");
+        whereBinds.push(input.visibility, scope.userId);
+      }
+      if (input.brandId !== undefined && input.visibility !== undefined) {
+        whereClauses.push(BRAND_LINK_GUARD);
+        whereBinds.push(input.brandId, scope.workspaceId, input.brandId, input.visibility, scope.userId);
+      } else if (input.brandId !== undefined) {
+        whereClauses.push(`(? IS NULL OR EXISTS (
+          SELECT 1 FROM brands b
+          WHERE b.workspace_id = ? AND b.id = ?
+            AND (b.visibility = 'workspace' OR (content_pieces.visibility = 'private' AND b.created_by = content_pieces.created_by))
+        ))`);
+        whereBinds.push(input.brandId, scope.workspaceId, input.brandId);
+      } else if (input.visibility !== undefined) {
+        whereClauses.push(`(content_pieces.brand_id IS NULL OR EXISTS (
+          SELECT 1 FROM brands b
+          WHERE b.workspace_id = content_pieces.workspace_id AND b.id = content_pieces.brand_id
+            AND (b.visibility = 'workspace' OR (? = 'private' AND b.created_by = content_pieces.created_by))
+        ))`);
+        whereBinds.push(input.visibility);
+      }
+      if (input.assigneeId !== undefined) {
+        whereClauses.push(ASSIGNEE_MEMBER_GUARD);
+        whereBinds.push(input.assigneeId, scope.workspaceId, input.assigneeId);
+      }
 
       const stmts: D1PreparedStatement[] = [
         binding
           .prepare(
             `UPDATE content_pieces
-             SET brand_id = ?, title = ?, brief = ?, campaign = ?, channel = ?, assignee_id = ?, visibility = ?, archived_at = ?, updated_at = ?
-             WHERE workspace_id = ? AND id = ?
-               AND ${EDIT_PIECE_ROW_GUARD}
-               AND (visibility = ? OR created_by = ?)
-               AND ${BRAND_LINK_GUARD}
-               AND ${ASSIGNEE_MEMBER_GUARD}
+             SET ${setClauses.join(", ")}
+             WHERE ${whereClauses.join(" AND ")}
              RETURNING ${PIECE_COLS}`,
           )
-          .bind(
-            nextBrandId, nextTitle, nextBrief, nextCampaign, nextChannel, nextAssigneeId, nextVisibility, nextArchivedAt, ts,
-            scope.workspaceId, input.pieceId,
-            scope.userId, scope.userId, scope.userId,
-            nextVisibility, scope.userId,
-            nextBrandId, scope.workspaceId, nextBrandId, nextVisibility, scope.userId,
-            nextAssigneeId, scope.workspaceId, nextAssigneeId,
-          ),
+          .bind(...setBinds, ...whereBinds),
       ];
-      if (nextAssigneeId !== existing.assigneeId) {
+      if (input.assigneeId !== undefined && input.assigneeId !== existing.assigneeId) {
         stmts.push(
           binding
             .prepare(
@@ -481,27 +532,36 @@ export class D1ContentRepository implements ContentRepository {
                FROM content_pieces p
                WHERE p.workspace_id = ? AND p.id = ? AND p.assignee_id IS ? AND p.updated_at = ?`,
             )
-            .bind(crypto.randomUUID(), existing.assigneeId, scope.userId, ts, scope.workspaceId, input.pieceId, nextAssigneeId, ts),
+            .bind(crypto.randomUUID(), existing.assigneeId, scope.userId, ts, scope.workspaceId, input.pieceId, input.assigneeId, ts),
         );
       }
 
       const [updateRes] = await binding.batch(stmts);
       const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
       if (!row) {
-        if (nextBrandId !== null) {
-          const brand = await binding
-            .prepare("SELECT visibility, created_by AS createdBy FROM brands WHERE workspace_id = ? AND id = ? LIMIT 1")
-            .bind(scope.workspaceId, nextBrandId)
-            .first<{ visibility: ItemVisibility; createdBy: string }>();
-          if (!brand) throw new Error("FOREIGN KEY constraint failed");
-          if (brand.visibility !== "workspace" && (nextVisibility === "workspace" || brand.createdBy !== scope.userId)) {
-            throw new Error("workspace_piece_requires_workspace_brand");
+        if (input.brandId !== undefined || input.visibility !== undefined) {
+          const livePiece = await binding
+            .prepare("SELECT brand_id AS brandId, visibility, created_by AS createdBy FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1")
+            .bind(scope.workspaceId, input.pieceId)
+            .first<{ brandId: string | null; visibility: ItemVisibility; createdBy: string }>();
+          const effectiveBrandId = input.brandId !== undefined ? input.brandId : (livePiece?.brandId ?? null);
+          const effectiveVisibility = input.visibility ?? livePiece?.visibility ?? existing.visibility;
+          const effectiveAuthor = livePiece?.createdBy ?? existing.createdBy;
+          if (effectiveBrandId !== null) {
+            const brand = await binding
+              .prepare("SELECT visibility, created_by AS createdBy FROM brands WHERE workspace_id = ? AND id = ? LIMIT 1")
+              .bind(scope.workspaceId, effectiveBrandId)
+              .first<{ visibility: ItemVisibility; createdBy: string }>();
+            if (!brand) throw new Error("FOREIGN KEY constraint failed");
+            if (brand.visibility !== "workspace" && (effectiveVisibility === "workspace" || brand.createdBy !== effectiveAuthor)) {
+              throw new Error("workspace_piece_requires_workspace_brand");
+            }
           }
         }
-        if (nextAssigneeId !== null) {
+        if (input.assigneeId !== undefined && input.assigneeId !== null) {
           const member = await binding
             .prepare("SELECT 1 AS ok FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")
-            .bind(scope.workspaceId, nextAssigneeId)
+            .bind(scope.workspaceId, input.assigneeId)
             .first<{ ok: number }>();
           if (!member) throw new Error("FOREIGN KEY constraint failed");
         }
@@ -600,41 +660,70 @@ export class D1ContentRepository implements ContentRepository {
         .first<RawPieceRow>();
       if (!existing) return null;
 
-      const nextTime = input.plannedTime !== undefined ? input.plannedTime : existing.plannedTime;
-      const changed = existing.plannedDate !== input.plannedDate || existing.plannedTime !== nextTime;
+      const hasTimePatch = input.plannedTime !== undefined;
+      const nextTime = hasTimePatch ? input.plannedTime : existing.plannedTime;
+      const changed = existing.plannedDate !== input.plannedDate || (hasTimePatch && existing.plannedTime !== nextTime);
       const ts = nextTimestamp(existing.updatedAt);
       const stmts: D1PreparedStatement[] = [
-        binding
-          .prepare(
-            `UPDATE content_pieces
-             SET planned_date = ?, planned_time = ?, updated_at = ?
-             WHERE workspace_id = ? AND id = ?
-               AND ${EDIT_PIECE_ROW_GUARD}
-             RETURNING ${PIECE_COLS}`,
-          )
-          .bind(input.plannedDate, nextTime, ts, scope.workspaceId, input.pieceId, scope.userId, scope.userId, scope.userId),
+        hasTimePatch
+          ? binding
+              .prepare(
+                `UPDATE content_pieces
+                 SET planned_date = ?, planned_time = ?, updated_at = ?
+                 WHERE workspace_id = ? AND id = ?
+                   AND ${EDIT_PIECE_ROW_GUARD}
+                 RETURNING ${PIECE_COLS}`,
+              )
+              .bind(input.plannedDate, nextTime, ts, scope.workspaceId, input.pieceId, scope.userId, scope.userId, scope.userId)
+          : binding
+              .prepare(
+                `UPDATE content_pieces
+                 SET planned_date = ?, updated_at = ?
+                 WHERE workspace_id = ? AND id = ?
+                   AND ${EDIT_PIECE_ROW_GUARD}
+                 RETURNING ${PIECE_COLS}`,
+              )
+              .bind(input.plannedDate, ts, scope.workspaceId, input.pieceId, scope.userId, scope.userId, scope.userId),
       ];
       if (changed) {
         stmts.push(
-          binding
-            .prepare(
-              `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
-               SELECT ?, p.workspace_id, p.id, 'rescheduled', ?, ?, ?, ?
-               FROM content_pieces p
-               WHERE p.workspace_id = ? AND p.id = ? AND p.planned_date = ? AND p.planned_time IS ? AND p.updated_at = ?`,
-            )
-            .bind(
-              crypto.randomUUID(),
-              formatScheduleValue(existing.plannedDate, existing.plannedTime),
-              formatScheduleValue(input.plannedDate, nextTime),
-              scope.userId,
-              ts,
-              scope.workspaceId,
-              input.pieceId,
-              input.plannedDate,
-              nextTime,
-              ts,
-            ),
+          hasTimePatch
+            ? binding
+                .prepare(
+                  `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+                   SELECT ?, p.workspace_id, p.id, 'rescheduled', ?, ?, ?, ?
+                   FROM content_pieces p
+                   WHERE p.workspace_id = ? AND p.id = ? AND p.planned_date = ? AND p.planned_time IS ? AND p.updated_at = ?`,
+                )
+                .bind(
+                  crypto.randomUUID(),
+                  formatScheduleValue(existing.plannedDate, existing.plannedTime),
+                  formatScheduleValue(input.plannedDate, nextTime ?? null),
+                  scope.userId,
+                  ts,
+                  scope.workspaceId,
+                  input.pieceId,
+                  input.plannedDate,
+                  nextTime ?? null,
+                  ts,
+                )
+            : binding
+                .prepare(
+                  `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+                   SELECT ?, p.workspace_id, p.id, 'rescheduled', ?, CASE WHEN p.planned_time IS NULL THEN p.planned_date ELSE p.planned_date || ' ' || p.planned_time END, ?, ?
+                   FROM content_pieces p
+                   WHERE p.workspace_id = ? AND p.id = ? AND p.planned_date = ? AND p.updated_at = ?`,
+                )
+                .bind(
+                  crypto.randomUUID(),
+                  formatScheduleValue(existing.plannedDate, existing.plannedTime),
+                  scope.userId,
+                  ts,
+                  scope.workspaceId,
+                  input.pieceId,
+                  input.plannedDate,
+                  ts,
+                ),
         );
       }
       const [updateRes] = await binding.batch(stmts);

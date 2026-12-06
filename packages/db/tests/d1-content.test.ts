@@ -202,6 +202,37 @@ describe("Calendario editorial D1: aislamiento multi-tenant, roles, visibilidad 
     // Al borrar la marca en SQL, las piezas sobrevivientes quedan con brand_id = NULL.
     await testEnv.DB.prepare("DELETE FROM brands WHERE id = ?").bind(sharedBrand.id).run();
     expect((await repoOf(U_OWNER).findPieceById(agencyA, ownerPrivatePiece.id))?.brandId).toBeNull();
+
+    // Ediciones parciales concurrentes (renombrar/editar título en paralelo con privatizar) nunca restauran visibilidad previa.
+    const raceBrand = await svcOf(U_OWNER, agencyA, "owner").createBrand({
+      name: "Marca Concurrente",
+      color: "azul",
+      visibility: "workspace",
+    });
+    const racePiece = await svcOf(U_OWNER, agencyA, "owner").createPiece({
+      title: "Pieza Concurrente",
+      plannedDate: "2026-12-17",
+      visibility: "workspace",
+    });
+    await Promise.all([
+      repoOf(U_OWNER).updateBrand({ workspaceId: agencyA, brandId: raceBrand.id, visibility: "private" }),
+      repoOf(U_OWNER).updateBrand({ workspaceId: agencyA, brandId: raceBrand.id, name: "Marca Renombrada" }),
+    ]);
+    expect(await repoOf(U_OWNER).findBrandById(agencyA, raceBrand.id)).toMatchObject({
+      name: "Marca Renombrada",
+      visibility: "private",
+    });
+    expect(await repoOf(U_ADMIN).findBrandById(agencyA, raceBrand.id)).toBeNull();
+
+    await Promise.all([
+      repoOf(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: racePiece.id, visibility: "private" }),
+      repoOf(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: racePiece.id, title: "Pieza Renombrada" }),
+    ]);
+    expect(await repoOf(U_OWNER).findPieceById(agencyA, racePiece.id)).toMatchObject({
+      title: "Pieza Renombrada",
+      visibility: "private",
+    });
+    expect(await repoOf(U_ADMIN).findPieceById(agencyA, racePiece.id)).toBeNull();
   });
 
   it("audita ciclo de vida completo v1 en historial inmutable, respeta roles y pagina resultados", async () => {
