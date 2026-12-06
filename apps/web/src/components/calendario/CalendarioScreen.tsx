@@ -11,9 +11,11 @@ import {
   createContentPieceAction, deleteContentPieceAction, loadContentPieceDetailAction, loadContentSnapshotAction, rescheduleContentPieceAction,
   transitionContentPieceStatusAction, updateContentPieceAction, type ContentActionResult,
 } from "../../actions/content";
+import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
 import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
-import { cambiosDePieza, crearPiezaInput, describirEvento, valoresDesdePieza, valoresNuevaPieza } from "./pieza-edicion";
+import { createCambiosPieza } from "./cambios-pieza";
+import { crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresNuevaPieza } from "./pieza-edicion";
 
 export interface CalendarioScreenProps {
   workspaceId: string;
@@ -33,9 +35,6 @@ const intentar = <T,>(accion: Promise<ContentActionResult<T>>): Promise<ContentA
 
 const VALORES_VACIOS = valoresNuevaPieza("", "");
 
-/** Ningún indicador de carga antes de ~300 ms (docs/diseno/movimiento.md, regla 4). */
-const INDICADOR_DELAY_MS = 300;
-
 /** Una pieza del servicio editorial, lista para los componentes del calendario. */
 export function toPiezaItem(piece: ContentPiece, brands: ReadonlyMap<string, Brand>, nombres: ReadonlyMap<string, string>): CalendarioPiezaItem {
   const brand = piece.brandId ? brands.get(piece.brandId) : undefined;
@@ -44,6 +43,15 @@ export function toPiezaItem(piece: ContentPiece, brands: ReadonlyMap<string, Bra
     canal: piece.channel, estado: piece.status, fecha: piece.plannedDate, hora: piece.plannedTime, campana: piece.campaign || null,
     responsableNombre: piece.assigneeId ? nombres.get(piece.assigneeId) ?? null : null, visibilidad: piece.visibility,
   };
+}
+
+/**
+ * Qué datos se pueden mostrar: los de la consulta actual o, mientras llega la nueva, los anteriores (movimiento.md, regla 5).
+ * Si la consulta nueva falla, los de otro periodo o filtro no se quedan bajo el título nuevo.
+ */
+export function datosVisibles<T>(snapshot: T | null, claveSnapshot: string | null, claveActual: string, cargando: boolean): T | null {
+  if (snapshot === null) return null;
+  return claveSnapshot === claveActual || cargando ? snapshot : null;
 }
 
 /**
@@ -69,7 +77,8 @@ export function memberNames(members: ContentWorkspaceSnapshot["members"], curren
  */
 export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
-  const [snapshot, setSnapshot] = useState<ContentWorkspaceSnapshot | null>(null);
+  const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
+  const [claveGuardado, setClaveGuardado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
   const [indicador, setIndicador] = useState(false);
@@ -84,13 +93,18 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const [accionError, setAccionError] = useState<string | null>(null);
   const detalleLatest = useRef(createLatestWins());
   const [aviso, setAviso] = useState<Omit<CalendarioAvisoProps, "onCerrar"> | null>(null);
-  // Deshacer y Reintentar se pulsan renders después: leen la foto vigente, no la del momento en que se creó el aviso.
-  const snapshotRef = useRef<ContentWorkspaceSnapshot | null>(null);
-  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
+  /** Pieza a la que se refiere el aviso: si cambia por otra vía, su «Deshacer» ya no vale. */
+  const avisoPieza = useRef<string | null>(null);
+  const cambiosPieza = useRef(createCambiosPieza());
 
   const ancla = url.fecha ?? todayDate;
   const rango = useMemo(() => calendarioRango(url.vista, ancla), [url.vista, ancla]);
   const filtro = useMemo(() => toContentFilter(url.filtros, rango), [url.filtros, rango]);
+  const clave = useMemo(() => JSON.stringify(filtro), [filtro]);
+  const snapshot = datosVisibles(guardado, claveGuardado, clave, cargando);
+  // Deshacer y Reintentar se pulsan renders después: leen la foto vigente, no la del momento en que se creó el aviso.
+  const snapshotRef = useRef<ContentWorkspaceSnapshot | null>(null);
+  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
 
   useEffect(() => {
     const onPopState = () => setUrl(parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto()));
@@ -103,14 +117,18 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     void latestWins.current(async (isCurrent) => {
       const result = await loadContentSnapshotAction(workspaceId, filtro).catch(() => null);
       if (!isCurrent()) return;
-      if (result?.ok) { setSnapshot(result.data); setError(null); } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
+      if (result?.ok) { setGuardado(result.data); setClaveGuardado(clave); setError(null); } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
     }, () => setCargando(false));
-  }, [workspaceId, filtro, reintento]);
+  }, [workspaceId, filtro, clave, reintento]);
 
+  const controlIndicador = useRef<ReturnType<typeof createIndicadorCarga> | null>(null);
   useEffect(() => {
-    if (!cargando) { setIndicador(false); return; }
-    const timer = setTimeout(() => setIndicador(true), INDICADOR_DELAY_MS);
-    return () => clearTimeout(timer);
+    const control = createIndicadorCarga(setIndicador);
+    controlIndicador.current = control;
+    return () => control.destruir();
+  }, []);
+  useEffect(() => {
+    if (cargando) controlIndicador.current?.iniciar(); else controlIndicador.current?.terminar();
   }, [cargando]);
 
   const navegar = useCallback((next: CalendarioUrlState) => {
@@ -172,6 +190,12 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     }
   };
 
+  /** Un cambio por otra vía (editar, estado, eliminar) deja sin efecto el aviso de esa pieza y los movimientos en curso. */
+  const tocarPieza = (pieceId: string) => {
+    cambiosPieza.current.iniciar(pieceId);
+    if (avisoPieza.current === pieceId) { avisoPieza.current = null; setAviso(null); }
+  };
+
   const guardar = (valores: PiezaFormValores) => void ejecutar(async () => {
     if (!formulario) return null;
     if (formulario.modo === "crear") {
@@ -183,17 +207,15 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
       else recargar();
       return null;
     }
-    const { update, reschedule } = cambiosDePieza(formulario.piece, valores);
-    let fresca = formulario.piece;
-    if (update) {
-      const result = await intentar(updateContentPieceAction(workspaceId, update));
-      if (!result.ok) return result.message;
-      fresca = result.data;
-    }
-    if (reschedule) {
-      const result = await intentar(rescheduleContentPieceAction(workspaceId, reschedule));
-      if (!result.ok) { recargar(); return result.message; }
-      fresca = result.data;
+    tocarPieza(formulario.piece.id);
+    const { piece: fresca, error: fallo } = await guardarEdicionPieza(formulario.piece, valores, {
+      actualizar: (input) => intentar(updateContentPieceAction(workspaceId, input)),
+      reprogramar: (input) => intentar(rescheduleContentPieceAction(workspaceId, input)),
+    });
+    if (fallo) {
+      // Lo que sí se guardó pasa a ser la base: reintentar solo envía lo que falta, con lo que la persona escribió.
+      if (fresca !== formulario.piece) { setFormulario({ modo: "editar", valores, piece: fresca }); recargar(); }
+      return fallo;
     }
     setFormulario(null);
     recargar();
@@ -205,6 +227,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     if (!piezaDetalle) return null;
     const status = getNextContentStatuses(piezaDetalle.status).find((siguiente) => siguiente === estado);
     if (!status) return null;
+    tocarPieza(piezaDetalle.id);
     const result = await intentar(transitionContentPieceStatusAction(workspaceId, { pieceId: piezaDetalle.id, status }));
     if (!result.ok) return result.message;
     recargar();
@@ -221,22 +244,34 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     const original = actual?.pieces.find((piece) => piece.id === pieceId);
     const role = actual?.members.find((member) => member.userId === currentUserId)?.role ?? null;
     if (!original || original.plannedDate === fecha || !contentPiecePermissions(original, { userId: currentUserId, role }).canEdit) return null;
-    const reemplazar = (pieza: ContentPiece) => setSnapshot((prev) => prev && { ...prev, pieces: prev.pieces.map((p) => (p.id === pieza.id ? pieza : p)) });
+    const reemplazar = (pieza: ContentPiece) => setGuardado((prev) => prev && { ...prev, pieces: prev.pieces.map((p) => (p.id === pieza.id ? pieza : p)) });
+    const esUltimo = cambiosPieza.current.iniciar(pieceId);
     reemplazar({ ...original, plannedDate: fecha });
+    avisoPieza.current = null;
     setAviso(null);
     const result = await intentar(rescheduleContentPieceAction(workspaceId, { pieceId, plannedDate: fecha }));
+    // Otro cambio más nuevo de la misma pieza ya manda en la pantalla: este no revierte ni avisa.
+    if (!esUltimo()) return result;
     if (!result.ok) {
       reemplazar(original);
       if (!opciones.desdeDetalle) {
+        avisoPieza.current = pieceId;
         setAviso({ tono: "error", mensaje: `No se pudo mover «${original.title}»; volvió a su fecha.`, accion: { etiqueta: "Reintentar", onPress: () => void moverPieza(pieceId, fecha) } });
       }
       return result;
     }
     reemplazar(result.data);
+    avisoPieza.current = pieceId;
     setAviso({
       tono: "info",
       mensaje: `«${original.title}» ${opciones.deshaciendo ? "volvió al" : "pasó al"} ${formatCalendarioDateLong(fecha).toLowerCase()}.`,
-      ...(opciones.deshaciendo ? {} : { accion: { etiqueta: "Deshacer", onPress: () => void moverPieza(pieceId, original.plannedDate, { deshaciendo: true }) } }),
+      ...(opciones.deshaciendo ? {} : {
+        accion: {
+          etiqueta: "Deshacer",
+          // Si la pieza cambió después por otra vía, deshacer ya no devolvería lo que la persona espera.
+          onPress: () => { if (esUltimo()) void moverPieza(pieceId, original.plannedDate, { deshaciendo: true }); else { avisoPieza.current = null; setAviso(null); } },
+        },
+      }),
     });
     recargar();
     return result;
@@ -253,6 +288,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
 
   const eliminar = () => void ejecutar(async () => {
     if (!piezaDetalle) return null;
+    tocarPieza(piezaDetalle.id);
     const result = await intentar(deleteContentPieceAction(workspaceId, { pieceId: piezaDetalle.id }));
     if (!result.ok) return result.message;
     cerrarDetalle();
@@ -291,8 +327,8 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
           <button type="button" className="min-h-11 rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)" onClick={recargar}>Reintentar</button>
         </div>
       )}
-      {snapshot === null && !error ? (
-        url.vista === "lista" ? (
+      {snapshot === null ? (
+        error ? null : url.vista === "lista" ? (
           <div aria-hidden="true" className="flex min-h-80 grow flex-col gap-3">
             {Array.from({ length: 3 }, (_, i) => <div key={i} className="min-h-24 rounded-xl bg-(--glass-hover)" />)}
           </div>
@@ -349,7 +385,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         onGuardar={guardar}
         onCerrar={() => { setFormulario(null); setAccionError(null); }}
       />
-      {aviso && <CalendarioAviso {...aviso} onCerrar={() => setAviso(null)} />}
+      {aviso && <CalendarioAviso {...aviso} onCerrar={() => { avisoPieza.current = null; setAviso(null); }} />}
     </section>
   );
 }

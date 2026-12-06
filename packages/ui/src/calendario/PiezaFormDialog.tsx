@@ -69,13 +69,21 @@ function Selector({ etiqueta, valor, opciones, onCambio, vacio }: {
   );
 }
 
+/** Una fecha `AAAA-MM-DD` que existe en el calendario (el campo puede quedar vacío o a medias en algunos navegadores). */
+export function fechaPiezaValida(fecha: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return false;
+  const dia = new Date(`${fecha}T00:00:00Z`);
+  return !Number.isNaN(dia.getTime()) && dia.toISOString().slice(0, 10) === fecha;
+}
+
 /** Crear o editar una pieza: diálogo en escritorio y hoja inferior en móvil (misma superficie que el resto del espacio). */
 export function PiezaFormDialog({
   isOpen, modo, valoresIniciales, marcas, personas, usuarioId, puedeCompartir, puedeCambiarVisibilidad, guardando, error, onGuardar, onCerrar,
 }: PiezaFormDialogProps) {
   const [valores, setValores] = useState(valoresIniciales);
   const [tituloVacio, setTituloVacio] = useState(false);
-  useEffect(() => { if (isOpen) { setValores(valoresIniciales); setTituloVacio(false); } }, [isOpen, valoresIniciales]);
+  const [fechaInvalida, setFechaInvalida] = useState(false);
+  useEffect(() => { if (isOpen) { setValores(valoresIniciales); setTituloVacio(false); setFechaInvalida(false); } }, [isOpen, valoresIniciales]);
 
   const cambiar = <K extends keyof PiezaFormValores>(clave: K, valor: PiezaFormValores[K]) => setValores((prev) => ({ ...prev, [clave]: valor }));
   const cambiarCompartida = (compartida: boolean) => setValores((prev) => ({
@@ -88,7 +96,11 @@ export function PiezaFormDialog({
 
   const enviar = (event: FormEvent) => {
     event.preventDefault();
-    if (!valores.titulo.trim()) { setTituloVacio(true); return; }
+    const sinTitulo = !valores.titulo.trim();
+    const sinFecha = !fechaPiezaValida(valores.fecha);
+    setTituloVacio(sinTitulo);
+    setFechaInvalida(sinFecha);
+    if (sinTitulo || sinFecha) return;
     onGuardar({ ...valores, titulo: valores.titulo.trim(), campana: valores.campana.trim() });
   };
 
@@ -111,9 +123,10 @@ export function PiezaFormDialog({
                 {tituloVacio && <p className="m-0 text-xs text-(--status-danger-text)">Escribe un título.</p>}
               </TextField>
               <div className="grid grid-cols-2 gap-3">
-                <TextField value={valores.fecha} onChange={(v) => cambiar("fecha", v)} isRequired>
+                <TextField value={valores.fecha} onChange={(v) => { cambiar("fecha", v); if (fechaPiezaValida(v)) setFechaInvalida(false); }} isRequired isInvalid={fechaInvalida}>
                   <Label>Fecha</Label>
                   <Input type="date" className="min-h-11" />
+                  {fechaInvalida && <p className="m-0 text-xs text-(--status-danger-text)">Elige una fecha.</p>}
                 </TextField>
                 <TextField value={valores.hora} onChange={(v) => cambiar("hora", v)}>
                   <Label>Hora (opcional)</Label>

@@ -44,6 +44,42 @@ export function cambiosDePieza(piece: ContentPiece, valores: PiezaFormValores): 
   };
 }
 
+type Resultado<T> = { ok: true; data: T } | { ok: false; message: string };
+
+export interface GuardadoEdicion {
+  /** La pieza como quedó en el servidor (la original si no se guardó nada). */
+  piece: ContentPiece;
+  /** `null` si se guardó todo; si no, qué falló, diciendo si una parte sí quedó guardada. */
+  error: string | null;
+}
+
+/**
+ * Guarda una edición con las dos acciones del servicio. Si el resto se guarda pero la fecha no, no se presenta como
+ * un fallo total: se dice qué quedó guardado y se devuelve la pieza nueva para que reintentar solo envíe la fecha.
+ */
+export async function guardarEdicionPieza(
+  piece: ContentPiece,
+  valores: PiezaFormValores,
+  acciones: {
+    actualizar: (input: UpdateContentPieceInput) => Promise<Resultado<ContentPiece>>;
+    reprogramar: (input: RescheduleContentPieceInput) => Promise<Resultado<ContentPiece>>;
+  },
+): Promise<GuardadoEdicion> {
+  const { update, reschedule } = cambiosDePieza(piece, valores);
+  let actual = piece;
+  if (update) {
+    const result = await acciones.actualizar(update);
+    if (!result.ok) return { piece, error: result.message };
+    actual = result.data;
+  }
+  if (reschedule) {
+    const result = await acciones.reprogramar(reschedule);
+    if (!result.ok) return { piece: actual, error: update ? `Se guardaron los demás cambios, pero no la nueva fecha: ${result.message}` : result.message };
+    actual = result.data;
+  }
+  return { piece: actual, error: null };
+}
+
 const estado = (valor: string | null) => (valor && valor in ESTADO_PIEZA_LABEL ? ESTADO_PIEZA_LABEL[valor as CalendarioEstadoPieza].toLowerCase() : "otro estado");
 
 /** «2026-12-08 10:00» o «2026-12-08», como los guarda el historial al reprogramar. */
