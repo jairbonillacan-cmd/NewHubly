@@ -1,0 +1,160 @@
+name: Migraciones de D1 en producción
+
+# ADR 0013 y ADR 0015 (Issue #336):
+# Las migraciones remotas de Cloudflare D1 en producción salen únicamente desde
+# `refs/heads/produccion`, tras simulación previa, validación exacta del SHA y
+# aprobación humana en el entorno protegido `production`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      aplicar:
+        description: Aplicar las migraciones D1 pendientes después de la aprobación
+        type: boolean
+        default: false
+      sha_simulado:
+        description: SHA completo (40 hex) de la simulación aprobada, obligatorio al aplicar
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: d1-produccion
+  cancel-in-progress: false
+
+jobs:
+  validar:
+    name: validar
+    if: github.ref == 'refs/heads/produccion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      deployments: read
+    steps:
+      - name: Validar SHA completo (40 hex) de la simulación aprobada
+        if: inputs.aplicar == true
+        env:
+          EXPECTED_SHA: ${{ inputs.sha_simulado }}
+        run: |
+          set -euo pipefail
+          if ! [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Error: sha_simulado debe ser un SHA hexadecimal completo de 40 caracteres en minúsculas." >&2
+            exit 1
+          fi
+          test "$EXPECTED_SHA" = "$GITHUB_SHA"
+
+      - name: Exigir revisores y ramas limitadas en el entorno de producción
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/environments/production" |
+            jq -e 'any(.protection_rules[]; .type == "required_reviewers" and (.reviewers | length > 0))
+              and .deployment_branch_policy != null
+              and .deployment_branch_policy.custom_branch_policies == true' >/dev/null
+
+  migrar:
+    name: migrar
+    needs: validar
+    if: success() && github.ref == 'refs/heads/produccion'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413 # v6.1.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+
+      - name: Validar secretos de Cloudflare y configuración real de D1 en producción
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          token_trimmed="${CLOUDFLARE_API_TOKEN:-}"
+          token_trimmed="${token_trimmed//[[:space:]]/}"
+          account_trimmed="${CLOUDFLARE_ACCOUNT_ID:-}"
+          account_trimmed="${account_trimmed//[[:space:]]/}"
+          if [ -z "$token_trimmed" ]; then
+            echo "Error: falta el secreto CLOUDFLARE_API_TOKEN en el entorno production." >&2
+            exit 1
+          fi
+          if [ -z "$account_trimmed" ]; then
+            echo "Error: falta el secreto CLOUDFLARE_ACCOUNT_ID en el entorno production." >&2
+            exit 1
+          fi
+
+          node --input-type=module - "apps/web/wrangler.jsonc" <<'EOF'
+          import { readFileSync } from "node:fs";
+
+          const NIL_UUID = "00000000-0000-0000-0000-000000000000";
+          const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+          const configPath = process.argv[2] ?? "apps/web/wrangler.jsonc";
+          const raw = readFileSync(configPath, "utf8");
+          const stripped = raw
+            .replace(/"(?:\\.|[^"\\])*"|\/\/[^\r\n]*|\/\*[\s\S]*?\*\//g, (token) => (token.startsWith('"') ? token : ""))
+            .replace(/"(?:\\.|[^"\\])*"|,\s*(?=[}\]])/g, (token) => (token.startsWith('"') ? token : ""));
+          const config = JSON.parse(stripped);
+          const d1List = config?.env?.production?.d1_databases;
+          const db = Array.isArray(d1List) ? d1List[0] : undefined;
+          const dbId = typeof db?.database_id === "string" ? db.database_id.trim() : "";
+
+          if (db?.binding !== "DB") {
+            console.error("Error: apps/web/wrangler.jsonc no define env.production.d1_databases[0] con binding DB.");
+            process.exit(1);
+          }
+          if (!UUID_RE.test(dbId)) {
+            console.error("Error: env.production.d1_databases[0].database_id no es un UUID válido.");
+            process.exit(1);
+          }
+          if (dbId.toLowerCase() === NIL_UUID) {
+            console.error(
+              "Error: env.production.d1_databases[0].database_id conserva el placeholder 00000000-0000-0000-0000-000000000000 (sustituir en Fase 6).",
+            );
+            process.exit(1);
+          }
+          console.log("Configuración D1 de producción verificada (binding DB con database_id real).");
+          EOF
+
+      - name: Simular y listar migraciones D1 pendientes en producción
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CI: "true"
+        run: |
+          set -euo pipefail
+          echo "SHA verificado: $GITHUB_SHA"
+          # `pnpm --filter @hubly/web exec` ejecuta en `apps/web`, por lo que `--config wrangler.jsonc` apunta a `apps/web/wrangler.jsonc`.
+          pnpm --filter @hubly/web exec wrangler d1 migrations list DB --remote --env production --config wrangler.jsonc
+
+      - name: Aplicar migraciones D1 y confirmar cero pendientes
+        if: inputs.aplicar == true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CI: "true"
+        run: |
+          set -euo pipefail
+          LIST_LOG="$(mktemp)"
+          trap 'rm -f "$LIST_LOG"' EXIT
+          # `pnpm --filter @hubly/web exec` ejecuta en `apps/web`, por lo que `--config wrangler.jsonc` apunta a `apps/web/wrangler.jsonc`.
+          pnpm --filter @hubly/web exec wrangler d1 migrations apply DB --remote --env production --config wrangler.jsonc --force < /dev/null
+          pnpm --filter @hubly/web exec wrangler d1 migrations list DB --remote --env production --config wrangler.jsonc 2>&1 | tee "$LIST_LOG"
+          if grep -Fq "Migrations to be applied:" "$LIST_LOG"; then
+            echo "Error: siguen existiendo migraciones D1 pendientes tras aplicar." >&2
+            exit 1
+          fi
+          if ! grep -Fq "No migrations to apply!" "$LIST_LOG"; then
+            echo "Error: wrangler no confirmó cero migraciones pendientes tras aplicar." >&2
+            exit 1
+          fi
