@@ -16,9 +16,9 @@
     "@hubly/integrations": "workspace:*",
     "@hubly/ui": "workspace:*",
     "@supabase/ssr": "0.12.7",
-    "@supabase/supabase-js": "2.118.0",
+    "@supabase/supabase-js": "2.120.0",
     "better-auth": "1.7.29",
-    "next": "16.4.6",
+    "next": "16.5.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "0.0.1"
