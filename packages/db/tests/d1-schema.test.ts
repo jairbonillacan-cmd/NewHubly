@@ -38,8 +38,9 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
       "workspace_members_user_workspace_idx", "workspace_invitations_active_email_idx",
       "workspace_invitations_workspace_status_idx", "chat_messages_author_created_idx",
       "chat_messages_thread_idx", "chat_mentions_unread_idx", "chat_attachment_reservations_ws_msg_idx",
-      "brands_workspace_visibility_archived_idx", "content_pieces_workspace_planned_date_idx",
-      "content_pieces_workspace_brand_idx", "content_piece_events_workspace_piece_at_idx",
+      "brands_workspace_visibility_archived_idx", "brands_workspace_created_idx",
+      "content_pieces_workspace_planned_date_idx", "content_pieces_workspace_brand_idx",
+      "content_pieces_workspace_visibility_archived_idx", "content_piece_events_workspace_piece_at_idx",
     ]) {
       expect(indexNames.has(required), `Falta índice ${required}`).toBe(true);
     }

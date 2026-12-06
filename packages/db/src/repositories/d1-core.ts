@@ -524,7 +524,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       const candidatePersonalId = crypto.randomUUID(), ts = nowIso();
       const personalWsSubquery = "(SELECT w.id FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ? ORDER BY w.created_at ASC LIMIT 1)";
       const hasPersonalSubquery = `EXISTS (SELECT 1 FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ?)`;
-      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
+      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
 
       const stmts: D1PreparedStatement[] = [
         binding.prepare(
@@ -536,7 +536,8 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND ${hasPrivateSubquery}`,
         ).bind(
           candidatePersonalId, `workspace-${candidatePersonalId.replaceAll("-", "").slice(0, 12)}`, ts, ts,
-          ...guardBinds, targetUserId, targetUserId, wsId, wsId, targetUserId, wsId, targetUserId,
+          ...guardBinds, targetUserId, targetUserId, wsId,
+          wsId, targetUserId, wsId, targetUserId, wsId, targetUserId, wsId, targetUserId,
         ),
         binding.prepare(
           "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) SELECT id, ?, 'owner', ? FROM workspaces WHERE id = ?",
@@ -548,6 +549,18 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
+          `UPDATE content_pieces
+           SET brand_id = CASE
+                 WHEN brand_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM brands b
+                   WHERE b.workspace_id = content_pieces.workspace_id AND b.id = content_pieces.brand_id
+                     AND b.created_by = ? AND b.visibility = 'private'
+                 ) THEN NULL ELSE brand_id END,
+               assignee_id = CASE WHEN assignee_id IS NOT NULL AND assignee_id <> ? THEN NULL ELSE assignee_id END
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, targetUserId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
           `UPDATE notes SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
@@ -557,12 +570,31 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // Mover marcas privadas cascada piezas privadas ligadas y sus eventos vía ON UPDATE CASCADE.
+        binding.prepare(
+          `UPDATE brands SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `DELETE FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
           `DELETE FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `DELETE FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `DELETE FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(

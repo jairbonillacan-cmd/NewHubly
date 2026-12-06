@@ -327,7 +327,7 @@ export const contentPieceEvents = sqliteTable("content_piece_events", {
   actorId: text("actor_id").notNull(),
   at: text("at").notNull(),
 }, (t) => [
-  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "content_piece_events_workspace_piece_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "content_piece_events_workspace_piece_fk" }).onUpdate("cascade").onDelete("cascade"),
   index("content_piece_events_workspace_piece_at_idx").on(t.workspaceId, t.pieceId, t.at),
 ]);
 

@@ -288,4 +288,147 @@ describe("Calendario editorial D1: aislamiento multi-tenant, roles, visibilidad 
     const leftover = await testEnv.DB.prepare("SELECT count(*) AS n FROM content_piece_events WHERE piece_id = ?").bind(piece.id).first<{ n: number }>();
     expect(leftover?.n).toBe(0);
   });
+
+  it("cierra los hallazgos adversarios: sin eventos fantasma, inmutabilidad de eventos/autor, fechas/longitudes SQL, oráculos, acentos ES y reubicación NV-1 al expulsar", async () => {
+    // 1. Concurrencia sin eventos fantasma en transitionPieceStatus y updatePiece (hallazgo #1).
+    const concurrentPiece = await svcOf(U_OWNER, agencyA, "owner").createPiece({
+      title: "Pieza concurrencia eventos",
+      plannedDate: "2026-12-20",
+      visibility: "workspace",
+    });
+    const transitions = await Promise.allSettled([
+      svcOf(U_ADMIN, agencyA, "admin").transitionPieceStatus({ pieceId: concurrentPiece.id, status: "borrador" }),
+      svcOf(U_EDITOR, agencyA, "editor").transitionPieceStatus({ pieceId: concurrentPiece.id, status: "borrador" }),
+    ]);
+    expect(transitions.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(transitions.filter((r) => r.status === "rejected")).toHaveLength(1);
+    const statusEvents = (await repoOf(U_OWNER).listPieceEvents(agencyA, concurrentPiece.id)).filter((e) => e.kind === "status");
+    expect(statusEvents).toHaveLength(1);
+
+    const ownerPrivateBrand = await svcOf(U_OWNER, agencyA, "owner").createBrand({
+      name: "Marca Privada Oráculo",
+      visibility: "private",
+    });
+    const assignRace = await Promise.allSettled([
+      repoOf(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: concurrentPiece.id, assigneeId: U_EDITOR }),
+      repoOf(U_ADMIN).updatePiece({ workspaceId: agencyA, pieceId: concurrentPiece.id, assigneeId: U_EDITOR, brandId: ownerPrivateBrand.id }),
+    ]);
+    expect(assignRace[0].status).toBe("fulfilled");
+    expect(assignRace[1].status).toBe("rejected");
+    const assignedEvents = (await repoOf(U_OWNER).listPieceEvents(agencyA, concurrentPiece.id)).filter((e) => e.kind === "assigned");
+    expect(assignedEvents).toHaveLength(1);
+    expect(assignedEvents[0]?.actorId).toBe(U_OWNER);
+
+    // 2. Oráculo de existencia cerrado: marca privada ajena produce exactamente el mismo error que UUID inexistente (hallazgo #6).
+    const errPrivate = await repoOf(U_ADMIN)
+      .createPiece({
+        workspaceId: agencyA,
+        brandId: ownerPrivateBrand.id,
+        createdBy: U_ADMIN,
+        title: "Probe privada",
+        brief: "",
+        campaign: "",
+        channel: "instagram",
+        plannedDate: "2026-12-20",
+        plannedTime: null,
+        assigneeId: null,
+        status: "idea",
+        visibility: "private",
+      })
+      .catch((e: Error) => e.message);
+    const errMissing = await repoOf(U_ADMIN)
+      .createPiece({
+        workspaceId: agencyA,
+        brandId: crypto.randomUUID(),
+        createdBy: U_ADMIN,
+        title: "Probe inexistente",
+        brief: "",
+        campaign: "",
+        channel: "instagram",
+        plannedDate: "2026-12-20",
+        plannedTime: null,
+        assigneeId: null,
+        status: "idea",
+        visibility: "private",
+      })
+      .catch((e: Error) => e.message);
+    expect(errPrivate).toBe("FOREIGN KEY constraint failed");
+    expect(errMissing).toBe(errPrivate);
+
+    // 3. Inmutabilidad de `created_by`, bloqueo de DELETE directo en `content_piece_events` y CHECKs estrictos (hallazgos #2 y #7).
+    await expect(
+      testEnv.DB.prepare("UPDATE brands SET created_by = ? WHERE id = ?").bind(U_ADMIN, ownerPrivateBrand.id).run(),
+    ).rejects.toThrow(/brand_author_immutable/);
+    await expect(
+      testEnv.DB.prepare("UPDATE content_pieces SET created_by = ? WHERE id = ?").bind(U_EDITOR, concurrentPiece.id).run(),
+    ).rejects.toThrow(/content_piece_author_immutable/);
+    await expect(
+      testEnv.DB.prepare("DELETE FROM content_piece_events WHERE piece_id = ?").bind(concurrentPiece.id).run(),
+    ).rejects.toThrow(/content_piece_events_immutable/);
+    await expect(
+      testEnv.DB
+        .prepare("INSERT INTO content_pieces (id, workspace_id, created_by, visibility, title, planned_date) VALUES (?, ?, ?, 'private', 'Fecha imposible', '2026-02-30')")
+        .bind(crypto.randomUUID(), agencyA, U_OWNER)
+        .run(),
+    ).rejects.toThrow(/CHECK constraint failed/);
+    await expect(
+      testEnv.DB
+        .prepare("INSERT INTO content_pieces (id, workspace_id, created_by, visibility, title, planned_date) VALUES (?, ?, ?, 'private', ?, '2026-12-20')")
+        .bind(crypto.randomUUID(), agencyA, U_OWNER, `${" ".repeat(200)}a${" ".repeat(200)}`)
+        .run(),
+    ).rejects.toThrow(/CHECK constraint failed/);
+
+    // 4. Filtro por campaña en español con acentos y Ñ insensible a mayúsculas (hallazgo #4).
+    const esPiece = await svcOf(U_OWNER, agencyA, "owner").createPiece({
+      title: "Campaña con acentos",
+      campaign: "Éxito Año Nuevo",
+      plannedDate: "2026-12-21",
+      visibility: "workspace",
+    });
+    expect((await repoOf(U_OWNER).listPieces(agencyA, { campaign: "Éxito Año Nuevo" })).map((p) => p.id)).toContain(esPiece.id);
+    expect((await repoOf(U_OWNER).listPieces(agencyA, { campaign: "éxito año nuevo" })).map((p) => p.id)).toContain(esPiece.id);
+    expect((await repoOf(U_OWNER).listPieces(agencyA, { campaign: "ÉXITO AÑO NUEVO" })).map((p) => p.id)).toContain(esPiece.id);
+
+    // 5. Reubicación NV-1 de marcas/piezas privadas y limpieza de `assignee_id` al remover miembro (hallazgo #3).
+    const tempAgency = await createSeededAgency("Agencia Salida NV-1");
+    const wsBrand = await svcOf(U_OWNER, tempAgency, "owner").createBrand({ name: "Marca Agencia", visibility: "workspace" });
+    const adminPrivateBrand = await svcOf(U_ADMIN, tempAgency, "admin").createBrand({ name: "Marca Privada Admin", visibility: "private" });
+    const adminPrivateWithOwnBrand = await svcOf(U_ADMIN, tempAgency, "admin").createPiece({
+      brandId: adminPrivateBrand.id,
+      title: "Privada con marca privada",
+      plannedDate: "2026-12-22",
+      visibility: "private",
+    });
+    const adminPrivateWithWsBrand = await svcOf(U_ADMIN, tempAgency, "admin").createPiece({
+      brandId: wsBrand.id,
+      title: "Privada con marca agencia",
+      plannedDate: "2026-12-22",
+      visibility: "private",
+    });
+    const agencyAssignedToAdmin = await svcOf(U_OWNER, tempAgency, "owner").createPiece({
+      brandId: wsBrand.id,
+      title: "Compartida asignada al admin saliente",
+      plannedDate: "2026-12-22",
+      assigneeId: U_ADMIN,
+      visibility: "workspace",
+    });
+
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(tempAgency, U_ADMIN);
+
+    // La pieza compartida de la agencia limpia su `assignee_id` automáticamente.
+    expect((await repoOf(U_OWNER).findPieceById(tempAgency, agencyAssignedToAdmin.id))?.assigneeId).toBeNull();
+    // El admin saliente conserva su marca privada, ambas piezas privadas y sus eventos en su espacio personal (NV-1).
+    const adminWorkspaces = await new D1WorkspaceRepository(tenantOf(U_ADMIN)).listUserWorkspaces();
+    const adminPersonal = adminWorkspaces.find((w) => w.kind === "personal");
+    expect(adminPersonal).toBeDefined();
+    expect((await repoOf(U_ADMIN).findBrandById(adminPersonal!.id, adminPrivateBrand.id))?.name).toBe("Marca Privada Admin");
+    expect((await repoOf(U_ADMIN).findPieceById(adminPersonal!.id, adminPrivateWithOwnBrand.id))?.brandId).toBe(adminPrivateBrand.id);
+    expect((await repoOf(U_ADMIN).findPieceById(adminPersonal!.id, adminPrivateWithWsBrand.id))?.brandId).toBeNull();
+    expect((await repoOf(U_ADMIN).listPieceEvents(adminPersonal!.id, adminPrivateWithOwnBrand.id)).map((e) => e.kind)).toEqual(["created"]);
+
+    // Al borrar el espacio completo, las tablas y eventos caen en cascada sin que el trigger lo impida.
+    await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(tempAgency).run();
+    const remaining = await testEnv.DB.prepare("SELECT count(*) AS n FROM content_piece_events WHERE workspace_id = ?").bind(tempAgency).first<{ n: number }>();
+    expect(remaining?.n).toBe(0);
+  });
 });

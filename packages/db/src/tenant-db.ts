@@ -1,10 +1,10 @@
 import "server-only";
 import type { D1Database, D1PreparedStatement } from "@cloudflare/workers-types";
-import { and, eq } from "drizzle-orm";
+import { and, eq, getTableName } from "drizzle-orm";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import type { WorkspaceKind, WorkspaceRole } from "@hubly/domain";
 import { createRawD1Database, ensureD1ForeignKeys, type HublyD1Database } from "./d1-client";
-import { account, session, user, verification, workspaceMembers, workspaces } from "./schema-d1";
+import { account, d1Schema, session, user, verification, workspaceMembers, workspaces } from "./schema-d1";
 
 export interface VerifiedUserSession {
   userId: string;
@@ -137,12 +137,13 @@ const FORBIDDEN_AUTH_SQL_KEYWORDS = new Set([
   "analyze", "with", "replace", "begin", "commit", "rollback", "savepoint", "release",
   "union", "intersect", "except", "load_extension", "indexed", "window",
 ]);
-const FORBIDDEN_BUSINESS_TABLES = new Set([
-  "workspaces", "workspace_members", "workspace_invitations", "notes", "todos",
-  "user_preferences", "user_presence", "chat_conversations", "chat_messages", "chat_reads",
-  "chat_reactions", "chat_mentions", "chat_typing", "chat_quotas", "chat_attachments",
-  "chat_attachment_reservations",
-]);
+// Derivado automáticamente de `d1Schema` excluyendo las 4 tablas de Better Auth (Corrections as Code):
+// cualquier tabla de negocio nueva queda bloqueada en el proxy de Auth sin posibilidad de deriva.
+const FORBIDDEN_BUSINESS_TABLES: ReadonlySet<string> = new Set(
+  Object.values(d1Schema)
+    .map((table) => getTableName(table) as string)
+    .filter((name) => !ALLOWED_AUTH_TABLES.has(name)),
+);
 /**
  * Palabras clave reservadas de SQLite que cierran una cláusula FROM a su nivel de paréntesis.
  * Nota: `on` y `using` NO cierran `FROM`; `offset` y `window` tampoco porque SQLite los admite como alias sin comillas
