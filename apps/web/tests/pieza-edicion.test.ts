@@ -1,7 +1,7 @@
 import type { ContentPiece } from "@hubly/application";
 import { createContentPieceSchema, rescheduleContentPieceSchema, updateContentPieceSchema } from "@hubly/contracts";
 import { describe, expect, it } from "vitest";
-import { cambiosDePieza, crearPiezaInput, describirEvento, valoresDesdePieza, valoresNuevaPieza } from "../src/components/calendario/pieza-edicion";
+import { cambiosDePieza, crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresNuevaPieza } from "../src/components/calendario/pieza-edicion";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -51,5 +51,38 @@ describe("Crear y editar piezas desde el calendario (issue 196)", () => {
     expect(evento("assigned", ME, null)).toBe("Bea: quitó a Tú como responsable");
     const ajena = describirEvento({ id: "e", workspaceId: "w", pieceId: PIEZA, kind: "created", from: null, to: null, actorId: "x", at: "" }, nombres).texto;
     expect(ajena).not.toContain("x:");
+  });
+
+  describe("guardar una edición con título y fecha nuevos (issue 365)", () => {
+    const valores = { ...valoresDesdePieza(pieza), titulo: "Reel final", fecha: "2026-12-09" };
+    const guardada = { ...pieza, title: "Reel final" };
+
+    it("si la fecha falla tras guardar el resto, lo dice y devuelve la pieza guardada para reintentar solo la fecha", async () => {
+      const resultado = await guardarEdicionPieza(pieza, valores, {
+        actualizar: async () => ({ ok: true, data: guardada }),
+        reprogramar: async () => ({ ok: false, message: "Sin conexión." }),
+      });
+      expect(resultado).toEqual({ piece: guardada, error: "Se guardaron los demás cambios, pero no la nueva fecha: Sin conexión." });
+      expect(cambiosDePieza(resultado.piece, valores)).toMatchObject({ update: null, reschedule: { plannedDate: "2026-12-09" } });
+    });
+
+    it("si falla lo primero no se intenta la fecha ni se da nada por guardado", async () => {
+      let reprogramada = false;
+      const resultado = await guardarEdicionPieza(pieza, valores, {
+        actualizar: async () => ({ ok: false, message: "No tienes permiso." }),
+        reprogramar: async () => { reprogramada = true; return { ok: true, data: pieza }; },
+      });
+      expect(resultado).toEqual({ piece: pieza, error: "No tienes permiso." });
+      expect(reprogramada).toBe(false);
+    });
+
+    it("si todo sale bien devuelve la pieza final sin error", async () => {
+      const final = { ...guardada, plannedDate: "2026-12-09" };
+      const resultado = await guardarEdicionPieza(pieza, valores, {
+        actualizar: async () => ({ ok: true, data: guardada }),
+        reprogramar: async () => ({ ok: true, data: final }),
+      });
+      expect(resultado).toEqual({ piece: final, error: null });
+    });
   });
 });

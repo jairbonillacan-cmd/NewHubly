@@ -20,7 +20,7 @@
     "@cloudflare/vitest-plugin": "1.10.3",
     "@cloudflare/workers-types": "5.20261203.1",
     "@hubly/config": "workspace:*",
-    "@types/node": "26.6.6",
+    "@types/node": "26.6.11",
     "wrangler": "4.171.0"
   }
 }

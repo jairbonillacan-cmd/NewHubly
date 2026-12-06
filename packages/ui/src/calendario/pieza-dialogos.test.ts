@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { accionEstado, marcasDisponibles, responsablesDisponibles, type PiezaFormMarca } from "../index";
+import { accionEstado, fechaPiezaValida, marcasDisponibles, responsablesDisponibles, type PiezaFormMarca } from "../index";
 
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const ME = "yo";
@@ -38,5 +38,13 @@ describe("Diálogos de pieza del calendario (issue 196)", () => {
     expect(accionEstado("revision")).toBe("Enviar a revisión");
     expect(accionEstado("aprobada")).toBe("Aprobar");
     expect(accionEstado("idea")).toBe("Volver a idea");
+  });
+
+  it("el formulario no guarda sin una fecha válida (issue 365)", () => {
+    expect(fechaPiezaValida("2026-12-09")).toBe(true);
+    expect(fechaPiezaValida("")).toBe(false);
+    expect(fechaPiezaValida("2026-02-30")).toBe(false);
+    expect(fechaPiezaValida("2026-12")).toBe(false);
+    expect(read("PiezaFormDialog.tsx")).toContain("fechaInvalida");
   });
 });
