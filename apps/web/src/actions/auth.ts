@@ -15,6 +15,7 @@ import {
   getVerifiedServerSession,
   persistActiveWorkspaceCookie,
   resolveServerRequestHeaders,
+  verifyTurnstileForAction,
 } from "../server/composition";
 
 /**
@@ -28,6 +29,9 @@ const firstIssue = (issues: ReadonlyArray<{ message: string }>) => issues[0]?.me
 export async function signInWithPasswordAction(input: SignInWithPasswordInput): Promise<{ ok: true; workspaceId: string; userId: string } | AuthFailure> {
   const parsed = signInWithPasswordSchema.safeParse(input);
   if (!parsed.success) return failure(firstIssue(parsed.error.issues));
+
+  const turnstile = await verifyTurnstileForAction(parsed.data.turnstileToken, "login");
+  if (!turnstile.ok) return failure(turnstile.message);
 
   let authResult: { headers: Headers; response: { user?: { id?: string } | null } | null };
   try {
@@ -52,6 +56,9 @@ export async function signInWithPasswordAction(input: SignInWithPasswordInput): 
 export async function signUpWithPasswordAction(input: SignUpWithPasswordInput): Promise<{ ok: true; workspaceId: string | null; requiresEmailConfirmation: boolean } | AuthFailure> {
   const parsed = signUpWithPasswordSchema.safeParse(input);
   if (!parsed.success) return failure(firstIssue(parsed.error.issues));
+
+  const turnstile = await verifyTurnstileForAction(parsed.data.turnstileToken, "signup");
+  if (!turnstile.ok) return failure(turnstile.message);
 
   let authResult: { headers: Headers; response: { token?: string | null; user?: { id?: string } | null } | null };
   try {
@@ -86,6 +93,10 @@ export async function signUpWithPasswordAction(input: SignUpWithPasswordInput): 
 export async function signInWithMagicLinkAction(input: SignInWithMagicLinkInput): Promise<{ ok: true; message: string } | AuthFailure> {
   const parsed = signInWithMagicLinkSchema.safeParse(input);
   if (!parsed.success) return failure(firstIssue(parsed.error.issues));
+
+  const turnstile = await verifyTurnstileForAction(parsed.data.turnstileToken, "login");
+  if (!turnstile.ok) return failure(turnstile.message);
+
   try {
     const auth = await getBetterAuth();
     await auth.api.signInMagicLink({

@@ -14,7 +14,7 @@ import {
   listPendingInvitationsUseCase, listTodosUseCase, listUserWorkspacesUseCase, listWorkspaceMembersUseCase,
   WallpaperImageError, persistActiveWorkspaceCookie, pinNoteUseCase, removeOrLeaveMemberUseCase, removeUserWallpaper, revokePendingWorkspaceInvitation, saveUserPreferencesUseCase,
   signUserWallpaper, uploadUserWallpaper, loadUserProfile, removeUserAvatar, saveUserDisplayName, saveUserPresence, uploadUserAvatar,
-  toggleTodoUseCase, updateNoteUseCase, updateTodoUseCase, type AcceptInvitationResult, type UserWorkspaceSummary, type WorkspaceInvitationRecord,
+  toggleTodoUseCase, TURNSTILE_ERROR_MESSAGE, updateNoteUseCase, updateTodoUseCase, verifyTurnstileForAction, type AcceptInvitationResult, type UserWorkspaceSummary, type WorkspaceInvitationRecord,
 } from "../server/composition";
 
 import { composeChatService, isChatEnabled } from "../server/composition/chat";
@@ -134,10 +134,18 @@ export async function revokeWorkspaceInvitationAction(input: { workspaceId?: str
   return revokePendingWorkspaceInvitation(await ensureAuthenticatedWorkspace(parsed.workspaceId), parsed.invitationId);
 }
 /** Devuelve un resultado con código en vez de lanzar: así el aviso en español llega también en producción. */
-export async function acceptWorkspaceInvitationAction(input: { token: string }): Promise<AcceptInvitationResult> {
+export async function acceptWorkspaceInvitationAction(input: { token: string; turnstileToken?: string }): Promise<AcceptInvitationResult> {
   const parsed = acceptInvitationActionSchema.safeParse(input);
   if (!parsed.success) {
+    const onlyTurnstileFailed = parsed.error.issues.every((issue) => issue.path[0] === "turnstileToken");
+    if (onlyTurnstileFailed) {
+      return { ok: false, code: "ERROR", message: TURNSTILE_ERROR_MESSAGE };
+    }
     return { ok: false, code: "INVALIDA", message: "La invitación no es válida, ya se usó, se revocó o venció. Pide un enlace nuevo a quien administra la agencia." };
+  }
+  const turnstile = await verifyTurnstileForAction(parsed.data.turnstileToken, "invitation");
+  if (!turnstile.ok) {
+    return { ok: false, code: "ERROR", message: turnstile.message };
   }
   return acceptWorkspaceInvitationSafely(parsed.data.token);
 }

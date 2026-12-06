@@ -84,9 +84,10 @@ export const exportDataSchema = z.object({
 });
 const emailField = z.string().trim().email('Correo electrónico inválido');
 const passField = z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128);
-export const signInWithPasswordSchema = z.object({ email: emailField, password: passField });
-export const signUpWithPasswordSchema = z.object({ email: emailField, password: passField, workspaceName: z.string().trim().min(1).max(80).optional() });
-export const signInWithMagicLinkSchema = z.object({ email: emailField });
+const turnstileTokenField = z.string().max(2048, 'No pudimos verificar que eres una persona. Inténtalo de nuevo.').optional();
+export const signInWithPasswordSchema = z.object({ email: emailField, password: passField, turnstileToken: turnstileTokenField });
+export const signUpWithPasswordSchema = z.object({ email: emailField, password: passField, workspaceName: z.string().trim().min(1).max(80).optional(), turnstileToken: turnstileTokenField });
+export const signInWithMagicLinkSchema = z.object({ email: emailField, turnstileToken: turnstileTokenField });
 
 export const createAgencyInputSchema = z.object({
   name: z.string().trim().min(1, 'El nombre de la agencia es obligatorio').max(80, 'El nombre no puede superar los 80 caracteres'),
@@ -101,7 +102,7 @@ export const changeItemVisibilityInputSchema = z.object({ workspaceId: safeId('E
 
 export const inviteMemberActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), email: emailField, role: invitationRoleSchema });
 export const revokeInvitationActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), invitationId: safeIdentifierSchema });
-export const acceptInvitationActionSchema = z.object({ token: z.string() });
+export const acceptInvitationActionSchema = z.object({ token: z.string(), turnstileToken: turnstileTokenField });
 export const changeMemberRoleActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), targetUserId: safeIdentifierSchema, role: workspaceRoleSchema });
 export const removeMemberActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), targetUserId: safeIdentifierSchema });
 export const changeNoteVisibilityActionSchema = z.object({ noteId: safeIdentifierSchema, visibility: itemVisibilitySchema });

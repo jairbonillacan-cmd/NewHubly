@@ -1,7 +1,8 @@
 "use client";
-import { EspacioEstado } from "@hubly/ui";
+import { Button, EspacioEstado, Hubi, Wallpaper } from "@hubly/ui";
 import React, { useEffect, useState } from "react";
 import { acceptWorkspaceInvitationAction } from "../actions";
+import { TurnstileWidget } from "./auth/TurnstileWidget";
 
 /** Lee el token del fragmento y lo quita de la barra de direcciones y del historial. */
 export function consumeInvitationHashToken(
@@ -18,13 +19,16 @@ export interface InvitacionScreenProps {
   sessionEmail: string | null;
   initialToken?: string;
   onNavigate?: (path: string) => void;
+  turnstileSiteKey?: string | null;
 }
 
 type Estado = { kind: "listo" } | { kind: "enviando" } | { kind: "error"; message: string; retry: boolean };
 
-export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate }: InvitacionScreenProps) {
+export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, turnstileSiteKey = null }: InvitacionScreenProps) {
   const [token, setToken] = useState(initialToken);
   const [estado, setEstado] = useState<Estado>({ kind: "listo" });
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const [turnstileResetKey, setTurnstileResetKey] = useState(0);
   const navigate = (path: string) => { if (onNavigate) onNavigate(path); else window.location.assign(path); };
 
   useEffect(() => {
@@ -54,12 +58,19 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate }
 
   const aceptar = async () => {
     setEstado({ kind: "enviando" });
-    const res = await acceptWorkspaceInvitationAction({ token }).catch(() => null);
+    const res = await acceptWorkspaceInvitationAction({
+      token,
+      ...(turnstileToken ? { turnstileToken } : {}),
+    }).catch(() => null);
     if (res?.ok) { navigate("/hub"); return; }
+    if (turnstileSiteKey) {
+      setTurnstileToken("");
+      setTurnstileResetKey((prev) => prev + 1);
+    }
     setEstado({ kind: "error", message: res?.message ?? "No se pudo aceptar la invitación. Inténtalo de nuevo en unos minutos.", retry: !res || res.code === "ERROR" });
   };
 
-  if (estado.kind === "error") {
+  if (estado.kind === "error" && (!estado.retry || !turnstileSiteKey)) {
     return (
       <EspacioEstado
         title="No se pudo aceptar la invitación"
@@ -69,12 +80,43 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate }
     );
   }
 
+  if (!turnstileSiteKey) {
+    return (
+      <EspacioEstado
+        title="Invitación a una agencia"
+        message={`Vas a unirte con la cuenta ${sessionEmail || "actual"}. El correo debe coincidir con el de la invitación.`}
+        busy={estado.kind === "enviando"}
+        action={{ label: estado.kind === "enviando" ? "Aceptando…" : "Aceptar invitación", onPress: () => { if (estado.kind !== "enviando") void aceptar(); } }}
+      />
+    );
+  }
+
+  const busy = estado.kind === "enviando";
+  const isRetryError = estado.kind === "error";
+
   return (
-    <EspacioEstado
-      title="Invitación a una agencia"
-      message={`Vas a unirte con la cuenta ${sessionEmail || "actual"}. El correo debe coincidir con el de la invitación.`}
-      busy={estado.kind === "enviando"}
-      action={{ label: estado.kind === "enviando" ? "Aceptando…" : "Aceptar invitación", onPress: () => { if (estado.kind !== "enviando") void aceptar(); } }}
-    />
+    <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center p-4 text-(--text-primary)">
+      <Wallpaper fondo="contornos" />
+      <div className="hubly-glass hubly-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+        <Hubi acabado="volumen" pose="sentado" tamano={96} decorativo {...(busy ? { className: "hubly-float" } : {})} />
+        <h1 className="m-0 text-xl font-bold">{isRetryError ? "No se pudo aceptar la invitación" : "Invitación a una agencia"}</h1>
+        <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">
+          {isRetryError ? estado.message : `Vas a unirte con la cuenta ${sessionEmail || "actual"}. El correo debe coincidir con el de la invitación.`}
+        </p>
+        <TurnstileWidget
+          siteKey={turnstileSiteKey}
+          action="invitation"
+          onToken={setTurnstileToken}
+          resetKey={turnstileResetKey}
+        />
+        <Button
+          variant="primary"
+          isDisabled={busy || !turnstileToken}
+          onPress={() => { if (!busy && turnstileToken) void aceptar(); }}
+        >
+          {busy ? "Aceptando…" : isRetryError ? "Reintentar" : "Aceptar invitación"}
+        </Button>
+      </div>
+    </main>
   );
 }

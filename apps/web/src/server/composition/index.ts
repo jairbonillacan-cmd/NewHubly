@@ -30,6 +30,15 @@ import { AVATAR_MEDIA_BASE_PATH, DISPLAY_NAME_MAX, avatarObjectPath, loadUserPre
 import { EMAIL_LINK_ERRORS, HUB_PATH, HUB_WELCOME_PATH, SIGNUP_FLOW, destinationAfterEmailLink, isSignupCallbackDestination, resolveSafeEmailCallbackDestination, workspaceNameFromMetadata } from "./email-link";
 import { acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, classifyInvitationError, currentSessionEmail, issueWorkspaceInvitation, revokePendingWorkspaceInvitation, type AcceptInvitationResult } from "./invitations";
 import { createInMemoryStorageAdapterForTests, resolveStorageRuntime, setStoragePortForTests } from "./storage";
+import {
+  TURNSTILE_ERROR_MESSAGE,
+  resolveTurnstileSiteKey,
+  setTurnstileVerifierForTests,
+  verifyTurnstileForAction,
+  type TurnstileActionResult,
+  type TurnstileVerifierOverride,
+  type VerifyTurnstileActionOptions,
+} from "./turnstile";
 
 export {
   BETTER_AUTH_BASE_PATH,
@@ -43,9 +52,9 @@ export {
   issueWorkspaceInvitation, mergeRuntimeEnv, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveCloudflareEnv, resolveEmailPort,
   resolveRequestTimeZone, resolveRuntimeEnv, resolveServerRequestHeaders, resolveSiteUrl, resolveStorageRuntime, revokePendingWorkspaceInvitation,
   SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setCloudflareEnvForTests, setD1DatabaseForTests, setEmailPortForTests, setSessionResolverForTests,
-  setStoragePortForTests, setTimeZoneResolverForTests, verifyMiddlewareSession,
-  type AcceptInvitationResult, type BetterAuthInstance, type CookieOptions, type CreateBetterAuthOptions, type SessionResolverForTests, type UserClaims, type UserWorkspaceSummary,
-  type VerifiedServerSession, type WorkspaceInvitationRecord,
+  setStoragePortForTests, setTimeZoneResolverForTests, setTurnstileVerifierForTests, TURNSTILE_ERROR_MESSAGE, resolveTurnstileSiteKey, verifyMiddlewareSession, verifyTurnstileForAction,
+  type AcceptInvitationResult, type BetterAuthInstance, type CookieOptions, type CreateBetterAuthOptions, type SessionResolverForTests, type TurnstileActionResult, type TurnstileVerifierOverride,
+  type UserClaims, type UserWorkspaceSummary, type VerifiedServerSession, type VerifyTurnstileActionOptions, type WorkspaceInvitationRecord,
 };
 
 let testClockNowOverride: (() => Date) | null = null;
