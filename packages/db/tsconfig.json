@@ -1,7 +1,7 @@
 {
   "extends": "@hubly/config/tsconfig.base.json",
   "compilerOptions": {
-    "types": ["node"]
+    "types": ["node", "@cloudflare/workers-types", "@cloudflare/vitest-plugin/types"]
   },
   "include": ["src", "tests"]
 }
