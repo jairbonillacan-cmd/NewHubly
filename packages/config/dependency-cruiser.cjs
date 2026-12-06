@@ -14,13 +14,14 @@ module.exports = {
     onlyTo("contracts", "packages/contracts", ["packages/domain"]),
     onlyTo("application", "packages/application", ["packages/domain", "packages/contracts"]),
     onlyTo("db", "packages/db", ["packages/application", "packages/domain"]),
+    onlyTo("integrations", "packages/integrations", ["packages/application", "packages/domain", "packages/contracts"]),
     onlyTo("ui", "packages/ui", []),
     onlyTo("config", "packages/config", []),
-    onlyTo("web-composicion", "apps/web/src/server/composition", ["apps/web", "packages/application", "packages/contracts", "packages/db"]),
+    onlyTo("web-composicion", "apps/web/src/server/composition", ["apps/web", "packages/application", "packages/contracts", "packages/db", "packages/integrations"]),
     {
       name: "web",
       severity: "error",
-      comment: "apps/web solo importa application, contracts y ui; db solo desde src/server/composition (ADR 0002).",
+      comment: "apps/web solo importa application, contracts y ui; db e integrations solo desde src/server/composition (ADR 0002).",
       from: { path: "^apps/web/", pathNot: "^apps/web/src/server/composition/" },
       to: { path: "^(apps|packages)/", pathNot: "^(apps/web|packages/(application|contracts|ui))/" },
     },
@@ -30,6 +31,13 @@ module.exports = {
       comment: "domain no usa librerías externas en tiempo de ejecución (ADR 0002).",
       from: { path: "^packages/domain/" },
       to: { dependencyTypes: ["npm", "npm-dev", "npm-optional", "npm-peer", "npm-no-pkg", "npm-unknown", "core"] },
+    },
+    {
+      name: "domain-sin-cloudflare",
+      severity: "error",
+      comment: "domain no importa módulos virtuales de plataforma cloudflare:* (ADR 0002, ADR 0015).",
+      from: { path: "^packages/domain/" },
+      to: { path: "^cloudflare:" },
     },
     {
       name: "solo-api-publica",
@@ -46,6 +54,13 @@ module.exports = {
       to: { path: "^packages/db/src/(client|internal)\\.ts$" },
     },
     {
+      name: "d1-client-cerrado",
+      severity: "error",
+      comment: "El cliente D1 crudo jamás sale de packages/db; todo acceso pasa por TenantDb (ADR 0015).",
+      from: { pathNot: "^(packages/db/src/(d1-client|tenant-db|internal)\\.ts$|packages/db/tests/.*\\.test\\.ts$)" },
+      to: { path: "^packages/db/src/d1-client\\.ts$" },
+    },
+    {
       name: "heroui-solo-en-ui",
       severity: "error",
       comment: "@heroui/* solo puede importarse dentro de packages/ui (ADR 0006). apps/web consume exclusivamente @hubly/ui.",
@@ -60,13 +75,13 @@ module.exports = {
       to: { path: "(@heroui-pro|@heroui/pro)(/|$)" },
     },
     { name: "sin-ciclos", severity: "error", from: {}, to: { circular: true } },
-    { name: "sin-irresolubles", severity: "error", from: {}, to: { couldNotResolve: true } },
+    { name: "sin-irresolubles", severity: "error", from: {}, to: { couldNotResolve: true, pathNot: "^cloudflare:" } },
   ],
   options: {
     doNotFollow: { path: "node_modules" },
     // next-env.d.ts lo genera `next typegen` (typecheck/build), está en .gitignore y referencia
     // next/image-types/global, que no es resoluble; sin excluirlo daría un falso error.
-    exclude: { path: ["(^|/)(node_modules|\\.next|\\.turbo)/", "(^|/)next-env\\.d\\.ts$"] },
+    exclude: { path: ["(^|/)(node_modules|\\.next|\\.turbo|dist|\\.wrangler|\\.vinext|\\.cloudflare)/", "(^|/)next-env\\.d\\.ts$"] },
     tsPreCompilationDeps: true,
     combinedDependencies: true,
     enhancedResolveOptions: {

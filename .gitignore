@@ -1,6 +1,9 @@
 node_modules/
 .next/
 .turbo/
+.wrangler/
+.vinext/
+.cloudflare/
 dist/
 coverage/
 playwright-report/
