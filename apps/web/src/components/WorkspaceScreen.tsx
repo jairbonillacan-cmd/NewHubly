@@ -518,7 +518,7 @@ export function WorkspaceScreen({
     <EspacioHoy
       {...(contentEnabled && activeWs ? {
         // key: al cambiar de espacio el calendario se monta de nuevo y nunca muestra piezas del anterior (movimiento.md).
-        herramientas: { calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} /> },
+        herramientas: { calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} /> },
       } : {})}
       {...(chat && activeWs ? {
         chatUnreadMentions: chat.unreadMentions ?? undefined,
