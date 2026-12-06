@@ -8,6 +8,8 @@ import { createLatestWins } from "../latest-wins";
 export interface ClientesScreenProps {
   workspaceId: string;
   currentUserId: string;
+  /** En un espacio personal no hay equipo: no se ofrece cambiar la visibilidad (igual que en el calendario). */
+  workspaceKind: "personal" | "agency";
 }
 
 /** Ningún indicador de carga antes de ~300 ms (docs/diseno/movimiento.md, regla 4). */
@@ -32,7 +34,7 @@ export const calendarioDeMarca = (id: string) => `/calendario?marca=${encodeURIC
  * Clientes (Fase 2): las marcas del espacio del piloto (ADR 0011). Si el espacio cambia, el componente se monta de
  * nuevo (key) y nunca muestra marcas del anterior.
  */
-export function ClientesScreen({ workspaceId, currentUserId }: ClientesScreenProps) {
+export function ClientesScreen({ workspaceId, currentUserId, workspaceKind }: ClientesScreenProps) {
   const [marcas, setMarcas] = useState<MarcaItem[] | null>(null);
   const [puedeGestionar, setPuedeGestionar] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -40,6 +42,7 @@ export function ClientesScreen({ workspaceId, currentUserId }: ClientesScreenPro
   const [indicador, setIndicador] = useState(false);
   const [reintento, setReintento] = useState(0);
   const latestWins = useRef(createLatestWins());
+  const archivando = useRef(new Set<string>());
 
   useEffect(() => {
     setCargando(true);
@@ -71,6 +74,7 @@ export function ClientesScreen({ workspaceId, currentUserId }: ClientesScreenPro
     const result = await createBrandAction(workspaceId, { name: valores.nombre, color: valores.color, visibility: valores.visibilidad });
     if (!result.ok) return result.message;
     reemplazar(result.data);
+    setError(null);
     return null;
   }, [workspaceId, reemplazar]);
 
@@ -83,23 +87,30 @@ export function ClientesScreen({ workspaceId, currentUserId }: ClientesScreenPro
     });
     if (!result.ok) return result.message;
     reemplazar(result.data);
+    setError(null);
     return null;
   }, [workspaceId, marcas, reemplazar]);
 
   // Archivar casi nunca falla: cambia al instante y, si el servidor falla, se revierte y se explica (movimiento.md, regla 1).
   const onArchivar = useCallback((id: string, archivar: boolean) => {
+    if (archivando.current.has(id)) return;
+    archivando.current.add(id);
     setMarcas((prev) => prev && ordenarMarcas(prev.map((m) => (m.id === id ? { ...m, archivada: archivar } : m))));
-    void updateBrandAction(workspaceId, { brandId: id, archived: archivar }).catch(() => null).then((result) => {
-      if (result?.ok) { reemplazar(result.data); setError(null); return; }
-      setMarcas((prev) => prev && ordenarMarcas(prev.map((m) => (m.id === id ? { ...m, archivada: !archivar } : m))));
-      setError(result && !result.ok ? result.message : `No se pudo ${archivar ? "archivar" : "restaurar"} la marca. Inténtalo de nuevo.`);
-    });
+    void updateBrandAction(workspaceId, { brandId: id, archived: archivar })
+      .catch(() => null)
+      .then((result) => {
+        if (result?.ok) { reemplazar(result.data); setError(null); return; }
+        setMarcas((prev) => prev && ordenarMarcas(prev.map((m) => (m.id === id ? { ...m, archivada: !archivar } : m))));
+        setError(result && !result.ok ? result.message : `No se pudo ${archivar ? "archivar" : "restaurar"} la marca. Inténtalo de nuevo.`);
+      })
+      .finally(() => { archivando.current.delete(id); });
   }, [workspaceId, reemplazar]);
 
   return (
     <ClientesPanel
       marcas={marcas}
       puedeGestionar={puedeGestionar}
+      puedeCompartir={workspaceKind === "agency"}
       error={error}
       cargando={indicador}
       onReintentar={() => setReintento((n) => n + 1)}

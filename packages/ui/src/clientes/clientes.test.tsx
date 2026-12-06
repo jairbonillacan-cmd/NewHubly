@@ -8,7 +8,7 @@ const PRIVADA: MarcaItem = { id: "m2", nombre: "Lumen", color: "lila", visibilid
 const VIEJA: MarcaItem = { id: "m3", nombre: "Norte", color: "verde", visibilidad: "workspace", archivada: true, esMia: false };
 
 const render = (props: Partial<ClientesPanelProps>) => renderToStaticMarkup(createElement(ClientesPanel, {
-  marcas: [AURORA, PRIVADA, VIEJA], puedeGestionar: true,
+  marcas: [AURORA, PRIVADA, VIEJA], puedeGestionar: true, puedeCompartir: true,
   onCrear: async () => null, onEditar: async () => null, onArchivar: () => {}, calendarioHref: (id: string) => `/calendario?marca=${id}`,
   ...props,
 }));
@@ -57,6 +57,13 @@ describe("Pantalla de Clientes (marcas del piloto)", () => {
     expect(html).toContain('role="alert"');
     expect(html).toContain("Reintentar");
     expect(html).not.toContain("min-h-28 rounded-xl bg-(--glass-hover)");
+  });
+
+  it("en un espacio personal no habla de equipo ni marca «Solo tú» (no hay con quién compartir)", () => {
+    const html = render({ puedeCompartir: false });
+    expect(html).toContain("Las marcas con las que trabajas.");
+    expect(html).not.toContain("tu equipo");
+    expect(html).not.toContain("Solo tú");
   });
 
   it("sin marcas archivadas no muestra el selector de pestañas", () => {
