@@ -13,3 +13,13 @@ export {
   D1NoteRepository, D1TodoRepository, D1UserPreferencesRepository, D1UserPresenceRepository, D1WorkspaceRepository,
   type D1PresenceStatus,
 } from "./repositories/d1-core";
+export {
+  D1ChatAttachmentRepository,
+  D1ChatRepository,
+  type ChatAttachmentPurgePaths,
+  type ConfirmChatAttachmentInput,
+  type D1ChatAttachmentMimeType,
+  type D1ChatAttachmentRecord,
+  type D1ChatAttachmentReservation,
+  type ReserveChatAttachmentInput,
+} from "./repositories/d1-chat";
