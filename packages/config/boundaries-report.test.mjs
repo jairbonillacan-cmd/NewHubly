@@ -328,19 +328,28 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "apps/web/src/app/(public)/login/page.tsx", content: '<Input placeholder="equipo@agencia.es" />' },
         { path: "apps/web/src/app/(public)/privacidad/page.tsx", content: '<a href="mailto:privacidad@hubly.es">privacidad@hubly.es</a><a href="mailto:legal@hubly.es">legal@hubly.es</a><a href="mailto:soporte@hubly.es">hola@hubly.es</a>' },
         { path: "packages/application/src/ok-from.ts", content: 'export const FROM = "Hubly <no-responder@hubly.mx>";' },
+        { path: "packages/application/src/ok-redos.ts", content: `export const LONG = "!@${"!.".repeat(20000)}";` },
         { path: "apps/web/tests/fixture.test.ts", content: 'const id = "550e8400-e29b-41d4-a716-446655440000"; const e = "a@b.com";' },
         { path: "packages/application/src/bad-uuid.ts", content: 'const FIXED = "550e8400-e29b-41d4-a716-446655440000";' },
         { path: "packages/application/src/bad-email.ts", content: 'const VIP = "vip@cliente.com";' },
         { path: "packages/application/src/bad-hyphen-email.ts", content: 'const VIP2 = "vip-uno@cliente.com";' },
+        { path: "packages/application/src/bad-period-email.ts", content: 'const MSG = "Escribe a vip@cliente.com.";' },
+        { path: "packages/application/src/bad-suffix-hyphen.ts", content: 'const MSG2 = "vip@cliente.com-algo";' },
+        { path: "packages/application/src/bad-escaped-quote.ts", content: 'const MSG3 = "El cliente \\"vip@cliente.com";' },
+        { path: "packages/application/src/bad-escaped-quotes.ts", content: 'const MSG4 = "El cliente \\"vip@cliente.com\\"";' },
         { path: "packages/application/src/bad-branch.ts", content: 'if (workspaceId === "agencia-especial") { return true; }' },
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(4);
+    expect(violations).toHaveLength(8);
     expect(violations[0]).toContain("UUID literal");
     expect(violations[1]).toContain('correo electrónico literal "vip@cliente.com"');
     expect(violations[2]).toContain('correo electrónico literal "vip-uno@cliente.com"');
-    expect(violations[3]).toContain("condicional por identificador o nombre de cliente/agencia fijo");
+    expect(violations[3]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[4]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[5]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[6]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[7]).toContain("condicional por identificador o nombre de cliente/agencia fijo");
   });
 
   it("Regla 5 (Sin HTML sin sanitizar): prohíbe dangerouslySetInnerHTML sin justificación e innerHTML en código y en ESLint", () => {

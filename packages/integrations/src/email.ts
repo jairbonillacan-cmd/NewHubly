@@ -1,9 +1,14 @@
 import "server-only";
-import { DEFAULT_EMAIL_FROM, type EmailMessage, type EmailPort, type EmailProvider, type EmailSendResult } from "@hubly/application";
+import {
+  DEFAULT_EMAIL_FROM,
+  isValidEmailAddress,
+  type EmailMessage,
+  type EmailPort,
+  type EmailProvider,
+  type EmailSendResult,
+} from "@hubly/application";
 
 const CONTROL_RE = /[\u0000-\u001F\u007F]/;
-const EMAIL_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
-const NAMED_MAILBOX_RE = /^([^<>]+?)\s*<\s*([^\s@<>]+@[^\s@<>]+\.[^\s@<>]+)\s*>$/;
 const DEFAULT_RESEND_BASE_URL = "https://api.resend.com";
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -32,36 +37,73 @@ export interface EmailAdapterConfig {
   fetchImpl?: typeof fetch;
 }
 
+function formatMailbox(parsed: ParsedMailbox): string {
+  return parsed.name !== undefined ? `${parsed.name} <${parsed.email}>` : parsed.email;
+}
+
 export function parseMailbox(raw: string): ParsedMailbox {
+  if (CONTROL_RE.test(raw)) throw new Error("Dirección de remitente inválida");
   const trimmed = raw.trim();
-  if (!trimmed || CONTROL_RE.test(trimmed)) throw new Error("Dirección de remitente inválida");
-  const named = NAMED_MAILBOX_RE.exec(trimmed);
-  if (named?.[2]) {
-    const cleanName = (named[1] ?? "").trim().replace(/^"(.*)"$/, "$1").trim();
-    return cleanName.length > 0 ? { email: named[2], name: cleanName } : { email: named[2] };
+  if (!trimmed) throw new Error("Dirección de remitente inválida");
+  const lt = trimmed.indexOf("<");
+  const gt = trimmed.lastIndexOf(">");
+  if (lt === -1 && gt === -1) {
+    if (!isValidEmailAddress(trimmed)) throw new Error("Dirección de remitente inválida");
+    return { email: trimmed };
   }
-  const bare = trimmed.replace(/^<\s*|\s*>$/g, "");
-  if (EMAIL_RE.test(bare)) return { email: bare };
-  throw new Error("Dirección de remitente inválida");
+  if (
+    lt === -1 ||
+    gt === -1 ||
+    lt >= gt ||
+    !trimmed.endsWith(">") ||
+    trimmed.indexOf("<", lt + 1) !== -1 ||
+    trimmed.indexOf(">") !== gt
+  ) {
+    throw new Error("Dirección de remitente inválida");
+  }
+  const email = trimmed.slice(lt + 1, gt).trim();
+  if (!isValidEmailAddress(email)) throw new Error("Dirección de remitente inválida");
+  let name = trimmed.slice(0, lt).trim();
+  if (name.length >= 2 && name.startsWith('"') && name.endsWith('"')) {
+    name = name.slice(1, -1).trim();
+  }
+  if (CONTROL_RE.test(name)) throw new Error("Dirección de remitente inválida");
+  return name.length > 0 ? { email, name } : { email };
 }
 
 function validateApiBaseUrl(rawUrl: string): string {
+  if (CONTROL_RE.test(rawUrl)) throw new Error("URL base de Resend inválida");
+  const trimmed = rawUrl.trim();
+  if (!trimmed) throw new Error("URL base de Resend inválida");
   let parsed: URL;
-  try { parsed = new URL(rawUrl.trim()); } catch { throw new Error("URL base de Resend inválida"); }
-  if (parsed.username || parsed.password) throw new Error("URL base de Resend inválida");
+  try { parsed = new URL(trimmed); } catch { throw new Error("URL base de Resend inválida"); }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash || trimmed.includes("?") || trimmed.includes("#")) {
+    throw new Error("URL base de Resend inválida");
+  }
   const ok = parsed.protocol === "https:" || (parsed.protocol === "http:" && (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost"));
   if (!ok) throw new Error("URL base de Resend debe usar HTTPS o localhost");
-  return parsed.toString().replace(/\/+$/, "");
+  let url = parsed.toString();
+  while (url.endsWith("/")) url = url.slice(0, -1);
+  return url;
 }
 
 function validateMessage(message: EmailMessage, defaultFrom: string) {
-  const to = message.to.trim(), subject = message.subject.trim(), from = (message.from ?? defaultFrom).trim();
-  if (!to || CONTROL_RE.test(to) || !EMAIL_RE.test(to)) throw new Error("Destinatario de correo inválido");
-  if (!subject || CONTROL_RE.test(subject)) throw new Error("Asunto de correo inválido");
+  if (CONTROL_RE.test(message.to)) throw new Error("Destinatario de correo inválido");
+  const to = message.to.trim();
+  if (!isValidEmailAddress(to)) throw new Error("Destinatario de correo inválido");
+  if (CONTROL_RE.test(message.subject)) throw new Error("Asunto de correo inválido");
+  const subject = message.subject.trim();
+  if (!subject) throw new Error("Asunto de correo inválido");
   if (!message.html.trim() || !message.text.trim()) throw new Error("El correo debe incluir cuerpo HTML y texto plano");
-  const parsedFrom = parseMailbox(from);
-  const replyTo = message.replyTo !== undefined ? message.replyTo.trim() : undefined;
-  if (replyTo !== undefined && (!replyTo || CONTROL_RE.test(replyTo) || !EMAIL_RE.test(replyTo))) throw new Error("Dirección replyTo inválida");
+  const parsedFrom = parseMailbox(message.from ?? defaultFrom);
+  const from = formatMailbox(parsedFrom);
+  let replyTo: string | undefined;
+  if (message.replyTo !== undefined) {
+    if (CONTROL_RE.test(message.replyTo)) throw new Error("Dirección replyTo inválida");
+    const trimmedReplyTo = message.replyTo.trim();
+    if (!isValidEmailAddress(trimmedReplyTo)) throw new Error("Dirección replyTo inválida");
+    replyTo = trimmedReplyTo;
+  }
   return { to, subject, from, parsedFrom, html: message.html, text: message.text, replyTo };
 }
 
@@ -73,11 +115,11 @@ export class ResendEmailAdapter implements EmailPort {
   private readonly fetchImpl: typeof fetch;
 
   constructor(options: ResendEmailAdapterOptions) {
+    if (CONTROL_RE.test(options.apiKey)) throw new Error("Falta apiKey válida para ResendEmailAdapter");
     const key = options.apiKey.trim();
-    if (!key || CONTROL_RE.test(key)) throw new Error("Falta apiKey válida para ResendEmailAdapter");
+    if (!key) throw new Error("Falta apiKey válida para ResendEmailAdapter");
     this.#apiKey = key;
-    this.defaultFrom = (options.from ?? DEFAULT_EMAIL_FROM).trim();
-    parseMailbox(this.defaultFrom);
+    this.defaultFrom = formatMailbox(parseMailbox(options.from ?? DEFAULT_EMAIL_FROM));
     this.apiBaseUrl = validateApiBaseUrl(options.apiBaseUrl ?? DEFAULT_RESEND_BASE_URL);
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new Error("timeoutMs inválido para ResendEmailAdapter");
@@ -97,6 +139,7 @@ export class ResendEmailAdapter implements EmailPort {
         method: "POST",
         headers: { Authorization: `Bearer ${this.#apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify(payload),
+        redirect: "error",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
@@ -122,8 +165,7 @@ export class CloudflareEmailAdapter implements EmailPort {
   constructor(options: CloudflareEmailAdapterOptions) {
     if (!options.binding || typeof options.binding.send !== "function") throw new Error("Falta el binding de Cloudflare Email Sending");
     this.binding = options.binding;
-    this.defaultFrom = (options.from ?? DEFAULT_EMAIL_FROM).trim();
-    parseMailbox(this.defaultFrom);
+    this.defaultFrom = formatMailbox(parseMailbox(options.from ?? DEFAULT_EMAIL_FROM));
   }
 
   async send(message: EmailMessage): Promise<EmailSendResult> {
@@ -144,8 +186,7 @@ export class InMemoryEmailAdapter implements EmailPort {
   private seq = 0;
 
   constructor(options?: InMemoryEmailAdapterOptions) {
-    this.defaultFrom = (options?.from ?? DEFAULT_EMAIL_FROM).trim();
-    parseMailbox(this.defaultFrom);
+    this.defaultFrom = formatMailbox(parseMailbox(options?.from ?? DEFAULT_EMAIL_FROM));
   }
 
   get sent(): readonly RecordedEmail[] { return this.records.map((entry) => ({ ...entry })); }

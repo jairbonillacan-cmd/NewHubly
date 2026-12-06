@@ -1,5 +1,5 @@
 // Puerto de correo transaccional y plantillas puras en español para hubly.mx (ADR 0015).
-import type { WorkspaceRole } from "@hubly/domain";
+import type { InvitationRole } from "@hubly/domain";
 
 export type EmailProvider = "resend" | "cloudflare" | "memory";
 export type EmailTemplateKind = "verification" | "magic_link" | "password_reset" | "workspace_invitation";
@@ -19,12 +19,14 @@ export interface EmailPort { send(message: EmailMessage): Promise<EmailSendResul
 export const DEFAULT_EMAIL_FROM = "Hubly <no-responder@hubly.mx>";
 
 const CONTROL_RE = /[\u0000-\u001F\u007F]/;
-const RECIPIENT_RE = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
+const CONTROL_GLOBAL_RE = /[\u0000-\u001F\u007F]+/g;
+const EMAIL_LOCAL_RE = /^[a-zA-Z0-9._%+-]+$/;
+const DOMAIN_LABEL_RE = /^[a-zA-Z0-9-]+$/;
+const EMAIL_TLD_RE = /^[a-zA-Z]{2,63}$/;
 const ACTION_URL_RE = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s<>"\\]+)([/?#][^\s<>"\\]*)?$/i;
 const HOST_PORT_RE = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\d{1,5}))?$/i;
 
-const ROLE_LABELS: Record<WorkspaceRole, string> = {
-  owner: "Propietario",
+const ROLE_LABELS: Record<InvitationRole, string> = {
   admin: "Administrador",
   editor: "Editor",
   viewer: "Lector",
@@ -36,9 +38,43 @@ export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] ?? ch);
 }
 
+export function isValidEmailAddress(email: string): boolean {
+  if (email.length === 0 || email.length > 254 || CONTROL_RE.test(email)) return false;
+  const at = email.indexOf("@");
+  if (at <= 0 || at !== email.lastIndexOf("@")) return false;
+  const local = email.slice(0, at);
+  if (
+    local.length > 64 ||
+    local.startsWith(".") ||
+    local.endsWith(".") ||
+    local.includes("..") ||
+    !EMAIL_LOCAL_RE.test(local)
+  ) {
+    return false;
+  }
+  const domain = email.slice(at + 1);
+  if (domain.length < 3 || domain.length > 253) return false;
+  const labels = domain.split(".");
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (
+      label.length === 0 ||
+      label.length > 63 ||
+      label.startsWith("-") ||
+      label.endsWith("-") ||
+      !DOMAIN_LABEL_RE.test(label)
+    ) {
+      return false;
+    }
+  }
+  const tld = labels[labels.length - 1] ?? "";
+  return EMAIL_TLD_RE.test(tld);
+}
+
 export function assertSafeEmailActionUrl(rawUrl: string): string {
+  if (CONTROL_RE.test(rawUrl)) throw new Error("La URL de acción del correo no es válida");
   const trimmed = rawUrl.trim();
-  if (!trimmed || CONTROL_RE.test(trimmed)) throw new Error("La URL de acción del correo no es válida");
+  if (!trimmed) throw new Error("La URL de acción del correo no es válida");
   const match = ACTION_URL_RE.exec(trimmed);
   if (!match?.[1] || !match[2] || match[2].includes("@")) throw new Error("La URL de acción del correo no es válida");
   const scheme = match[1].toLowerCase();
@@ -54,12 +90,13 @@ export function assertSafeEmailActionUrl(rawUrl: string): string {
 }
 
 function assertRecipient(rawTo: string): string {
+  if (CONTROL_RE.test(rawTo)) throw new Error("La dirección de correo destinataria no es válida");
   const to = rawTo.trim();
-  if (!to || CONTROL_RE.test(to) || !RECIPIENT_RE.test(to)) throw new Error("La dirección de correo destinataria no es válida");
+  if (!isValidEmailAddress(to)) throw new Error("La dirección de correo destinataria no es válida");
   return to;
 }
 
-const sanitizeInline = (value: string): string => value.replace(/[\r\n\t]+/g, " ").replace(/\s{2,}/g, " ").trim();
+const sanitizeInline = (value: string): string => value.replace(CONTROL_GLOBAL_RE, " ").replace(/\s{2,}/g, " ").trim();
 
 function renderTemplate(opts: { to: string; subject: string; heading: string; paragraphs: readonly string[]; ctaLabel: string; actionUrl: string }): EmailMessage {
   const to = assertRecipient(opts.to);
@@ -91,10 +128,13 @@ export function buildPasswordResetEmail(input: PasswordResetEmailInput): EmailMe
   return renderTemplate({ to: input.to, subject: "Restablece tu contraseña en Hubly", heading: "Cambia tu contraseña", paragraphs: ["Recibimos una solicitud para restablecer la contraseña de tu cuenta en Hubly.", "Si no hiciste esta solicitud, ignora este correo y tu contraseña seguirá igual."], ctaLabel: "Restablecer contraseña", actionUrl: input.actionUrl });
 }
 
-export interface WorkspaceInvitationEmailInput { to: string; actionUrl: string; workspaceName: string; role: WorkspaceRole; }
+export interface WorkspaceInvitationEmailInput { to: string; actionUrl: string; workspaceName: string; role: InvitationRole; }
 export function buildWorkspaceInvitationEmail(input: WorkspaceInvitationEmailInput): EmailMessage {
   const ws = sanitizeInline(input.workspaceName);
   if (ws.length === 0) throw new Error("El nombre del espacio es obligatorio para la invitación");
-  const roleLabel = ROLE_LABELS[input.role] ?? sanitizeInline(String(input.role));
+  if (typeof input.role !== "string" || !Object.hasOwn(ROLE_LABELS, input.role)) {
+    throw new Error("Rol de invitación inválido");
+  }
+  const roleLabel = ROLE_LABELS[input.role];
   return renderTemplate({ to: input.to, subject: `Te invitaron a «${ws}» en Hubly`, heading: `Invitación a ${ws}`, paragraphs: [`Te invitaron a colaborar en el espacio «${ws}» en Hubly con el rol de ${roleLabel}.`, "Abre el enlace para aceptar la invitación y unirte al equipo. Si no esperabas este correo, puedes ignorarlo."], ctaLabel: "Aceptar invitación", actionUrl: input.actionUrl });
 }
