@@ -220,6 +220,46 @@ Activa **Workers Paid (`$5/mes`)** de inmediato si ocurre **cualquiera** de esta
 
 ---
 
+## 5.1 Registro de ejecución del cutover (2026-12-06)
+
+Estado real tras la primera ejecución de este runbook. Solo identificadores no secretos.
+
+**Recursos**
+
+| Recurso | Valor |
+|---|---|
+| D1 | `hubly-dev` `98b2bc32-2dcd-42c2-83ed-37956f8ea316` · `hubly-prod` `00412c93-b808-40df-9415-493c0b7b4f4d` (0001–0004 aplicadas en ambas) |
+| Bookmark de `hubly-prod` previo a migrar | `00000001-00000000-00005139-390348fed2c7ecf387b4a3ae8b52ffef` (Time Travel) |
+| R2 | `hubly-media-dev` y `hubly-media-prod`: `r2.dev` desactivado y regla `quarantine-24h` (`quarantine/`, 1 día) |
+| Turnstile | widgets `hubly-prod` (`hubly.mx`) y `hubly-preview` (`preview.hubly.mx`), modo `managed` |
+| Access | app `hubly-preview` (política `solo-dueno`) sobre `preview.hubly.mx`, `hubly-web.jairbonillacan.workers.dev` y `*-hubly-web.jairbonillacan.workers.dev` |
+| GitHub | rama `produccion` con ruleset `produccion-protegida`; entorno `production` solo para `produccion`, con `CLOUDFLARE_ACCOUNT_ID` y `CLOUDFLARE_API_TOKEN` (token limitado a D1 Write) |
+
+**Despliegue**
+
+- **Promoción:** PR #357 (`main → produccion`, merge commit). Migraciones con `d1-produccion.yml`: primero la simulación y después la aplicación con el SHA `4e3b225…`.
+- **Primer despliegue manual** (Workers Builds todavía no conectado): desde el commit de `produccion`, con `CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext` y luego `wrangler deploy --secrets-file <json temporal 600>`, que sube `BETTER_AUTH_SECRET`, `RESEND_API_KEY` y `TURNSTILE_SECRET_KEY` junto con el código. El dominio `hubly.mx` lo crea `routes` en `wrangler.jsonc`.
+- **Preview:** `wrangler deploy --secrets-file … --var SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_TURNSTILE_SITE_KEY:<site key preview> --var TURNSTILE_ALLOWED_HOSTNAMES:preview.hubly.mx`.
+
+**Borde (sección 4)**
+
+- **Aplicado:** SSL Full (Strict), HTTPS siempre, TLS ≥ 1.2, TLS 1.3 activado, 0-RTT desactivado, HSTS 1 día con nosniff, CR-1 a CR-4, RL-1 y redirección 301 de `www` (registro `AAAA 100::` proxied).
+- **DNSSEC:** activo en la zona. Como el dominio está en Cloudflare Registrar, Cloudflare publica el DS automáticamente.
+- **Matriz verificada:** `www`/`http` → 301; TLS 1.1 rechazado; `.env` y `wp-login.php` → 403; `DELETE`/`PUT /api/chat` → 403; `POST`/`PUT` con `Origin` ajeno → 403; `curl` a `/login` → desafío; 12 `POST /login` → 429 desde la petición 11.
+
+**Prueba E2E en `https://hubly.mx`** (cuenta sintética; CPU tomada de `wrangler tail`)
+
+| Flujo | Resultado | CPU |
+|---|---|---|
+| Registro con contraseña + Turnstile | OK, llega el correo «Confirma tu correo» desde `no-responder@send.hubly.mx` (Resend: `delivered`) | `POST /registro` 188 ms |
+| Verificación de correo | 302 a `/hub?bienvenida=1` | 44 ms |
+| Login con contraseña + Turnstile (sesión limpia) | OK, entra a `/hub` | `POST /login` 79–111 ms |
+| Fondo «Tu imagen», PNG de 4,69 MiB con metadato `tEXt` (GPS) | OK; se sirve `private, no-store` y sin el `tEXt` (4 916 781 → 4 916 728 bytes, sin recomprimir) | `POST /hub` hasta ~80 ms |
+| SSR de `/` | 200 | hasta 362 ms (arranque en frío) |
+
+- **Resumen:** 267 de 267 invocaciones con `outcome: ok` y ningún `1102`. CPU: p50 = 18 ms, p90 = 125 ms, máx. = 362 ms; 164 de 256 peticiones superan 10 ms.
+- **Conclusión:** Free hoy absorbe estas ráfagas, pero se cumple el criterio 1 de la sección 5 (CPU muy por encima de 8–10 ms). Activar **Workers Paid ($5/mes)** antes de invitar usuarios reales. Requiere al dueño, porque la API no permite contratar planes con cargo.
+
 ## 6. Plan de rollback (ventana de 7 días) y baja de Vercel/Supabase
 
 ### 6.1 Rollback inmediato durante los primeros 7 días
