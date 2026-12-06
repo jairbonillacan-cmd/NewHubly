@@ -526,22 +526,36 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         || (scope.role === "admin" && !isSelf && isAdminManagedRole(target.role) && isAdminManagedRole(role));
       if (!allowed) throw new TenantAccessError("No autorizado para cambiar el rol de este miembro");
 
-      // Revalida en SQL vivo rol del actor, rol actual del objetivo, tipo 'agency' y último owner (sin TOCTOU).
-      const res = await binding.prepare(
-        `UPDATE workspace_members SET role = ?
-         WHERE workspace_id = ? AND user_id = ?
-           AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_members.workspace_id AND w.kind = 'agency')
-           AND (
-             (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'owner')
-               AND (workspace_members.user_id <> ? OR workspace_members.role = 'owner'))
-             OR (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'admin')
-               AND workspace_members.user_id <> ? AND workspace_members.role IN ('editor', 'viewer') AND ? IN ('editor', 'viewer'))
-           )
-           AND (workspace_members.role <> 'owner' OR ? = 'owner'
-             OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
-         RETURNING user_id`,
-      ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role).all<{ user_id: string }>();
-      if (!res.results.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
+      // Revalida en SQL vivo rol del actor, rol actual del objetivo, tipo 'agency' y último owner (sin TOCTOU),
+      // y revoca atómicamente las invitaciones pendientes que el nuevo rol del objetivo ya no autoriza (#307).
+      const ts = nowIso();
+      const [res] = await binding.batch([
+        binding.prepare(
+          `UPDATE workspace_members SET role = ?
+           WHERE workspace_id = ? AND user_id = ?
+             AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_members.workspace_id AND w.kind = 'agency')
+             AND (
+               (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'owner')
+                 AND (workspace_members.user_id <> ? OR workspace_members.role = 'owner'))
+               OR (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'admin')
+                 AND workspace_members.user_id <> ? AND workspace_members.role IN ('editor', 'viewer') AND ? IN ('editor', 'viewer'))
+             )
+             AND (workspace_members.role <> 'owner' OR ? = 'owner'
+               OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
+           RETURNING user_id`,
+        ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role),
+        binding.prepare(
+          `UPDATE workspace_invitations SET revoked_at = ?
+           WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM workspace_members m
+               WHERE m.workspace_id = workspace_invitations.workspace_id
+                 AND m.user_id = workspace_invitations.invited_by
+                 AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer')))
+             )`,
+        ).bind(ts, wsId, targetUserId),
+      ]);
+      if (!res?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
@@ -611,9 +625,18 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         binding.prepare(
           `DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND ${CAN_REMOVE_MEMBER_SQL} RETURNING user_id`,
         ).bind(wsId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `UPDATE workspace_invitations SET revoked_at = ?
+           WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM workspace_members m
+               WHERE m.workspace_id = workspace_invitations.workspace_id
+                 AND m.user_id = workspace_invitations.invited_by
+             )`,
+        ).bind(ts, wsId, targetUserId),
       ];
       const results = await binding.batch(stmts);
-      if (!results.at(-1)?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
+      if (!results[stmts.length - 2]?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
@@ -650,23 +673,32 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       const email = input.email.trim().toLowerCase();
       const tokenHash = input.tokenHash.trim().toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(tokenHash)) throw new Error("Hash de token de invitación inválido");
-      const id = crypto.randomUUID(), ts = nowIso();
-      const expIso = input.expiresAt ? toIso(input.expiresAt) : new Date(Date.now() + 7 * 86400_000).toISOString();
+      const id = crypto.randomUUID(), nowMs = Date.now(), ts = new Date(nowMs).toISOString();
+      const maxInvitationTtlMs = 7 * 86_400_000;
+      const expDate = input.expiresAt !== undefined ? new Date(input.expiresAt) : new Date(nowMs + maxInvitationTtlMs);
+      if (Number.isNaN(expDate.getTime())) throw new Error("Fecha de caducidad de invitación inválida");
+      if (expDate.getTime() > nowMs + maxInvitationTtlMs) {
+        throw new Error("La caducidad de la invitación no puede superar los 7 días");
+      }
+      const expIso = expDate.toISOString();
 
+      // NV-6: cualquier emisor autorizado puede limpiar invitaciones YA vencidas (expires_at <= ts) del mismo correo
+      // antes de emitir una nueva invitación válida para su rol, sin tocar jamás invitaciones activas de mayor privilegio.
       const actorAuthSql = `EXISTS (SELECT 1 FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND w.kind = 'agency' AND (m.role = 'owner' OR (m.role = 'admin' AND ? IN ('editor', 'viewer'))))`;
       const [, insertRes] = await binding.batch([
         binding.prepare(
           `UPDATE workspace_invitations SET revoked_at = ?
            WHERE workspace_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= ?
-             AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ? AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer'))))`,
-        ).bind(ts, wsId, email, ts, scope.userId),
+             AND ${actorAuthSql}`,
+        ).bind(ts, wsId, email, ts, wsId, scope.userId, input.role),
         binding.prepare(
           `INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?
            WHERE ${actorAuthSql}
+             AND ? <= strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+7 days', '+1 second')
              AND (SELECT count(*) FROM workspace_invitations WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?) < 20
            RETURNING id, workspace_id AS workspaceId, email, role, invited_by AS invitedBy, expires_at AS expiresAt, accepted_at AS acceptedAt, accepted_by AS acceptedBy, revoked_at AS revokedAt, created_at AS createdAt`,
-        ).bind(id, wsId, email, input.role, tokenHash, scope.userId, expIso, ts, wsId, scope.userId, input.role, wsId, ts),
+        ).bind(id, wsId, email, input.role, tokenHash, scope.userId, expIso, ts, wsId, scope.userId, input.role, expIso, ts, wsId, ts),
       ]);
       const row = (insertRes?.results?.[0] ?? null) as Parameters<typeof mapInv>[0] | null;
       if (!row) throw new Error("Se alcanzó el límite máximo de 20 invitaciones pendientes activas por agencia");
@@ -718,7 +750,14 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         binding.prepare(
           `UPDATE workspace_invitations SET accepted_at = ?, accepted_by = ?
            WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+             AND expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+7 days', '+1 second')
              AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_invitations.workspace_id AND w.kind = 'agency')
+             AND EXISTS (
+               SELECT 1 FROM workspace_members inviter
+               WHERE inviter.workspace_id = workspace_invitations.workspace_id
+                 AND inviter.user_id = workspace_invitations.invited_by
+                 AND (inviter.role = 'owner' OR (inviter.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer')))
+             )
              AND EXISTS (SELECT 1 FROM user u WHERE u.id = ? AND u.email_verified = 1 AND lower(trim(u.email)) = workspace_invitations.email)
              AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ?)
            RETURNING id`,
