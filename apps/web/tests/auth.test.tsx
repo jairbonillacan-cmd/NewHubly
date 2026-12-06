@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createNoteAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
 import { signInWithMagicLinkAction, signInWithPasswordAction, signOutAction, signUpWithPasswordAction } from "../src/actions/auth";
-import { LoginScreen } from "../src/app/(public)/login/page";
+import { LoginScreen } from "../src/app/(public)/login/LoginScreen";
 import { GET as authGet, POST as authPost } from "../src/app/api/auth/[...all]/route";
 import manifest from "../src/app/manifest";
 import { middleware } from "../src/middleware";
