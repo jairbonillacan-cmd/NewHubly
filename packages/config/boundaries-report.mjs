@@ -42,8 +42,6 @@ export const KNOWN_APP_ROUTES = new Map([
   ["/api/chat", "API privada de chat de agencia"],
   ["/api/chat/attachments", "Subida y firma privada de adjuntos del chat de agencia"],
   ["/api/auth/[...all]", "Endpoint servidor de Better Auth con cookies HttpOnly (ADR 0015)"],
-  ["/auth/callback", "Callback de intercambio de código de autenticación (legacy hasta migración Better Auth)"],
-  ["/auth/confirm", "Enlaces de los correos de Auth (legacy hasta migración Better Auth)"],
 ]);
 
 // Regla 3 (#69): Lista blanca explícita de claves de preferencias de interfaz en localStorage/sessionStorage.

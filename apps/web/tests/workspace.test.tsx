@@ -11,11 +11,11 @@ import {
   TZ_REFRESH_STORAGE_KEY, type ActionErrorState, WorkspaceScreen, classifyTodoItemForView,
   executeProtectedAction, itemPermissions, settleOverdueBatch, shouldTriggerQuickCaptureShortcut, syncTimeZoneAndMaybeRefresh,
 } from "../src/components/WorkspaceScreen";
-import { createSystemClock, isValidIanaTimeZone, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setClockNowForTests, setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, setWorkspaceDbForTests } from "../src/server/composition";
+import { createSystemClock, isValidIanaTimeZone, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setClockNowForTests, setSessionResolverForTests, setTimeZoneResolverForTests, setWorkspaceDbForTests } from "../src/server/composition";
 
 describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores recuperables y HeroUI (#27 y #46)", () => {
   afterEach(() => {
-    setSupabaseServerClientFactoryForTests(null); setWorkspaceDbForTests(undefined);
+    setBetterAuthForTests(null); setSessionResolverForTests(null); setWorkspaceDbForTests(undefined);
     setTimeZoneResolverForTests(null); setClockNowForTests(null);
   });
 
@@ -39,12 +39,11 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
         }),
       })),
     };
-    const getUserSpy = vi.fn().mockResolvedValue({ data: { user: { id: "u-1", email: "ana@agencia.es" } }, error: null });
+    const getSessionSpy = vi.fn().mockResolvedValue({ claims: { sub: "u-1", role: "authenticated" as const }, email: "ana@agencia.es", displayName: null });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: getUserSpy } }) as any);
-    return { getUserSpy, tableCounts };
+    setSessionResolverForTests(getSessionSpy);
+    return { getUserSpy: getSessionSpy, tableCounts };
   };
 
   it("renderiza los 4 estados obligatorios de pantalla terminada (carga, sin sesión, error y listo/vacío), conteos HeroUI y botón Cerrar sesión", async () => {
@@ -66,9 +65,9 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     // El guardado y el modo de paneles salieron del dock a la barra del lienzo (issue 147).
     expect(emptyHtml).toContain('aria-label="Lienzo y vista"');
 
-    const signOutSpy = vi.fn().mockResolvedValue({ error: null });
+    const signOutSpy = vi.fn().mockResolvedValue({ headers: new Headers(), response: { success: true } });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { signOut: signOutSpy } }) as any);
+    setBetterAuthForTests({ api: { signOut: signOutSpy } } as any);
     setActiveWorkspaceCookieForTests("ws-anterior");
     expect(await signOutAction()).toEqual({ ok: true });
     expect(signOutSpy).toHaveBeenCalledTimes(1);
@@ -266,8 +265,7 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
     };
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u-1", email: "ana@agencia.es" } }, error: null }) } }) as any);
+    setSessionResolverForTests(() => ({ claims: { sub: "u-1", role: "authenticated" }, email: "ana@agencia.es", displayName: null }));
 
     try {
       const dash = await loadWorkspaceDashboardAction(agencyId);
@@ -282,7 +280,7 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
     } finally {
       if (previousPilot === undefined) delete process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
       else process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = previousPilot;
-      setSupabaseServerClientFactoryForTests(null);
+      setSessionResolverForTests(null);
       setWorkspaceDbForTests(undefined);
       setTimeZoneResolverForTests(null);
       setClockNowForTests(null);

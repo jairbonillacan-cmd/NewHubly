@@ -11,25 +11,37 @@ import {
 } from "@hubly/contracts";
 import { DrizzleNoteRepository, DrizzleTodoRepository, DrizzleUserPreferencesRepository, DrizzleWorkspaceRepository, withUserContext, type ItemVisibility, type UserClaims, type UserWorkspaceSummary, type WorkspaceInvitationRecord, type WorkspaceKind, type WorkspaceRole } from "@hubly/db";
 import {
-  DEFAULT_APP_TIMEZONE, GENERIC_AUTH_ERROR, GENERIC_MAGIC_LINK_MESSAGE, HUBLY_TIMEZONE_COOKIE, HUBLY_WORKSPACE_COOKIE,
-  createHttpOnlyCookieMethods, createSupabaseServerClient, enforceHttpOnlyCookieOptions,
-  SessionExpiredError, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie, resolveRequestTimeZone, resolveSiteUrl,
-  resolveSupabaseConfig, setActiveWorkspaceCookieForTests, setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, type SupabaseServerClient,
+  BETTER_AUTH_BASE_PATH, DEFAULT_APP_TIMEZONE, GENERIC_AUTH_ERROR, GENERIC_MAGIC_LINK_MESSAGE, HUBLY_TIMEZONE_COOKIE, HUBLY_WORKSPACE_COOKIE,
+  applySetCookieHeadersToNextCookies, cookieHeaderFromSetCookies, createHttpOnlyCookieMethods, createSupabaseServerClient, enforceHttpOnlyCookieOptions,
+  getBetterAuth, getVerifiedServerClaims, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone, mergeRuntimeEnv, persistActiveWorkspaceCookie,
+  resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveRequestTimeZone, resolveRuntimeEnv, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig,
+  SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setEmailPortForTests, setSessionResolverForTests,
+  setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, verifyMiddlewareSession,
+  type SessionResolverForTests, type VerifiedServerSession,
 } from "./auth";
+import { createBetterAuthInstance, createInMemoryEmailAdapterForTests, resolveEmailPort, type BetterAuthInstance, type CreateBetterAuthOptions } from "./better-auth";
+import { getD1Database, getOptionalD1Database, resolveCloudflareEnv, setCloudflareEnvForTests, setD1DatabaseForTests } from "./d1-runtime";
 import { WALLPAPER_BUCKET, removeUserWallpaper, signUserWallpaper, uploadUserWallpaper, wallpaperObjectPath } from "./wallpaper-storage";
 import { WALLPAPER_MAX_BYTES, WallpaperImageError, sanitizeWallpaperImage } from "./wallpaper-image";
-import { AVATAR_BUCKET, DISPLAY_NAME_MAX, avatarObjectPath, loadUserProfile, normalizeDisplayName, removeUserAvatar, saveUserDisplayName, saveUserPresence, signUserAvatar, uploadUserAvatar, type UserProfile } from "./profile";
-import { EMAIL_LINK_ERRORS, SIGNUP_FLOW, destinationAfterEmailLink, isEmailLinkType, workspaceNameFromMetadata, type EmailLinkType } from "./email-link";
+import { AVATAR_BUCKET, DISPLAY_NAME_MAX, avatarObjectPath, loadUserPresence, loadUserProfile, normalizeDisplayName, removeUserAvatar, saveUserDisplayName, saveUserPresence, signUserAvatar, uploadUserAvatar, type UserProfile } from "./profile";
+import { EMAIL_LINK_ERRORS, HUB_PATH, HUB_WELCOME_PATH, SIGNUP_FLOW, destinationAfterEmailLink, isSignupCallbackDestination, resolveSafeEmailCallbackDestination, workspaceNameFromMetadata } from "./email-link";
 import { acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, classifyInvitationError, currentSessionEmail, issueWorkspaceInvitation, revokePendingWorkspaceInvitation, type AcceptInvitationResult } from "./invitations";
+
 export {
-  EMAIL_LINK_ERRORS, SIGNUP_FLOW, isEmailLinkType, type EmailLinkType,
+  BETTER_AUTH_BASE_PATH,
+  EMAIL_LINK_ERRORS, HUB_PATH, HUB_WELCOME_PATH, SIGNUP_FLOW, destinationAfterEmailLink, isSignupCallbackDestination, resolveSafeEmailCallbackDestination, workspaceNameFromMetadata,
   WALLPAPER_BUCKET, WALLPAPER_MAX_BYTES, WallpaperImageError, removeUserWallpaper, sanitizeWallpaperImage, signUserWallpaper, uploadUserWallpaper, wallpaperObjectPath,
-  AVATAR_BUCKET, DISPLAY_NAME_MAX, avatarObjectPath, loadUserProfile, normalizeDisplayName, removeUserAvatar, saveUserDisplayName, saveUserPresence, signUserAvatar, uploadUserAvatar, type UserProfile,
+  AVATAR_BUCKET, DISPLAY_NAME_MAX, avatarObjectPath, loadUserPresence, loadUserProfile, normalizeDisplayName, removeUserAvatar, saveUserDisplayName, saveUserPresence, signUserAvatar, uploadUserAvatar, type UserProfile,
   DEFAULT_APP_TIMEZONE, GENERIC_AUTH_ERROR, GENERIC_MAGIC_LINK_MESSAGE, HUBLY_TIMEZONE_COOKIE, HUBLY_WORKSPACE_COOKIE,
-  acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, classifyInvitationError, currentSessionEmail, type AcceptInvitationResult, createHttpOnlyCookieMethods, createSupabaseServerClient, enforceHttpOnlyCookieOptions,
-  SessionExpiredError, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone, issueWorkspaceInvitation, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie,
-  resolveRequestTimeZone, resolveSiteUrl, resolveSupabaseConfig, revokePendingWorkspaceInvitation,
-  setActiveWorkspaceCookieForTests, setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, type UserWorkspaceSummary, type WorkspaceInvitationRecord,
+  acceptWorkspaceInvitationByToken, acceptWorkspaceInvitationSafely, applySetCookieHeadersToNextCookies, classifyInvitationError, cookieHeaderFromSetCookies,
+  createBetterAuthInstance, createHttpOnlyCookieMethods, createInMemoryEmailAdapterForTests, createSupabaseServerClient, currentSessionEmail, enforceHttpOnlyCookieOptions,
+  getBetterAuth, getD1Database, getOptionalD1Database, getVerifiedServerClaims, getVerifiedServerSession, isSessionExpiredError, isValidIanaTimeZone,
+  issueWorkspaceInvitation, mergeRuntimeEnv, persistActiveWorkspaceCookie, resolveActiveWorkspaceCookie, resolveBetterAuthSecret, resolveCloudflareEnv, resolveEmailPort,
+  resolveRequestTimeZone, resolveRuntimeEnv, resolveServerRequestHeaders, resolveSiteUrl, resolveSupabaseConfig, revokePendingWorkspaceInvitation,
+  SessionExpiredError, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setCloudflareEnvForTests, setD1DatabaseForTests, setEmailPortForTests, setSessionResolverForTests,
+  setSupabaseServerClientFactoryForTests, setTimeZoneResolverForTests, verifyMiddlewareSession,
+  type AcceptInvitationResult, type BetterAuthInstance, type CreateBetterAuthOptions, type SessionResolverForTests, type UserWorkspaceSummary,
+  type VerifiedServerSession, type WorkspaceInvitationRecord,
 };
 
 type DbInstance = Parameters<typeof withUserContext>[2];
@@ -72,22 +84,13 @@ export function createSystemClock(timezone = DEFAULT_APP_TIMEZONE): Clock & { to
 
 export const systemIdGenerator: IdGenerator = { generate: () => crypto.randomUUID() };
 
-/**
- * Último paso de un enlace de correo, con la sesión ya abierta: crea el espacio personal con el nombre elegido al
- * registrarse (si aún no existe) y devuelve adónde ir.
- */
-export async function completeEmailLinkSignIn(supabase: SupabaseServerClient, flow: string | null): Promise<string> {
-  const { data } = await supabase.auth.getUser();
-  await ensureAuthenticatedWorkspace(undefined, workspaceNameFromMetadata(data?.user?.user_metadata));
-  return destinationAfterEmailLink(flow);
-}
-
-export async function ensureAuthenticatedWorkspace(workspaceId?: string, defaultName?: string): Promise<CompositionContext> {
-  const [{ claims, email, displayName }, timezone, cookieWsId] = await Promise.all([
+export async function ensureAuthenticatedWorkspace(workspaceId?: string, defaultName?: string, requestHeaders?: Headers): Promise<CompositionContext> {
+  const [{ claims, email, displayName, workspaceName: sessionWorkspaceName }, timezone, cookieWsId] = await Promise.all([
     // En producción Next oculta el mensaje de los errores de una Server Action; una redirección sí llega al cliente (#92).
-    getVerifiedServerSession().catch((err: unknown) => { if (isSessionExpiredError(err)) redirect("/login"); throw err; }),
+    getVerifiedServerSession(requestHeaders).catch((err: unknown) => { if (isSessionExpiredError(err)) redirect("/login"); throw err; }),
     resolveRequestTimeZone(), resolveActiveWorkspaceCookie(),
   ]);
+  const effectiveDefaultName = defaultName ?? sessionWorkspaceName ?? undefined;
   const resolvedDb = process.env.NODE_ENV === "test" ? testDbOverride : undefined;
   const wsRepo = new DrizzleWorkspaceRepository(claims, resolvedDb);
   let resolvedWorkspaceId: string | undefined, member = null;
@@ -105,14 +108,14 @@ export async function ensureAuthenticatedWorkspace(workspaceId?: string, default
     if (!resolvedWorkspaceId) await persistActiveWorkspaceCookie(null);
   }
   if (!resolvedWorkspaceId) {
-    resolvedWorkspaceId = await wsRepo.ensurePersonalWorkspace(defaultName);
+    resolvedWorkspaceId = await wsRepo.ensurePersonalWorkspace(effectiveDefaultName);
     member = await wsRepo.findMember(resolvedWorkspaceId, claims.sub);
   }
   const ws = await wsRepo.findById(resolvedWorkspaceId);
   if (!member) throw new Error(`No autorizado en el espacio de trabajo: ${resolvedWorkspaceId}`);
   const role: WorkspaceRole = member.role as WorkspaceRole, workspaceKind: WorkspaceKind = (ws?.kind as WorkspaceKind | undefined) ?? "personal";
   const todayDate = createSystemClock(timezone).todayIsoDate();
-  return { claims, userEmail: email, userDisplayName: displayName, workspaceId: resolvedWorkspaceId, userId: claims.sub, role, workspaceKind, workspaceName: ws?.name ?? defaultName ?? "Mi Espacio", workspaceSlug: ws?.slug ?? null, timezone, todayDate, ...(resolvedDb ? { db: resolvedDb } : {}) };
+  return { claims, userEmail: email, userDisplayName: displayName, workspaceId: resolvedWorkspaceId, userId: claims.sub, role, workspaceKind, workspaceName: ws?.name ?? effectiveDefaultName ?? "Mi Espacio", workspaceSlug: ws?.slug ?? null, timezone, todayDate, ...(resolvedDb ? { db: resolvedDb } : {}) };
 }
 
 export const getWorkspaceContext = ensureAuthenticatedWorkspace;
@@ -197,4 +200,3 @@ export const getUserPreferencesUseCase = (ctx: CompositionContext) => () =>
   getUserPreferences(new DrizzleUserPreferencesRepository(ctx.claims, ctx.db), ctx);
 export const saveUserPreferencesUseCase = (ctx: CompositionContext) => (patch: UpdateUserPreferencesInput) =>
   saveUserPreferences(new DrizzleUserPreferencesRepository(ctx.claims, ctx.db), patch, ctx);
-

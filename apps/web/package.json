@@ -13,15 +13,18 @@
     "@hubly/application": "workspace:*",
     "@hubly/contracts": "workspace:*",
     "@hubly/db": "workspace:*",
+    "@hubly/integrations": "workspace:*",
     "@hubly/ui": "workspace:*",
     "@supabase/ssr": "0.12.7",
     "@supabase/supabase-js": "2.118.0",
+    "better-auth": "1.7.29",
     "next": "16.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "server-only": "0.0.1"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "5.20261203.1",
     "@hubly/config": "workspace:*",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "26.6.6",

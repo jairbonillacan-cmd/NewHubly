@@ -14,7 +14,7 @@ import {
 } from "../../src/actions";
 import { HoyPage } from "../../src/app/(workspace)/hub/page";
 import { shouldTriggerQuickCaptureShortcut } from "../../src/components/WorkspaceScreen";
-import { DEFAULT_APP_TIMEZONE, ensureAuthenticatedWorkspace, setSupabaseServerClientFactoryForTests } from "../../src/server/composition";
+import { DEFAULT_APP_TIMEZONE, ensureAuthenticatedWorkspace, setSessionResolverForTests } from "../../src/server/composition";
 
 describe("Flujo E2E Completo Fase 1A contra Postgres real en Docker (#28 y #46)", { timeout: 30000 }, () => {
   const userA = { id: crypto.randomUUID(), email: "a@hubly.es" };
@@ -22,17 +22,10 @@ describe("Flujo E2E Completo Fase 1A contra Postgres real en Docker (#28 y #46)"
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: DEFAULT_APP_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
   const actAs = (user: { id: string; email: string } | null) => {
-    setSupabaseServerClientFactoryForTests(() => ({
-      auth: {
-        getUser: vi.fn().mockResolvedValue(
-          user ? { data: { user }, error: null } : { data: { user: null }, error: new Error("No session") },
-        ),
-      },
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any);
+    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, displayName: null }) : () => null);
   };
 
-  afterEach(() => { setSupabaseServerClientFactoryForTests(null); });
+  afterEach(() => { setSessionResolverForTests(null); });
 
   it("ejecuta flujo diario en Hoy en zona horaria local, persiste datos tras recarga completa de HoyPage y verifica aislamiento RLS", async () => {
     // 0. Sin sesión activa cualquier Server Action redirige a /login (#92)

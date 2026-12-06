@@ -63,7 +63,7 @@ vi.mock("@hubly/db", () => ({
 }));
 import { GET, POST } from "../src/app/api/chat/attachments/route";
 import { POST as chatPOST } from "../src/app/api/chat/route";
-import { setSupabaseServerClientFactoryForTests } from "../src/server/composition/auth";
+import { setSessionResolverForTests, setSupabaseServerClientFactoryForTests } from "../src/server/composition/auth";
 import { CHAT_ATTACHMENT_MAX_BYTES, purgeMessageAttachmentsFromStorage, sanitizeAttachmentFileName, sanitizeChatAttachment } from "../src/server/composition/chat-attachments";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
@@ -102,8 +102,8 @@ const WS_ID = "11111111-1111-4111-8111-111111111111", CONV_ID = "22222222-2222-4
 let removeFails = false;
 function installStorageStub(userId = WS_ID): void {
   process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = WS_ID;
+  setSessionResolverForTests(() => ({ claims: { sub: userId, role: "authenticated" }, email: "ana@test.local", displayName: null }));
   setSupabaseServerClientFactoryForTests(() => ({
-    auth: { getUser: async () => ({ data: { user: { id: userId, email: "ana@test.local" } }, error: null }) },
     storage: {
       from: () => ({
         createSignedUploadUrl: async (path: string) => ({ data: { signedUrl: `https://storage.test/upload/${path}`, token: "tok" }, error: null }),
@@ -140,7 +140,7 @@ function seedStoredAttachment(id = "55555555-5555-4555-8555-555555555555"): stri
 }
 
 function resetAttachmentTestState(): void {
-  setSupabaseServerClientFactoryForTests(null); storedRows.length = 0; reservedRows.clear(); bucketFiles.clear();
+  setSessionResolverForTests(null); setSupabaseServerClientFactoryForTests(null); storedRows.length = 0; reservedRows.clear(); bucketFiles.clear();
   messageRetired = false; conversationDenied = false; purgeDenied = false; removeFails = false; removeRejects = false; removeSilentlyEmpty = false;
   expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear(); quarantineOnly = false;
 }
@@ -254,13 +254,13 @@ describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (
     expect(commandSpy).not.toHaveBeenCalled();
   });
 
-  it("reutiliza un único cliente de Supabase al listar y firmar varios adjuntos en paralelo (issue 292)", async () => {
+  it("reutiliza un único cliente de Storage al listar y firmar varios adjuntos en paralelo (issue 292)", async () => {
     let clientCount = 0;
     process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = WS_ID;
+    setSessionResolverForTests(() => ({ claims: { sub: WS_ID, role: "authenticated" }, email: "ana@test.local", displayName: null }));
     setSupabaseServerClientFactoryForTests(() => {
       clientCount += 1;
       return {
-        auth: { getUser: async () => ({ data: { user: { id: WS_ID, email: "ana@test.local" } }, error: null }) },
         storage: {
           from: () => ({
             createSignedUrl: async (p: string, s: number, opts?: { download?: string | boolean }) => ({
@@ -281,8 +281,8 @@ describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (
     expect(res.status).toBe(200);
     const body = (await res.json()) as { attachments: Array<{ id: string; url: string; downloadUrl: string }> };
     expect(body.attachments).toHaveLength(3);
-    // 1 cliente para verificar la sesión + 1 cliente compartido para firmar los 3 adjuntos en paralelo.
-    expect(clientCount).toBe(2);
+    // La sesión se verifica con Better Auth; se crea 1 único cliente compartido de Storage para firmar los 3 adjuntos en paralelo.
+    expect(clientCount).toBe(1);
   });
 });
 

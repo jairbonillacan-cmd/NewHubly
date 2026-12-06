@@ -5,16 +5,15 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 
 import { middleware } from "../src/middleware";
-import { setSupabaseServerClientFactoryForTests } from "../src/server/composition";
+import { setSessionResolverForTests } from "../src/server/composition";
 import { TOOL_PATHS, cleanLegacyUrl } from "../src/server/composition/clean-urls";
 
 const workspace = "10AA8F3D-11E9-46B3-8E1E-99F5B269BB78";
 const signedIn = () =>
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "u-1" } }, error: null }) } }) as any);
+  setSessionResolverForTests(() => ({ claims: { sub: "u-1", role: "authenticated" }, email: null, displayName: null }));
 
 describe("URL limpias, sin datos internos", () => {
-  afterEach(() => setSupabaseServerClientFactoryForTests(null));
+  afterEach(() => setSessionResolverForTests(null));
 
   it("cada herramienta del carril tiene su ruta y el middleware la conoce", () => {
     expect([...TOOL_PATHS].sort()).toEqual(HERRAMIENTAS.map((h) => herramientaHref(h.id)).sort());
@@ -59,8 +58,7 @@ describe("URL limpias, sin datos internos", () => {
   });
 
   it("«Crear cuenta» vive en /registro; sin sesión se muestra, con sesión lleva a Hoy", async () => {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setSupabaseServerClientFactoryForTests(() => ({ auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null }, error: new Error("No session") }) } }) as any);
+    setSessionResolverForTests(() => null);
     const legacy = await middleware(new NextRequest("http://localhost:3100/login?modo=registro"));
     expect(legacy.headers.get("location")).toBe("http://localhost:3100/registro");
     expect((await middleware(new NextRequest("http://localhost:3100/registro"))).status).toBe(200);
