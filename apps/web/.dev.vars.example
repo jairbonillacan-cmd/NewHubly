@@ -19,6 +19,10 @@ HUBLY_DEFAULT_TIMEZONE=America/Mexico_City
 # Falla cerrado (chat deshabilitado) si está vacío.
 # HUBLY_CHAT_PILOT_WORKSPACE_IDS=
 
+# --- Piloto del calendario editorial (ADR 0011; UUIDs de espacios personales o de agencia, separados por comas) ---
+# Falla cerrado (calendario en «Próximamente») si está vacío.
+# HUBLY_CONTENT_PILOT_WORKSPACE_IDS=
+
 # --- Correo saliente en producción (opcional en local si usas `EMAIL_PROVIDER=memory`) ---
 # EMAIL_PROVIDER=resend
 # RESEND_API_KEY=
