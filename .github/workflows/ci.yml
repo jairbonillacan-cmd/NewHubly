@@ -100,7 +100,76 @@ jobs:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm build
+      - name: Compilar Next.js (dual)
+        run: pnpm build
+      - name: Compilar vinext y verificar presupuesto Workers Free (< 3 MiB gzip)
+        run: |
+          set -euo pipefail
+          TMP_DIR="$(mktemp -d)"
+          trap 'rm -rf "$TMP_DIR"' EXIT
+          DRY_RUN_LOG="$TMP_DIR/wrangler-dry-run.log"
+          CHECK_SCRIPT="$TMP_DIR/check-bundle.mjs"
+
+          cat <<'EOF' > "$CHECK_SCRIPT"
+          import { readFileSync } from "node:fs";
+
+          const [logPath, expectedName] = process.argv.slice(2);
+          const config = JSON.parse(readFileSync("apps/web/dist/server/wrangler.json", "utf8"));
+          if (config.name !== expectedName) {
+            console.error(
+              `Worker inesperado en dist/server/wrangler.json: se esperaba "${expectedName}" y se encontró "${config.name}".`,
+            );
+            process.exit(1);
+          }
+          const raw = readFileSync(logPath, "utf8").replace(/\u001b\[[0-9;]*m/g, "");
+          const matches = [
+            ...raw.matchAll(
+              /Total Upload:\s*[0-9]+(?:\.[0-9]+)?\s*(?:[KMG]i?B|B)\s*\/\s*gzip:\s*([0-9]+(?:\.[0-9]+)?)\s*([KMG]i?B|B)\b/gi,
+            ),
+          ];
+          const match = matches.at(-1);
+          if (!match) {
+            console.error(
+              `No se encontró la línea "Total Upload: ... / gzip: ..." en la salida de wrangler deploy --dry-run (${expectedName}).`,
+            );
+            process.exit(1);
+          }
+          const value = Number.parseFloat(match[1]);
+          const unit = match[2].toLowerCase();
+          const toKiB = {
+            b: 1 / 1024,
+            kib: 1,
+            mib: 1024,
+            gib: 1024 * 1024,
+            kb: 1000 / 1024,
+            mb: (1000 * 1000) / 1024,
+            gb: (1000 * 1000 * 1000) / 1024,
+          };
+          const factor = toKiB[unit];
+          if (!Number.isFinite(value) || value <= 0 || !factor) {
+            console.error(`No se pudo interpretar el tamaño gzip "${match[1]} ${match[2]}" (${expectedName}).`);
+            process.exit(1);
+          }
+          const gzipKiB = value * factor;
+          const limitKiB = 3072; // 3 MiB exactos (límite de Workers Free)
+          if (!(gzipKiB < limitKiB)) {
+            console.error(
+              `Presupuesto Workers Free excedido para ${expectedName}: ${gzipKiB.toFixed(2)} KiB gzip >= ${limitKiB} KiB (3 MiB).`,
+            );
+            process.exit(1);
+          }
+          console.log(
+            `Presupuesto Workers Free OK (${expectedName}): ${gzipKiB.toFixed(2)} KiB gzip < ${limitKiB} KiB (${((gzipKiB / limitKiB) * 100).toFixed(1)} % de 3 MiB).`,
+          );
+          EOF
+
+          env -u CLOUDFLARE_ENV pnpm --filter @hubly/web build:vinext
+          env -u CLOUDFLARE_ENV pnpm --filter @hubly/web deploy:dry-run 2>&1 | tee "$DRY_RUN_LOG"
+          node "$CHECK_SCRIPT" "$DRY_RUN_LOG" hubly-web
+
+          CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext
+          CLOUDFLARE_ENV=production pnpm --filter @hubly/web deploy:dry-run 2>&1 | tee "$DRY_RUN_LOG"
+          node "$CHECK_SCRIPT" "$DRY_RUN_LOG" hubly-web-prod
 
   secrets:
     name: secrets
