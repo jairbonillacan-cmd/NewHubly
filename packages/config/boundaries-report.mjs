@@ -41,20 +41,34 @@ export const KNOWN_APP_ROUTES = new Map([
   ["/precios", "Planes y precios públicos (precio en «Próximamente»)"],
   ["/api/chat", "API privada de chat de agencia"],
   ["/api/chat/attachments", "Subida y firma privada de adjuntos del chat de agencia"],
-  ["/auth/callback", "Callback de intercambio de código de autenticación"],
-  ["/auth/confirm", "Enlaces de los correos de Auth (token validado en el servidor)"],
+  ["/api/auth/[...all]", "Endpoint servidor de Better Auth con cookies HttpOnly (ADR 0015)"],
+  ["/auth/callback", "Callback de intercambio de código de autenticación (legacy hasta migración Better Auth)"],
+  ["/auth/confirm", "Enlaces de los correos de Auth (legacy hasta migración Better Auth)"],
 ]);
 
 // Regla 3 (#69): Lista blanca explícita de claves de preferencias de interfaz en localStorage/sessionStorage.
 export const ALLOWED_BROWSER_STORAGE_KEYS = new Set(["hubly-theme", "hubly-accent", "hubly-accent-color", "hubly-estilo", "hubly-hud", "hubly-fondo-movimiento", "hubly-widgets", "hubly_tz_refresh_attempted", "hubly-carril", "hubly-lienzo"]);
 
 // Regla 4 (#69): Placeholders neutros y correos oficiales de contacto de Hubly permitidos en interfaz y enlaces mailto:.
-export const ALLOWED_UI_PLACEHOLDER_EMAILS = new Set(["equipo@agencia.es", "privacidad@hubly.es", "legal@hubly.es", "soporte@hubly.es", "hola@hubly.es"]);
+export const ALLOWED_UI_PLACEHOLDER_EMAILS = new Set([
+  "equipo@agencia.es",
+  "privacidad@hubly.mx",
+  "legal@hubly.mx",
+  "soporte@hubly.mx",
+  "hola@hubly.mx",
+  "no-responder@hubly.mx",
+  "privacidad@hubly.es",
+  "legal@hubly.es",
+  "soporte@hubly.es",
+  "hola@hubly.es",
+]);
+
+const IGNORED_DIRS = new Set(["node_modules", ".next", ".turbo", ".git", "dist", ".wrangler", ".vinext", ".cloudflare"]);
 
 export function listProjectFiles(dir, filter = {}) {
   const entries = readdirSync(dir, { withFileTypes: true });
   return entries.flatMap((entry) => {
-    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".turbo" || entry.name === ".git") return [];
+    if (IGNORED_DIRS.has(entry.name)) return [];
     const full = resolve(dir, entry.name);
     if (entry.isDirectory()) return listProjectFiles(full, filter);
     const nameMatch = filter.names ? filter.names.includes(entry.name) : false;
@@ -145,7 +159,8 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
       );
     }
     if (route !== "/") {
-      const escaped = route.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const referencePath = route.replace(/\/\[\.\.\.[^\]]+\]$/, "");
+      const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const refRe = new RegExp(`["'\`][^"'\`]*${escaped}(?:["'\`/?#]|$)`);
       const isReferenced = sources.some((src) => src.rel !== rel && refRe.test(src.content));
       if (!isReferenced) {
@@ -158,9 +173,9 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
   return violations;
 }
 
-// Regla 2 (#69): La base de datos y clientes de Supabase solo se tocan en el servidor.
+// Regla 2 (#69, ADR 0015): La base de datos, integraciones y clientes de autenticación solo se tocan en el servidor.
 const FORBIDDEN_CLIENT_DB_IMPORT_RE =
-  /(?:from\s+["']|import\s*\(\s*["']|require\s*\(\s*["'])(@hubly\/db(?:\/[^"']*)?|@supabase\/supabase-js(?:\/[^"']*)?|@supabase\/ssr(?:\/[^"']*)?|drizzle-orm(?:\/[^"']*)?|postgres(?:\/[^"']*)?)["']/g;
+  /(?:from\s+["']|import\s*\(\s*["']|require\s*\(\s*["'])(@hubly\/db(?:\/[^"']*)?|@hubly\/integrations(?:\/[^"']*)?|better-auth(?:\/[^"']*)?|@supabase\/supabase-js(?:\/[^"']*)?|@supabase\/ssr(?:\/[^"']*)?|drizzle-orm(?:\/[^"']*)?|postgres(?:\/[^"']*)?)["']/g;
 
 export function findClientDatabaseViolations(files, options = {}) {
   const violations = [];

@@ -27,7 +27,7 @@ const RAW_CSS_VALUE_RE =
 function listCssFiles(dir) {
   const entries = readdirSync(dir, { withFileTypes: true });
   return entries.flatMap((entry) => {
-    if (entry.name === "node_modules" || entry.name === ".next" || entry.name === ".turbo") return [];
+    if (["node_modules", ".next", ".turbo", "dist", ".wrangler", ".vinext", ".cloudflare"].includes(entry.name)) return [];
     const full = resolve(dir, entry.name);
     if (entry.isDirectory()) return listCssFiles(full);
     return entry.name.endsWith(".css") ? [full] : [];
@@ -215,12 +215,22 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(routePathFromAppFile("apps/web/src/app/(workspace)/hub/page.tsx")).toBe("/hub");
     expect(routePathFromAppFile("apps/web/src/app/(public)/login/page.tsx")).toBe("/login");
     expect(routePathFromAppFile("apps/web/src/app/auth/callback/route.ts")).toBe("/auth/callback");
+    expect(routePathFromAppFile("apps/web/src/app/api/auth/[...all]/route.ts")).toBe("/api/auth/[...all]");
 
     const routeFiles = listProjectFiles(resolve(repoRoot, "apps/web/src/app"), { names: ["page.tsx", "route.ts"] });
     const webSourceFiles = listProjectFiles(resolve(repoRoot, "apps/web/src"), { extensions: [".ts", ".tsx"] });
     expect(findOrphanRouteViolations(routeFiles, webSourceFiles, { repoRoot })).toEqual([]);
     expect(KNOWN_APP_ROUTES.has("/hub")).toBe(true);
+    expect(KNOWN_APP_ROUTES.has("/api/auth/[...all]")).toBe(true);
     expect(KNOWN_APP_ROUTES.has("/hoy")).toBe(false);
+
+    expect(
+      findOrphanRouteViolations(
+        [{ path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" }],
+        [{ path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' }],
+        { repoRoot: "" },
+      ),
+    ).toEqual([]);
 
     const violations = findOrphanRouteViolations(
       [
@@ -246,15 +256,19 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "apps/web/src/server/db.ts", content: 'import { createDb } from "@hubly/db";' },
         { path: "apps/web/src/components/OkClient.tsx", content: '"use client";\nimport { Button } from "@hubly/ui";' },
         { path: "apps/web/src/components/BadDb.tsx", content: '"use client";\nimport { notes } from "@hubly/db";' },
+        { path: "apps/web/src/components/BadIntegrations.tsx", content: '"use client";\nimport { createResendEmailAdapter } from "@hubly/integrations";' },
+        { path: "apps/web/src/components/BadBetterAuth.tsx", content: '"use client";\nimport { betterAuth } from "better-auth";' },
         { path: "apps/web/src/components/BadSupa.tsx", content: "'use client';\nimport { createBrowserClient } from '@supabase/ssr';" },
         { path: "apps/web/src/components/BadDrizzle.tsx", content: '"use client";\nimport { eq } from "drizzle-orm";' },
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(3);
+    expect(violations).toHaveLength(5);
     expect(violations[0]).toContain('no puede importar "@hubly/db"');
-    expect(violations[1]).toContain('no puede importar "@supabase/ssr"');
-    expect(violations[2]).toContain('no puede importar "drizzle-orm"');
+    expect(violations[1]).toContain('no puede importar "@hubly/integrations"');
+    expect(violations[2]).toContain('no puede importar "better-auth"');
+    expect(violations[3]).toContain('no puede importar "@supabase/ssr"');
+    expect(violations[4]).toContain('no puede importar "drizzle-orm"');
   });
 
   it("Regla 3 (Nada de sesión ni tokens en el navegador): permite solo claves en lista blanca y prohíbe exponer tokens en Server Actions", () => {
@@ -294,7 +308,18 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
 
   it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos y condicionales por cliente fuera de pruebas y permite correos oficiales de contacto de Hubly", () => {
     expect(findHardcodedTenantViolations(allCodeFiles, { repoRoot })).toEqual([]);
-    for (const official of ["equipo@agencia.es", "privacidad@hubly.es", "legal@hubly.es", "soporte@hubly.es", "hola@hubly.es"]) {
+    for (const official of [
+      "equipo@agencia.es",
+      "privacidad@hubly.mx",
+      "legal@hubly.mx",
+      "soporte@hubly.mx",
+      "hola@hubly.mx",
+      "no-responder@hubly.mx",
+      "privacidad@hubly.es",
+      "legal@hubly.es",
+      "soporte@hubly.es",
+      "hola@hubly.es",
+    ]) {
       expect(ALLOWED_UI_PLACEHOLDER_EMAILS.has(official)).toBe(true);
     }
 
@@ -335,5 +360,22 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations).toHaveLength(2);
     expect(violations[0]).toContain("uso prohibido de dangerouslySetInnerHTML sin comentario de excepción justificado");
     expect(violations[1]).toContain("asignación directa a innerHTML/outerHTML prohibida");
+  });
+
+  it("registra packages/integrations, d1-client-cerrado, cloudflare:* y directorios de build Cloudflare (ADR 0015)", () => {
+    const depCruiser = readFileSync(resolve(repoRoot, "packages/config/dependency-cruiser.cjs"), "utf8");
+    const eslintSource = readFileSync(resolve(repoRoot, "packages/config/eslint.config.mjs"), "utf8");
+    expect(depCruiser).toContain('onlyTo("integrations", "packages/integrations", ["packages/application", "packages/domain", "packages/contracts"])');
+    expect(depCruiser).toContain("d1-client-cerrado");
+    expect(depCruiser).toContain('pathNot: "^(packages/db/src/(d1-client|tenant-db)\\\\.ts$|packages/db/tests/.*\\\\.test\\\\.ts$)"');
+    expect(depCruiser).toContain("domain-sin-cloudflare");
+    expect(depCruiser).toContain('pathNot: "^cloudflare:"');
+    for (const dir of ["dist", ".wrangler", ".vinext", ".cloudflare"]) {
+      expect(depCruiser).toContain(dir.replace(".", "\\."));
+      expect(eslintSource).toContain(`**/${dir}/**`);
+    }
+    expect(eslintSource).toContain('{ type: "integrations", pattern: "packages/integrations" }');
+    expect(eslintSource).toContain('allowTo("integrations", "integrations", "application", "domain", "contracts")');
+    expect(eslintSource).toContain('allowTo("web-composition", "web-composition", "application", "contracts", "db", "integrations")');
   });
 });

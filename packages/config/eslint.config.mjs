@@ -22,7 +22,7 @@ const UNSANITIZED_HTML_SELECTORS = [
 ];
 
 export default defineConfig(
-  { ignores: ["**/node_modules/**", "**/.next/**", "**/.turbo/**", "**/next-env.d.ts"] },
+  { ignores: ["**/node_modules/**", "**/.next/**", "**/.turbo/**", "**/dist/**", "**/.wrangler/**", "**/.vinext/**", "**/.cloudflare/**", "**/next-env.d.ts"] },
   tseslint.configs.recommended,
   {
     files: ["**/*.{ts,tsx}"],
@@ -36,6 +36,7 @@ export default defineConfig(
         { type: "contracts", pattern: "packages/contracts" },
         { type: "application", pattern: "packages/application" },
         { type: "db", pattern: "packages/db" },
+        { type: "integrations", pattern: "packages/integrations" },
         { type: "ui", pattern: "packages/ui" },
       ],
     },
@@ -52,9 +53,10 @@ export default defineConfig(
             allowTo("contracts", "contracts", "domain"),
             allowTo("application", "application", "domain", "contracts"),
             allowTo("db", "db", "application", "domain"),
+            allowTo("integrations", "integrations", "application", "domain", "contracts"),
             allowTo("ui", "ui"),
             allowTo("web", "web", "application", "contracts", "ui", "web-composition"),
-            allowTo("web-composition", "web-composition", "application", "contracts", "db"),
+            allowTo("web-composition", "web-composition", "application", "contracts", "db", "integrations"),
           ],
         },
       ],
