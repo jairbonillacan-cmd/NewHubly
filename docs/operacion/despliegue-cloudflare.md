@@ -1,6 +1,6 @@
 # Runbook de aprovisionamiento y despliegue en Cloudflare (`hubly.mx`)
 
-Guía operativa paso a paso para ejecutar la **Fase 6** (provisión de recursos Cloudflare, carga segura de secretos, publicación controlada `main → produccion`, migraciones D1 aprobadas, endurecimiento de borde, prueba de presupuesto CPU en Workers Free y plan de rollback de 7 días).
+Guía operativa paso a paso para ejecutar la **Fase 6** (provisión de recursos Cloudflare, creación de Workers y carga segura de secretos, publicación controlada `main → produccion`, migraciones D1 aprobadas, endurecimiento de borde, prueba de presupuesto CPU en Workers Free y plan de rollback de 7 días).
 
 > **Gobernanza ([Constitución](../CONSTITUCION.md), [ADR 0013](../adr/0013-rama-produccion.md), [ADR 0015](../adr/0015-arquitectura-cloudflare.md)):** todos los comandos remotos sobre la cuenta real de Cloudflare y la publicación en `produccion` los ejecuta exclusivamente el dueño del producto. Ningún secreto entra en el repositorio, el chat ni los logs.
 
@@ -63,63 +63,39 @@ pnpm --filter @hubly/web exec wrangler r2 bucket lifecycle list hubly-media-prod
 
 ---
 
-## 2. Configurar Turnstile, IDs no-secretos en `wrangler.jsonc` y secretos
+## 2. Configurar Turnstile y valores no-secretos en `wrangler.jsonc`
 
-### 2.1 Widgets de Cloudflare Turnstile (separados por entorno)
+### 2.1 Widgets de Cloudflare Turnstile (separados por entorno, sin comodines)
 
 En **Cloudflare Dashboard → Turnstile → Add widget**:
 
+> **Importante sobre hostnames en Turnstile y en Hubly:** Cloudflare Turnstile **no admite comodines (`*`)** en la lista de hostnames, y el verificador server-side de Hubly (`TurnstileVerifier`) rechaza explícitamente `localhost`, `127.0.0.1`, `workers.dev` y `*.workers.dev` cuando el Worker corre en modo producción/preview (`NODE_ENV !== "development"`). Por eso, para probar `/login`, `/registro` o `/invitacion` en previews, asigna un subdominio concreto propio (p. ej. `preview.hubly.mx`, protegido detrás de Cloudflare Access).
+
 1. **Widget de producción (`hubly-prod`):**
-   - **Hostnames:** únicamente `hubly.mx` (sin `localhost`, sin `127.0.0.1`, sin `*.workers.dev`).
+   - **Hostnames:** únicamente `hubly.mx` (sin `localhost`, sin `127.0.0.1`, sin `workers.dev`).
    - **Widget mode:** `Managed`.
-   - Guarda la **Site Key** (pública) y la **Secret Key** (secreto para el paso 2.3).
-2. **Widget de desarrollo/previews (`hubly-dev`):**
-   - **Hostnames:** `localhost`, `127.0.0.1` y el hostname de preview `*.workers.dev` (nunca mezclar claves con producción).
+   - Guarda la **Site Key** (pública) y la **Secret Key** (se cargará en el Worker `hubly-web-prod` en el paso 3.4).
+2. **Widget de previews (`hubly-preview`):**
+   - **Hostnames:** un hostname concreto sin comodines, p. ej. `preview.hubly.mx` (nunca `*.workers.dev` ni mezclado con las claves de producción).
+   - **Widget mode:** `Managed`.
+   - Guarda la **Site Key** y la **Secret Key** (ambas obligatorias en el Worker `hubly-web` si vas a probar flujos de acceso/invitación en preview, ya que `verifyTurnstileForAction` falla cerrado sin ellas). En desarrollo local (`pnpm dev` con `NODE_ENV=development`), Turnstile se degrada limpiamente sin necesidad de claves.
 
 ### 2.2 Actualizar valores no-secretos en `apps/web/wrangler.jsonc` vía PR a `main`
 
 En una rama nueva contra `main` (nunca push directo a `main`):
 
 1. Sustituye el `database_id` placeholder `00000000-0000-0000-0000-000000000000` en la raíz (`hubly-dev`) y en `env.production` (`hubly-prod`) por los UUID reales del paso 1.1.
-2. En `env.production.vars`, añade únicamente las variables públicas no secretas de Turnstile:
+2. En `env.production.vars`, añade las variables públicas no secretas de Turnstile para producción:
    ```jsonc
    "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "<SITE_KEY_DE_PRODUCCION>",
    "TURNSTILE_ALLOWED_HOSTNAMES": "hubly.mx"
    ```
-3. Verifica en local que `pnpm lint && pnpm typecheck && pnpm test` y `CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext` pasan en verde, abre el PR a `main` y fusiónalo cuando CI esté en verde.
-
-### 2.3 Cargar secretos en Workers (sin tocar Git, chat ni logs)
-
-> **Importante:** usa secretos **distintos** entre `hubly-web-prod` y `hubly-web` (dev/preview). `BETTER_AUTH_SECRET` exige al menos 32 caracteres de alta entropía.
-
-**Producción (`hubly-web-prod`, `--env production`):**
-
-```sh
-# Genera un secreto criptográfico de 48 bytes (64 chars base64) y lo envía directo por stdin sin mostrarlo:
-openssl rand -base64 48 | pnpm --filter @hubly/web exec wrangler secret put BETTER_AUTH_SECRET --env production --config wrangler.jsonc
-
-# Clave de Resend verificada para el dominio hubly.mx (pegada de forma interactiva):
-pnpm --filter @hubly/web exec wrangler secret put RESEND_API_KEY --env production --config wrangler.jsonc
-
-# Clave secreta del widget Turnstile exclusivo de hubly.mx:
-pnpm --filter @hubly/web exec wrangler secret put TURNSTILE_SECRET_KEY --env production --config wrangler.jsonc
-```
-
-**Desarrollo / Previews (`hubly-web`, entorno raíz):**
-
-```sh
-openssl rand -base64 48 | pnpm --filter @hubly/web exec wrangler secret put BETTER_AUTH_SECRET --config wrangler.jsonc
-# Opcional si pruebas Turnstile en previews:
-pnpm --filter @hubly/web exec wrangler secret put TURNSTILE_SECRET_KEY --config wrangler.jsonc
-```
-
-> **Nota sobre R2 y correo:**
-> - En Workers, Hubly opera en modo **binding nativo** (`env.MEDIA_BUCKET`) para adjuntos, avatares y fondos; no hace falta configurar `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`.
-> - Para correo en Workers Free, verifica el dominio `hubly.mx` en Resend (registros SPF/DKIM/DMARC en Cloudflare DNS) para que `Hubly <no-responder@hubly.mx>` entregue correctamente.
+3. Para el entorno de **previews** (`hubly-web`), configura `SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY=<SITE_KEY_DE_PREVIEW>` y `TURNSTILE_ALLOWED_HOSTNAMES=preview.hubly.mx` directamente en las **Variables del Worker `hubly-web` en Cloudflare** (así el entorno raíz local en `wrangler.jsonc` mantiene los fallbacks locales `http://127.0.0.1:3100` e `InMemoryEmailAdapter` sin romper `pnpm dev`).
+4. Verifica en local que `pnpm lint && pnpm typecheck && pnpm test` y `CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext` pasan en verde, abre el PR a `main` y fusiónalo cuando CI esté en verde.
 
 ---
 
-## 3. Workers Builds, rama `produccion`, entorno GitHub y migraciones D1
+## 3. Rama `produccion`, Workers Builds, carga de secretos y migraciones D1
 
 ### 3.1 Crear y proteger la rama `produccion` en GitHub ([ADR 0013](../adr/0013-rama-produccion.md))
 
@@ -140,7 +116,9 @@ En **GitHub → Settings → Environments → `production`**:
    - `CLOUDFLARE_ACCOUNT_ID`: Account ID de tu cuenta de Cloudflare.
    - `CLOUDFLARE_API_TOKEN`: API Token personalizado en Cloudflare con permiso mínimo **`Account → D1 → Edit`** acotado únicamente a tu cuenta (no uses un Global API Key).
 
-### 3.3 Conectar Cloudflare Workers Builds
+### 3.3 Conectar Cloudflare Workers Builds y crear ambos Workers
+
+> **Orden obligatorio:** `wrangler secret put` opera sobre un Worker ya existente (sube el secreto y crea una nueva versión). Por eso primero se conectan y despliegan los Workers `hubly-web-prod` y `hubly-web` (o se añaden los secretos iniciales en el panel de **Workers Builds → Variables and Secrets** antes del primer build) y enseguida se cargan/rotan los secretos por CLI.
 
 En **Cloudflare Dashboard → Workers & Pages**:
 
@@ -152,23 +130,57 @@ En **Cloudflare Dashboard → Workers & Pages**:
    - **Deploy command:** `pnpm --filter @hubly/web exec wrangler deploy --env production --config wrangler.jsonc`
    - **Domains & Routes:** añade el dominio personalizado `hubly.mx` (y desactiva `*.workers.dev` en `hubly-web-prod`).
 2. **Previews (`hubly-web` → `main` y PRs):**
-   - Configura despliegues de preview desde ramas no productivas usando el entorno raíz (`hubly-dev` y `hubly-media-dev`):
+   - Conecta el entorno raíz (`hubly-dev` y `hubly-media-dev`):
      - **Build command:** `pnpm install --frozen-lockfile && pnpm --filter @hubly/web build:vinext`
      - **Non-production deploy command:** `pnpm --filter @hubly/web exec wrangler versions upload --config wrangler.jsonc`
-   - Define `SITE_URL` / `NEXT_PUBLIC_SITE_URL` de preview apuntando al hostname de preview (nunca `https://hubly.mx`).
-   - En **Settings → Domains & Routes → Preview URLs**, activa **Enable Cloudflare Access** con política reutilizable (`Allow` solo al correo del dueño), según la [sección 5 de `borde-cloudflare.md`](../seguridad/borde-cloudflare.md#5-cloudflare-access-para-previews-main-y-prs).
+   - Añade el subdominio de preview sin comodín (p. ej. `preview.hubly.mx`) y define sus variables no-secretas (`SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY=<SITE_KEY_PREVIEW>`, `TURNSTILE_ALLOWED_HOSTNAMES=preview.hubly.mx`).
+   - En **Settings → Domains & Routes → Preview URLs** (y en `preview.hubly.mx`), activa **Cloudflare Access** con política reutilizable (`Allow` solo al correo del dueño), según la [sección 5 de `borde-cloudflare.md`](../seguridad/borde-cloudflare.md#5-cloudflare-access-para-previews-main-y-prs).
 
-### 3.4 Primer despliegue y migraciones D1 en producción
+### 3.4 Primer despliegue y carga de secretos (sin tocar Git, chat ni logs)
 
-1. Abre y fusiona (con **Merge commit**) el PR `main → produccion`. Cloudflare Workers Builds compilará y publicará `hubly-web-prod` en `https://hubly.mx`.
-2. Aplica las migraciones en **`hubly-dev`** (si aún está vacía para previews):
+1. Abre y fusiona (con **Merge commit**) el primer PR `main → produccion` para que Cloudflare Workers Builds cree y despliegue `hubly-web-prod` (y un push/PR a `main` cree `hubly-web`).
+2. Con ambos Workers ya creados, carga secretos **distintos** para cada entorno (`BETTER_AUTH_SECRET` exige ≥ 32 caracteres de alta entropía):
+
+**Producción (`hubly-web-prod`, `--env production`):**
+
+```sh
+# Genera un secreto criptográfico de 48 bytes (64 chars base64) y lo envía directo por stdin sin mostrarlo:
+openssl rand -base64 48 | pnpm --filter @hubly/web exec wrangler secret put BETTER_AUTH_SECRET --env production --config wrangler.jsonc
+
+# Clave de Resend verificada para el dominio hubly.mx (pegada de forma interactiva):
+pnpm --filter @hubly/web exec wrangler secret put RESEND_API_KEY --env production --config wrangler.jsonc
+
+# Clave secreta del widget Turnstile exclusivo de hubly.mx:
+pnpm --filter @hubly/web exec wrangler secret put TURNSTILE_SECRET_KEY --env production --config wrangler.jsonc
+```
+
+**Previews (`hubly-web`, entorno raíz):**
+
+```sh
+openssl rand -base64 48 | pnpm --filter @hubly/web exec wrangler secret put BETTER_AUTH_SECRET --config wrangler.jsonc
+
+# Obligatorio en previews si se prueban /login, /registro o /invitacion (fail-closed en Workers):
+pnpm --filter @hubly/web exec wrangler secret put TURNSTILE_SECRET_KEY --config wrangler.jsonc
+```
+
+> **Nota sobre R2 y correo:**
+> - En Workers, Hubly opera en modo **binding nativo** (`env.MEDIA_BUCKET`) para adjuntos, avatares y fondos; no hace falta configurar `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`.
+> - Para correo en Workers Free, verifica el dominio `hubly.mx` en Resend (registros SPF/DKIM/DMARC en Cloudflare DNS) para que `Hubly <no-responder@hubly.mx>` entregue correctamente.
+
+### 3.5 Migraciones D1 en dev y producción
+
+1. Aplica las migraciones en **`hubly-dev`** (previews):
    ```sh
    pnpm --filter @hubly/web exec wrangler d1 migrations list DB --remote --config wrangler.jsonc
    pnpm --filter @hubly/web exec wrangler d1 migrations apply DB --remote --config wrangler.jsonc
    ```
-3. Para **`hubly-prod`**, usa **exclusivamente** el workflow [`.github/workflows/d1-produccion.yml`](../../.github/workflows/d1-produccion.yml):
-   - **Paso A (simulación):** en GitHub Actions → *Migraciones de D1 en producción* → *Run workflow* sobre rama **`produccion`**, con `aplicar = false`. Aprueba el entorno `production` y revisa que lista las 3 migraciones (`0001_initial_d1.sql`, `0002_chat_d1.sql`, `0003_user_avatar_updated_at.sql`) y copia el **SHA completo (40 hex)** impreso (`SHA verificado: ...`).
-   - **Paso B (aplicación):** lanza de nuevo el workflow sobre **`produccion`** con `aplicar = true` y `sha_simulado = <SHA de 40 hex>`. Aprueba el entorno `production` y confirma que el job termina verificando `No migrations to apply!`.
+2. **Antes** de migrar **`hubly-prod`**, registra el *bookmark* limpio previo a la migración (útil para Time Travel si hubiera que revertir):
+   ```sh
+   pnpm --filter @hubly/web exec wrangler d1 time-travel info hubly-prod
+   ```
+3. Ejecuta las migraciones de **`hubly-prod`** **exclusivamente** mediante [`.github/workflows/d1-produccion.yml`](../../.github/workflows/d1-produccion.yml):
+   - **Paso A (simulación):** en GitHub Actions → *Migraciones de D1 en producción* → *Run workflow* sobre rama **`produccion`**, con `aplicar = false`. Aprueba el entorno `production`, revisa las 3 migraciones (`0001_initial_d1.sql`, `0002_chat_d1.sql`, `0003_user_avatar_updated_at.sql`) y copia el **SHA completo (40 hex)** impreso (`SHA verificado: ...`).
+   - **Paso B (aplicación):** lanza de nuevo el workflow sobre **`produccion`** con `aplicar = true` y `sha_simulado = <SHA de 40 hex>`. Aprueba el entorno `production` y confirma que Wrangler termina verificando `No migrations to apply!`.
 
 ---
 
@@ -212,11 +224,14 @@ Activa **Workers Paid (`$5/mes`)** de inmediato si ocurre **cualquiera** de esta
 ### 6.1 Rollback inmediato durante los primeros 7 días
 
 - **Rollback de código en Cloudflare (segundos):** en **Workers & Pages → `hubly-web-prod` → Deployments**, usar *Rollback* hacia la versión anterior estable (o revertir el PR en `produccion`).
-- **Rollback de datos D1:** **D1 Time Travel** permite restaurar `hubly-prod` a cualquier minuto de los últimos 7 días (30 en Paid):
+- **Rollback de datos D1 (Time Travel):** **nunca** ejecutes `time-travel info` sin `--timestamp` después de un incidente para restaurar ese valor (devolvería el estado ya dañado actual). Obtén el *bookmark* de un instante **anterior al incidente** (con `--timestamp` en RFC3339 UTC) o usa el *bookmark* anotado antes de migrar en el paso 3.5:
   ```sh
-  pnpm --filter @hubly/web exec wrangler d1 time-travel info hubly-prod
-  # Solo en emergencia y tras confirmar bookmark:
-  # pnpm --filter @hubly/web exec wrangler d1 time-travel restore hubly-prod --bookmark=<BOOKMARK>
+  # 1. Consultar el bookmark de un instante ANTERIOR al incidente (o usar el guardado en el paso 3.5):
+  pnpm --filter @hubly/web exec wrangler d1 time-travel info hubly-prod --timestamp="2026-12-06T12:00:00Z"
+
+  # 2. Solo en emergencia y tras verificar el bookmark previo al incidente:
+  # pnpm --filter @hubly/web exec wrangler d1 time-travel restore hubly-prod --bookmark=<BOOKMARK_PREVIO>
+  # (Alternativamente: --timestamp="2026-12-06T12:00:00Z")
   ```
 - **Rollback de emergencia completo a infraestructura previa (solo mientras Vercel/Supabase sigan vivos en la ventana de 7 días):** mantener sin borrar los proyectos de Vercel y Supabase durante 7 días tras el cutover (con tráfico ya migrado a `hubly.mx`), de modo que cualquier bloqueo inesperado pueda evaluarse sin pérdida de histórico previo.
 
@@ -227,5 +242,5 @@ Una vez cumplidos 7 días estables en `https://hubly.mx` sin errores `1102`, sin
 1. **Respaldar y exportar** cualquier dato histórico relevante de Supabase si existía y verificar la exportación.
 2. **Revocar secretos y webhooks heredados** en GitHub (`PRODUCTION_MIGRATION_DATABASE_URL`, variables antiguas de Supabase/Vercel) y desinstalar la GitHub App / integración de Vercel del repositorio `NewHubly`.
 3. **Dar de baja** el proyecto en Vercel y pausar/eliminar el proyecto en Supabase (conservando constancia de cancelación de cobros).
-4. **Endurecer HSTS permanente** en Cloudflare (`Max Age = 31536000` / 12 meses, `includeSubDomains = On`; `Preload = On` solo si confirmas HTTPS permanente en todos los subdominios).
+4. **Endurecer HSTS permanente** en Cloudflare (`Max Age = 31536000` / 12 meses, `includeSubDomains = On`; `Preload = On` solo si confirmas HTTPS permanente en todos los subdominios) y activar `HUBLY_HSTS_HARDENED=true` en `env.production.vars` cuando corresponda.
 5. **Añadir rutas retiradas** (`/auth/callback`, `/auth/confirm`) a la regla WAF `CR-1` si aparece ruido automatizado sobre ellas.
