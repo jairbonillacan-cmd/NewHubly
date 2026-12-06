@@ -25,6 +25,9 @@ export default defineConfig(async () => {
     ],
     test: {
       include: ["tests/d1-*.test.ts"],
+      // D1 real en Miniflare: con la suite completa en paralelo las pruebas superan los 5 s por defecto sin fallar de verdad.
+      testTimeout: 30_000,
+      hookTimeout: 30_000,
     },
   };
 });

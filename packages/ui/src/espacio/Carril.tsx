@@ -2,7 +2,7 @@
 
 import { Button, Tooltip } from "@heroui/react";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
-import { HerramientaIcono, HERRAMIENTAS, type Herramienta, type HerramientaId } from "./herramientas";
+import { HerramientaIcono, herramientasDisponibles, type Herramienta, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 
 export interface CarrilProps {
@@ -15,6 +15,8 @@ export interface CarrilProps {
   hoyPendientes: number;
   /** Se está cambiando de espacio: no se muestran las cuentas del anterior (#215). */
   cargando?: boolean;
+  /** Herramientas en piloto habilitadas en el espacio activo (ADR 0011). */
+  habilitadas?: ReadonlySet<HerramientaId> | undefined;
 }
 
 /** Compacto: botón cuadrado del alto del token, centrado. Completo: ocupa el ancho del carril. */
@@ -51,9 +53,9 @@ function Item({ herramienta, activa, expandido, ficha, onSelect }: { herramienta
 }
 
 /** Carril izquierdo (#105, sección 3): Hoy primero y el grupo «Herramientas»; compacto o completo, con el ancho de `--frame-rail-w` y `--frame-rail-w-open`. */
-export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPendientes, chat, cargando = false }: CarrilProps) {
-  const [hoy, ...herramientas] = HERRAMIENTAS;
-  const ficha = (herramienta: Herramienta) => herramienta.id === "hoy" ? (hoyPendientes > 0 && !cargando ? String(hoyPendientes) : null) : "Pronto";
+export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPendientes, chat, cargando = false, habilitadas }: CarrilProps) {
+  const [hoy, ...herramientas] = herramientasDisponibles(habilitadas);
+  const ficha = (herramienta: Herramienta) => herramienta.id === "hoy" ? (hoyPendientes > 0 && !cargando ? String(hoyPendientes) : null) : herramienta.disponible ? null : "Pronto";
   return (
     <div className="group/carril relative flex max-h-full flex-col">
     <nav aria-label="Herramientas" data-delay="1"

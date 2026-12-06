@@ -1,6 +1,6 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { ChatAccessError, ChatRequestError, createChatService } from "@hubly/application";
 import {
   D1ChatAttachmentRepository,
@@ -34,6 +34,22 @@ async function createSeededAgency(name: string): Promise<string> {
     testEnv.DB.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)").bind(wsId, U_VIEWER, ts),
   ]);
   return wsId;
+}
+
+/**
+ * Las cuotas de reacciones y menciones cuentan en cubetas fijas de minuto (`Math.floor(Date.now() / 60_000)`). Una
+ * ráfaga de 60 operaciones puede cruzar el cambio de minuto en un CI lento y reiniciar el contador. El reloj se fija en
+ * el inicio del minuto siguiente: ninguna operación anterior de la prueba pudo caer en esa cubeta, así que la ráfaga
+ * cuenta desde cero y llena la cuota completa sin depender de lo que pasó antes (revisión de Codex en #370).
+ */
+async function withFrozenClock(run: () => Promise<void>): Promise<void> {
+  const frozen = (Math.floor(Date.now() / 60_000) + 1) * 60_000;
+  const spy = vi.spyOn(Date, "now").mockReturnValue(frozen);
+  try {
+    await run();
+  } finally {
+    spy.mockRestore();
+  }
 }
 
 describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 0015, #324)", () => {
@@ -496,12 +512,14 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     ).rejects.toBeInstanceOf(ChatAccessError);
 
     // Cuota de 60 reacciones/minuto
-    for (let i = 0; i < 59; i += 1) {
-      await chatOf(U_EDITOR, ws).command({ kind: "toggleReaction", workspaceId: ws, conversationId: general, messageId: m1.id, emoji: "🔥" });
-    }
-    await expect(
-      chatOf(U_EDITOR, ws).command({ kind: "toggleReaction", workspaceId: ws, conversationId: general, messageId: m1.id, emoji: "🔥" }),
-    ).rejects.toMatchObject({ reason: "rate-limit" });
+    await withFrozenClock(async () => {
+      for (let i = 0; i < 60; i += 1) {
+        await chatOf(U_EDITOR, ws).command({ kind: "toggleReaction", workspaceId: ws, conversationId: general, messageId: m1.id, emoji: "🔥" });
+      }
+      await expect(
+        chatOf(U_EDITOR, ws).command({ kind: "toggleReaction", workspaceId: ws, conversationId: general, messageId: m1.id, emoji: "🔥" }),
+      ).rejects.toMatchObject({ reason: "rate-limit" });
+    });
 
     // Menciones + markMentionsRead + cuota de 60/minuto (viewer puede marcar sus menciones)
     expect((await chatOf(U_VIEWER, ws).sync(undefined, 0)).unreadMentions).toHaveLength(2);
@@ -512,11 +530,13 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     // Retirar m2 limpia sus menciones automáticamente
     await chatOf(U_PEER, ws).command({ kind: "remove", workspaceId: ws, conversationId: general, messageId: m2.id });
     expect((await chatOf(U_VIEWER, ws).sync(undefined, 0)).unreadMentions).toEqual([]);
-    for (let i = 0; i < 59; i += 1) {
-      await chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general });
-    }
-    await expect(chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general })).rejects.toMatchObject({
-      reason: "rate-limit",
+    await withFrozenClock(async () => {
+      for (let i = 0; i < 60; i += 1) {
+        await chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general });
+      }
+      await expect(chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general })).rejects.toMatchObject({
+        reason: "rate-limit",
+      });
     });
 
     // Typing: TTL 6s, cooldown 3s, visible solo para otros miembros y expira limpiamente

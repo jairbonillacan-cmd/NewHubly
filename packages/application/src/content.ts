@@ -102,6 +102,12 @@ export interface ContentWorkspaceSnapshot {
   members: WorkspaceMemberSummary[];
 }
 
+export interface ContentBrandsOverview {
+  /** Activas primero y luego archivadas, cada grupo por nombre. */
+  brands: Brand[];
+  canManage: boolean;
+}
+
 export interface ContentRepository {
   listBrands(workspaceId: string, includeArchived?: boolean): Promise<Brand[]>;
   findBrandById(workspaceId: string, brandId: string): Promise<Brand | null>;
@@ -176,6 +182,16 @@ function translate(error: unknown): never {
   if (name === 'TenantAccessError' || code === '42501') {
     throw new ContentAccessError('FORBIDDEN');
   }
+  // Invariantes de coherencia de la migración 0005 (#354): errores de datos con mensaje propio.
+  if (msg.includes('private_piece_assignee_must_be_author')) {
+    throw new ContentRequestError(
+      'VALIDATION',
+      'Una pieza privada solo puede tener como responsable a su autor. Hazla visible para el espacio o quita el responsable.',
+    );
+  }
+  if (msg.includes('content_piece_brand_archived')) {
+    throw new ContentRequestError('VALIDATION', 'Esa marca está archivada: restáurala para asignarle piezas.');
+  }
   if (
     msg.includes('invalid_content_status_transition') ||
     code === 'invalid_content_status_transition' ||
@@ -206,6 +222,29 @@ const guarded = <T>(run: () => Promise<T>) => run().catch(translate);
 const stripUndefined = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
+export { getNextContentStatuses } from '@hubly/domain';
+
+/**
+ * Qué puede hacer una persona con una pieza que ya ve. Es la misma regla que aplica el servicio en cada caso de uso;
+ * la interfaz la usa solo para no ofrecer acciones que el servidor va a rechazar.
+ */
+export function contentPiecePermissions(
+  piece: { visibility: ItemVisibility; createdBy: string },
+  actor: { userId: string; role: WorkspaceRole | null },
+): { canEdit: boolean; canDelete: boolean; canChangeVisibility: boolean } {
+  const isAuthor = piece.createdBy === actor.userId;
+  const canWrite = canWriteContentPiece(actor.role);
+  if (piece.visibility === 'private') {
+    const own = isAuthor && canWrite;
+    return { canEdit: own, canDelete: isAuthor, canChangeVisibility: own };
+  }
+  return {
+    canEdit: canWrite,
+    canDelete: canDeleteContentPiece(actor.role, isAuthor),
+    canChangeVisibility: canWrite && isAuthor,
+  };
+}
+
 export function createContentService(ctx: ContentServiceContext, repo: ContentRepository) {
   function requireAccess(): { userId: string; role: WorkspaceRole } {
     if (!ctx.enabled) throw new ContentAccessError('PILOT_DISABLED');
@@ -228,8 +267,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
   }
 
   function canEditItem(item: { visibility: ItemVisibility; createdBy: string }, actor: { userId: string; role: WorkspaceRole }): boolean {
-    return (item.visibility === 'private' && item.createdBy === actor.userId)
-      || (item.visibility === 'workspace' && canWriteContentPiece(actor.role));
+    return contentPiecePermissions(item, actor).canEdit;
   }
 
   async function validateBrandLink(
@@ -287,6 +325,18 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
         throw new ContentRequestError('VALIDATION');
       }
       return await guarded(() => repo.countPiecesInRange(ctx.workspaceId, from, to));
+    },
+    /**
+     * Marcas del espacio para la pantalla de Clientes: las visibles para la persona (compartidas y sus privadas),
+     * incluidas las archivadas, y si puede gestionarlas (owner/admin). Sin piezas: no depende de rangos ni límites.
+     */
+    async getBrandsOverview(): Promise<ContentBrandsOverview> {
+      const actor = requireAccess();
+      const rawBrands = await guarded(() => repo.listBrands(ctx.workspaceId, true));
+      const brands = rawBrands
+        .filter((b) => canReadItem(b, actor.userId))
+        .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null) || a.name.localeCompare(b.name, 'es'));
+      return { brands, canManage: canManageBrands(actor.role) };
     },
     async createBrand(raw: unknown): Promise<Brand> {
       const actor = requireManageBrands();
@@ -392,10 +442,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
-      const canDelete = current.visibility === 'private'
-        ? current.createdBy === actor.userId
-        : canDeleteContentPiece(actor.role, current.createdBy === actor.userId);
-      if (!canDelete) {
+      if (!contentPiecePermissions(current, actor).canDelete) {
         throw new ContentAccessError('FORBIDDEN');
       }
       if (!(await guarded(() => repo.deletePiece(ctx.workspaceId, parsed.data.pieceId)))) {

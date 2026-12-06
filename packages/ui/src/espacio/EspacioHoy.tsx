@@ -12,7 +12,7 @@ import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
 import { BackgroundPicker, CaptureField, Dock, DockMore, DockStatus, type WallpaperImageControls } from "./Dock";
 import { captureChips, createShortcutRegistry, createTodayDock, findNoteByQuery, type DockSuggestion } from "./dockConfig";
 import { Carril, Proximamente, resumenSemana } from "./Carril";
-import { HERRAMIENTAS, herramientaDeRuta, herramientaHref, herramientaPorId, isHerramientaId, type HerramientaId } from "./herramientas";
+import { herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
@@ -112,6 +112,11 @@ export interface EspacioHoyProps {
   profile?: EspacioProfile | undefined;
   /** Herramienta abierta al cargar (su ruta, p. ej. /calendario); por defecto, Hoy. */
   initialHerramienta?: HerramientaId | undefined;
+  /**
+   * Contenido real de las herramientas en piloto habilitadas en el espacio activo (p. ej. `calendario`, ADR 0011).
+   * Una herramienta con contenido aparece disponible en el carril; sin él, muestra su página «Próximamente».
+   */
+  herramientas?: Partial<Record<Exclude<HerramientaId, "hoy">, ReactNode>> | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -213,6 +218,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
   const [herramienta, setHerramienta] = useState<HerramientaId>(props.initialHerramienta ?? "hoy");
+  const contenidoHerramientas = props.herramientas;
+  const habilitadas = useMemo(
+    () => new Set(Object.keys(contenidoHerramientas ?? {}).filter(isHerramientaId)) as ReadonlySet<HerramientaId>,
+    [contenidoHerramientas],
+  );
+  const herramientasMenu = herramientasDisponibles(habilitadas).filter((tool) => tool.id !== "hoy");
   const [carrilExpandido, setCarrilExpandido] = useState(false);
   const [profileName, setProfileName] = useState<string | null>(props.profile?.name ?? null);
   const [avatarUrl, setAvatarUrl] = useState<string | null>(props.profile?.avatarUrl ?? null);
@@ -539,6 +550,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
           chat={chat ? { ...chat, unreadMentions: props.chatUnreadMentions ?? chat.unreadMentions } : undefined}
           onSelect={selectHerramienta}
           cargando={switching}
+          habilitadas={habilitadas}
           hoyPendientes={overdueCount + todayCount}
         />
       </div>
@@ -569,7 +581,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
         </a>;
       })()}
       <div key={chat?.active ? "chat" : herramienta} className={`flex min-h-0 grow flex-col gap-3 ${!chat?.active && herramienta === "hoy" && enLienzo ? "hubly-seccion-fundido" : "hubly-seccion-entra"}`}>
-      {chat?.active ? chat.content : herramienta !== "hoy" ? <Proximamente herramienta={herramientaPorId(herramienta)} /> : enLienzo ? (
+      {chat?.active ? chat.content : herramienta !== "hoy" ? (contenidoHerramientas?.[herramienta] ?? <Proximamente herramienta={herramientaPorId(herramienta)} />) : enLienzo ? (
         <Lienzo items={lienzoItems} barra={{ slot: barraSlot, ...barraProps }} menu={{
           onNuevoPendiente: focusCapture, onNuevaNota: () => void createNote(), onPersonalizar: openBackground,
           widgets: WIDGETS.map((widget) => ({ id: widget.id, nombre: widget.nombre, puesto: widgets.puestos.includes(widget.id) })),
@@ -613,7 +625,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
             <Dropdown.Trigger className="min-h-11 px-1 text-xs">Herramientas</Dropdown.Trigger>
             <Dropdown.Popover placement="top" className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1">
               <Dropdown.Menu aria-label="Herramientas" onAction={(id) => { if (typeof id === "string" && isHerramientaId(id)) selectHerramienta(id); }}>
-                {HERRAMIENTAS.filter((tool) => tool.id !== "hoy").map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.nombre} · Pronto</Dropdown.Item>)}
+                {herramientasMenu.map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.disponible ? tool.nombre : `${tool.nombre} · Pronto`}</Dropdown.Item>)}
               </Dropdown.Menu>
             </Dropdown.Popover>
           </Dropdown>

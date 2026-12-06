@@ -20,6 +20,17 @@ import { fromEspacioPreferencias, toEspacioPreferencias } from "./preferences";
 
 // El chat solo se descarga cuando la persona entra a /chat; así /hub y las demás herramientas no cargan su bundle.
 const ChatScreen = dynamic(() => import("./chat/ChatScreen").then((mod) => mod.ChatScreen));
+// El calendario editorial (ADR 0011) solo se descarga al abrirlo, y solo existe en los espacios del piloto.
+// Sin SSR: la vista y los filtros salen de la URL y del ancho de pantalla, que solo conoce el navegador.
+const CalendarioScreen = dynamic(() => import("./calendario/CalendarioScreen").then((mod) => mod.CalendarioScreen), {
+  ssr: false,
+  loading: () => <section aria-label="Cargando calendario" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+});
+// Clientes (marcas del piloto, ADR 0011): también se descarga solo al abrirla.
+const ClientesScreen = dynamic(() => import("./clientes/ClientesScreen").then((mod) => mod.ClientesScreen), {
+  ssr: false,
+  loading: () => <section aria-label="Cargando clientes" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+});
 
 export type ScreenStatus = "loading" | "unauthenticated" | "error" | "ready";
 export type AutosaveState = NoteSaveState;
@@ -44,6 +55,8 @@ export interface WorkspaceScreenProps {
   /** Herramienta abierta al cargar (?herramienta=). */
   initialHerramienta?: HerramientaId;
   initialChat?: { unread: number | null; unreadMentions?: number | null | undefined } | null;
+  /** Piloto del calendario editorial activo en el espacio inicial (ADR 0011). */
+  initialContentEnabled?: boolean;
   chatMode?: boolean;
   initiallyUnread?: boolean;
   onSavePreferences?: (patch: Partial<UserPreferences>) => Promise<unknown>;
@@ -179,7 +192,7 @@ export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
   todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
   currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, onSavePreferences,
-  initialChat = null, chatMode = false, initiallyUnread = false,
+  initialChat = null, initialContentEnabled = false, chatMode = false, initiallyUnread = false,
   onRetry, onLoginRedirect, onTimezoneRefresh, onSignOut, onSaveNote, onCreateTodo, onToggleTodo, onExport,
 }: WorkspaceScreenProps) {
   const [todos, setTodos] = useState<WorkspaceTodo[]>(initialTodos);
@@ -190,6 +203,7 @@ export function WorkspaceScreen({
   const [notesPageOffset, setNotesPageOffset] = useState<number>(initialNotes.length);
   const [loadingMoreNotes, setLoadingMoreNotes] = useState<boolean>(false);
   const [chat, setChat] = useState(initialChat);
+  const [contentEnabled, setContentEnabled] = useState(initialContentEnabled);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>(initialMembers);
@@ -424,6 +438,7 @@ export function WorkspaceScreen({
     const sameWorkspace = fresh.activeWorkspace.id === wsId;
     if (chatMode && (!sameWorkspace || !fresh.chat)) { window.location.assign("/hub"); return; }
     setChat(fresh.chat ?? null);
+    setContentEnabled(fresh.content?.enabled ?? false);
     activeWorkspaceIdRef.current = fresh.activeWorkspace.id;
     setActiveWs(fresh.activeWorkspace); setWorkspaces(fresh.workspaces); setMembers(fresh.members); setInvitations(fresh.pendingInvitations);
     if (sameWorkspace) {
@@ -506,6 +521,13 @@ export function WorkspaceScreen({
     <>
     <BienvenidaDialog isOpen={welcomeOpen} onClose={closeWelcome} {...(activeWs ? { workspaceName: activeWs.name } : {})} />
     <EspacioHoy
+      {...(contentEnabled && activeWs ? {
+        // key: al cambiar de espacio el calendario se monta de nuevo y nunca muestra piezas del anterior (movimiento.md).
+        herramientas: {
+          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
+          clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
+        },
+      } : {})}
       {...(chat && activeWs ? {
         chatUnreadMentions: chat.unreadMentions ?? undefined,
         chat: {

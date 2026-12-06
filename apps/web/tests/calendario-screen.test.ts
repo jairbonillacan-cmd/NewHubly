@@ -1,0 +1,53 @@
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("../src/actions/content", () => ({ loadContentSnapshotAction: vi.fn() }));
+
+import { datosVisibles, memberNames, toPiezaItem } from "../src/components/calendario/CalendarioScreen";
+
+const ME = "11111111-1111-4111-8111-111111111111";
+const OTRA = "22222222-2222-4222-8222-222222222222";
+const MARCA = "33333333-3333-4333-8333-333333333333";
+
+describe("Piezas del servicio editorial en el calendario (issue 196)", () => {
+  it("nombra a la persona: «Tú», su nombre visible, su correo o su rol, nunca su id ni dos personas iguales", () => {
+    const TERCERA = "44444444-4444-4444-8444-444444444444";
+    const CUARTA = "55555555-5555-4555-8555-555555555555";
+    const nombres = memberNames([
+      { userId: ME, role: "owner", displayName: "Ana" },
+      { userId: OTRA, role: "editor", displayName: "  Bea  " },
+      { userId: TERCERA, role: "editor", displayName: " ", email: "carla@agencia.mx" },
+      { userId: CUARTA, role: "viewer" },
+    ], ME);
+    expect([...nombres.values()]).toEqual(["Tú", "Bea", "carla", "Persona del equipo · Lectura"]);
+
+    // Dos personas sin nombre con el mismo rol no se confunden entre sí.
+    const anonimos = memberNames([{ userId: OTRA, role: "editor" }, { userId: TERCERA, role: "editor" }, { userId: CUARTA, role: "owner" }], ME);
+    expect([...anonimos.values()]).toEqual(["Persona del equipo · Editor 1", "Persona del equipo · Editor 2", "Persona del equipo · Propietario"]);
+    expect([...anonimos.values()].join(" ")).not.toContain(OTRA.slice(0, 8));
+  });
+
+  it("une la pieza con su marca y su responsable; sin marca o sin campaña queda vacío, no inventado", () => {
+    const brands = new Map([[MARCA, { id: MARCA, workspaceId: "w", createdBy: ME, name: "Café Aurora", color: "arena" as const, visibility: "workspace" as const, archivedAt: null, createdAt: "", updatedAt: "" }]]);
+    const nombres = new Map([[ME, "Tú"]]);
+    const base = {
+      id: "p1", workspaceId: "w", brandId: MARCA, createdBy: ME, title: "Reel", brief: "", campaign: "Invierno", channel: "instagram" as const,
+      plannedDate: "2026-12-07", plannedTime: "09:00", assigneeId: ME, status: "revision" as const, publishedDate: null, visibility: "workspace" as const,
+      archivedAt: null, createdAt: "", updatedAt: "",
+    };
+    expect(toPiezaItem(base, brands, nombres)).toMatchObject({
+      id: "p1", titulo: "Reel", marcaNombre: "Café Aurora", marcaColor: "arena", canal: "instagram", estado: "revision",
+      fecha: "2026-12-07", hora: "09:00", campana: "Invierno", responsableNombre: "Tú", visibilidad: "workspace",
+    });
+    expect(toPiezaItem({ ...base, brandId: null, campaign: "", assigneeId: OTRA }, brands, nombres)).toMatchObject({
+      marcaId: null, marcaNombre: null, marcaColor: null, campana: null, responsableNombre: null,
+    });
+  });
+
+  it("no deja los datos de otro periodo o filtro bajo el título nuevo si la carga falla (issue 362)", () => {
+    const datos = { pieces: [] };
+    expect(datosVisibles(datos, "marzo", "marzo", false)).toBe(datos);
+    expect(datosVisibles(datos, "marzo", "abril", true)).toBe(datos);
+    expect(datosVisibles(datos, "marzo", "abril", false)).toBeNull();
+    expect(datosVisibles(null, null, "abril", true)).toBeNull();
+  });
+});
