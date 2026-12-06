@@ -45,6 +45,8 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
 
     expect("createRawD1Database" in dbPublicExports).toBe(false);
     expect("createRawD1Database" in dbInternalExports).toBe(false);
+    expect("ensureD1ForeignKeys" in dbPublicExports).toBe(false);
+    expect("ensureD1ForeignKeys" in dbInternalExports).toBe(false);
   });
 
   it("aplica PRAGMA foreign_keys = ON, impide enlaces cross-tenant y desvincula todos al borrar una nota", async () => {
@@ -111,10 +113,20 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     ).bind(att, ws, conv, msg, u1, `quarantine/${ws}/${conv}/${att}`, `${ws}/${conv}/${att}`).run();
     expect(ok.success).toBe(true);
 
-    // Emoji > 16 bytes UTF-8, mensaje solo saltos de línea, archivar #general y nota > 100000 chars fallan CHECK
-    await expect(
-      testEnv.DB.prepare("INSERT INTO chat_reactions (workspace_id, conversation_id, message_id, user_id, emoji) VALUES (?, ?, ?, ?, ?)").bind(ws, conv, msg, u1, "😀😀😀😀😀").run(),
-    ).rejects.toThrow();
+    // Emojis pictográficos válidos (incluidos tonos de piel, banderas, ZWJ y símbolos >= U+203C) pasan CHECK
+    for (const validEmoji of ["👍🏽", "❤️", "👩‍💻", "🇲🇽", "‼️"]) {
+      const res = await testEnv.DB.prepare(
+        "INSERT INTO chat_reactions (workspace_id, conversation_id, message_id, user_id, emoji) VALUES (?, ?, ?, ?, ?)",
+      ).bind(ws, conv, msg, u1, validEmoji).run();
+      expect(res.success).toBe(true);
+    }
+
+    // Texto no pictográfico, emoji > 16 bytes UTF-8, mensaje solo saltos de línea, archivar #general y nota > 100000 chars fallan CHECK
+    for (const badEmoji of ["abc", " ", "👍a", "<script>", "😀😀😀😀😀"]) {
+      await expect(
+        testEnv.DB.prepare("INSERT INTO chat_reactions (workspace_id, conversation_id, message_id, user_id, emoji) VALUES (?, ?, ?, ?, ?)").bind(ws, conv, msg, u1, badEmoji).run(),
+      ).rejects.toThrow();
+    }
     await expect(
       testEnv.DB.prepare("INSERT INTO chat_messages (workspace_id, conversation_id, id, author_id, retry_key, message_number, change_number, body) VALUES (?, ?, ?, ?, ?, 2, 2, ?)").bind(ws, conv, "66666666-6666-4666-8666-666666666662", u1, "88888888-8888-4888-8888-888888888882", " \t\n\r ").run(),
     ).rejects.toThrow();
@@ -124,5 +136,10 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     await expect(
       testEnv.DB.prepare("INSERT INTO notes (id, workspace_id, created_by, content) VALUES (?, ?, ?, ?)").bind("33333333-3333-4333-8333-333333333339", ws, u1, "x".repeat(100001)).run(),
     ).rejects.toThrow();
+
+    // Cascada limpia al borrar un workspace completo
+    await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(ws).run();
+    const leftover = await testEnv.DB.prepare("SELECT count(*) AS n FROM chat_conversations WHERE workspace_id = ?").bind(ws).first<{ n: number }>();
+    expect(leftover?.n).toBe(0);
   });
 });

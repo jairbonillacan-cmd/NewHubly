@@ -1,5 +1,5 @@
 -- Migración 0001 (D1 / SQLite · ADR 0015): 4 tablas Better Auth + 7 tablas Core + índices compuestos por workspace_id.
--- Reversión: DROP TRIGGER IF EXISTS trg_notes_unlink_todos_before_delete; DROP TABLE IF EXISTS user_presence, user_preferences, todos, notes, workspace_invitations, workspace_members, workspaces, verification, account, session, user;
+-- Reversión (SQLite): DROP TRIGGER IF EXISTS trg_notes_unlink_todos_before_delete; DROP TABLE IF EXISTS user_presence; DROP TABLE IF EXISTS user_preferences; DROP TABLE IF EXISTS todos; DROP TABLE IF EXISTS notes; DROP TABLE IF EXISTS workspace_invitations; DROP TABLE IF EXISTS workspace_members; DROP TABLE IF EXISTS workspaces; DROP TABLE IF EXISTS verification; DROP TABLE IF EXISTS account; DROP TABLE IF EXISTS session; DROP TABLE IF EXISTS user;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS user (

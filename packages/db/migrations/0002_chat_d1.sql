@@ -1,5 +1,5 @@
 -- Migración 0002 (D1 / SQLite · ADR 0010, ADR 0012, ADR 0015): 9 tablas de Chat con cuarentena R2 bajo prefijo raíz `quarantine/`.
--- Reversión: DROP TABLE IF EXISTS chat_attachment_reservations, chat_attachments, chat_quotas, chat_typing, chat_mentions, chat_reactions, chat_reads, chat_messages, chat_conversations;
+-- Reversión (SQLite): DROP TABLE IF EXISTS chat_attachment_reservations; DROP TABLE IF EXISTS chat_attachments; DROP TABLE IF EXISTS chat_quotas; DROP TABLE IF EXISTS chat_typing; DROP TABLE IF EXISTS chat_mentions; DROP TABLE IF EXISTS chat_reactions; DROP TABLE IF EXISTS chat_reads; DROP TABLE IF EXISTS chat_messages; DROP TABLE IF EXISTS chat_conversations;
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS chat_conversations (
@@ -68,7 +68,12 @@ CREATE TABLE IF NOT EXISTS chat_reactions (
   conversation_id TEXT NOT NULL,
   message_id TEXT NOT NULL,
   user_id TEXT NOT NULL REFERENCES user(id) ON DELETE CASCADE,
-  emoji TEXT NOT NULL CHECK (length(CAST(emoji AS BLOB)) BETWEEN 1 AND 16),
+  emoji TEXT NOT NULL CHECK (
+    length(CAST(emoji AS BLOB)) BETWEEN 1 AND 16
+    AND unicode(emoji) >= 8252
+    AND instr(emoji, char(0)) = 0
+    AND emoji NOT GLOB '*[' || char(1) || '-' || char(8204) || ']*'
+  ),
   created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
   PRIMARY KEY (workspace_id, conversation_id, message_id, user_id, emoji),
   UNIQUE (message_id, user_id, emoji),
