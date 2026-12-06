@@ -1,7 +1,7 @@
 "use server";
 import type { NoteFilter } from "@hubly/application";
 import {
-  acceptInvitationActionSchema, booleanFlagSchema, changeMemberRoleActionSchema, changeNoteVisibilityActionSchema,
+  DEFAULT_NOTES_PAGE_LIMIT, acceptInvitationActionSchema, booleanFlagSchema, changeMemberRoleActionSchema, changeNoteVisibilityActionSchema,
   changeTodoVisibilityActionSchema, createAgencyInputSchema, createNoteSchema, inviteMemberActionSchema, noteFilterSchema,
   presenceStatusSchema, removeMemberActionSchema, revokeInvitationActionSchema, safeIdentifierSchema, todoViewSchema,
   type PresenceStatus, createTodoSchema, exportDataSchema, updateNoteSchema, updateTodoSchema, updateUserPreferencesSchema,
@@ -26,7 +26,7 @@ export type WorkspaceSummary = UserWorkspaceSummary;
 export type WorkspaceMemberSummary = Awaited<ReturnType<ReturnType<typeof listWorkspaceMembersUseCase>>>[number];
 export type WorkspaceInvitationSummary = WorkspaceInvitationRecord;
 export interface WorkspaceDashboardData {
-  notes: WorkspaceNote[]; todos: WorkspaceTodo[]; todayDate: string; timezone: string; currentUserId: string;
+  notes: WorkspaceNote[]; hasMoreNotes: boolean; todos: WorkspaceTodo[]; todayDate: string; timezone: string; currentUserId: string;
   activeWorkspace: WorkspaceSummary; workspaces: WorkspaceSummary[]; members: WorkspaceMemberSummary[]; pendingInvitations: WorkspaceInvitationSummary[];
   preferences: UserPreferences;
   /** URL firmada (1 h) de «Tu imagen» si es el fondo elegido; null en otro caso (#84). */
@@ -47,8 +47,8 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
   const ctx = await ensureAuthenticatedWorkspace(workspaceId);
   const activeWorkspace: WorkspaceSummary = { id: ctx.workspaceId, name: ctx.workspaceName, slug: ctx.workspaceSlug ?? ctx.workspaceId, kind: ctx.workspaceKind, role: ctx.role };
   const chatEnabled = activeWorkspace.kind === "agency" && isChatEnabled(activeWorkspace.id);
-  const [notes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat] = await Promise.all([
-    listNotesUseCase(ctx)(),
+  const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat] = await Promise.all([
+    listNotesUseCase(ctx)({ limit: DEFAULT_NOTES_PAGE_LIMIT + 1, offset: 0 }),
     listDashboardTodosUseCase(ctx)(),
     listUserWorkspacesUseCase(ctx)(),
     listWorkspaceMembersUseCase(ctx)(),
@@ -60,8 +60,10 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
         .then((conversations) => ({ unread: conversations.filter((item) => item.unread).length }), () => ({ unread: null }))
       : Promise.resolve(null),
   ]);
+  const hasMoreNotes = fetchedNotes.length > DEFAULT_NOTES_PAGE_LIMIT;
+  const notes = hasMoreNotes ? fetchedNotes.slice(0, DEFAULT_NOTES_PAGE_LIMIT) : fetchedNotes;
   const wallpaperImageUrl = preferences.wallpaper === "imagen" ? await signUserWallpaper(ctx.userId) : null;
-  return { notes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat };
+  return { notes, hasMoreNotes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat };
 }
 
 export async function createTodoAction(input: CreateTodoInput, workspaceId?: string): Promise<WorkspaceTodo> {
@@ -106,9 +108,21 @@ export async function listNotesAction(filter?: NoteFilter, workspaceId?: string)
         ...(parsed.isArchived !== undefined ? { isArchived: parsed.isArchived } : {}),
         ...(parsed.visibility !== undefined ? { visibility: parsed.visibility } : {}),
         ...(parsed.query !== undefined ? { query: parsed.query } : {}),
+        ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+        ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
       }
     : undefined;
   return listNotesUseCase(await ensureAuthenticatedWorkspace(workspaceId))(cleanFilter);
+}
+export async function loadMoreNotesAction(offset: number, workspaceId?: string): Promise<{ notes: WorkspaceNote[]; hasMore: boolean }> {
+  const parsed = noteFilterSchema.parse({ offset });
+  const safeOffset = parsed?.offset ?? 0;
+  const fetched = await listNotesUseCase(await ensureAuthenticatedWorkspace(workspaceId))({
+    limit: DEFAULT_NOTES_PAGE_LIMIT + 1,
+    offset: safeOffset,
+  });
+  const hasMore = fetched.length > DEFAULT_NOTES_PAGE_LIMIT;
+  return { notes: hasMore ? fetched.slice(0, DEFAULT_NOTES_PAGE_LIMIT) : fetched, hasMore };
 }
 export async function exportWorkspaceAction(workspaceId?: string): Promise<{ jsonFilename: string; mdFilename: string; jsonContent: string; markdownContent: string; data: ExportData }> {
   const ctx = await ensureAuthenticatedWorkspace(workspaceId);

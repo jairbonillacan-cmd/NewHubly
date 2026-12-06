@@ -9,6 +9,13 @@ export type InvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 
 export const MAX_PENDING_INVITATIONS_PER_WORKSPACE = 20;
 export const MAX_AGENCIES_PER_OWNER = 10;
+export const NOTE_CONTENT_MAX = 100_000;
+export const DEFAULT_NOTES_PAGE_LIMIT = 100;
+export const MAX_NOTES_PAGE_LIMIT = 200;
+export const DEFAULT_TODOS_PAGE_LIMIT = 200;
+export const MAX_TODOS_PAGE_LIMIT = 500;
+export const EXPORT_PAGE_SIZE = 200;
+export const MAX_EXPORT_ITEMS = 5_000;
 
 export interface WorkspaceEntity { id: string; name: string; slug?: string | null | undefined; kind: WorkspaceKind; createdAt: string; }
 export interface WorkspaceMemberEntity { workspaceId: string; userId: string; role: WorkspaceRole; createdAt: string; }
@@ -27,16 +34,24 @@ export interface Todo {
 }
 export type TodoItem = Todo;
 
+const SAFE_ERROR_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
+const safeErrorId = (id: string): string => (SAFE_ERROR_ID_RE.test(id) ? id : '[id inválido]');
+
 export class DomainError extends Error {
   constructor(message: string) { super(message); this.name = this.constructor.name; }
 }
-export class NoteNotFoundError extends DomainError { constructor(id: string) { super(`Nota no encontrada: ${id}`); } }
-export class TodoNotFoundError extends DomainError { constructor(id: string) { super(`Pendiente no encontrado: ${id}`); } }
-export class UnauthorizedWorkspaceError extends DomainError { constructor(id: string) { super(`No autorizado: ${id}`); } }
+export class NoteNotFoundError extends DomainError { constructor(id: string) { super(`Nota no encontrada: ${safeErrorId(id)}`); } }
+export class TodoNotFoundError extends DomainError { constructor(id: string) { super(`Pendiente no encontrado: ${safeErrorId(id)}`); } }
+export class UnauthorizedWorkspaceError extends DomainError { constructor(_id?: string) { super('No autorizado en el espacio de trabajo'); void _id; } }
 export class ForbiddenWorkspaceActionError extends DomainError {}
 export class LastOwnerProtectionError extends DomainError { constructor() { super('El espacio de trabajo debe conservar al menos un propietario (owner)'); } }
 export class InvitationError extends DomainError {}
 export class AgencyLimitExceededError extends DomainError { constructor() { super(`Límite máximo de ${MAX_AGENCIES_PER_OWNER} agencias por propietario alcanzado`); } }
+export class ExportLimitExceededError extends DomainError {
+  constructor(limit = MAX_EXPORT_ITEMS) {
+    super(`La exportación supera el límite de ${limit} elementos por lote; exporta por partes para no omitir datos`);
+  }
+}
 export class InvalidTodoStateError extends DomainError {}
 export class ConcurrencyError extends DomainError { constructor(exp: number, act: number) { super(`Conflicto versión: esperada ${exp}, actual ${act}`); } }
 

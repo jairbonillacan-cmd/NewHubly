@@ -1,8 +1,11 @@
 import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
-import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { ItemVisibility, Note as DomainNote, Todo as DomainTodo, WorkspaceKind, WorkspaceRole } from "@hubly/domain";
-import { ConcurrencyError, sortTodosForView } from "@hubly/domain";
+import {
+  ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT,
+  NOTE_CONTENT_MAX, sortTodosForView,
+} from "@hubly/domain";
 import type { NoteFilter, NoteRepository, TodoFilter, TodoRepository, UserPreferencesRepository } from "@hubly/application";
 import { notes, todos, userPreferences, userPresence, workspaceInvitations, workspaceMembers, workspaces } from "../schema-d1";
 import { getTenantExecutor, TenantAccessError, TenantDb } from "../tenant-db";
@@ -47,6 +50,10 @@ const nowIso = () => new Date().toISOString();
 const toIso = (d: Date | string) => (d instanceof Date ? d.toISOString() : new Date(d).toISOString());
 const canWriteShared = (role: WorkspaceRole) => role === "owner" || role === "admin" || role === "editor";
 const isAdminManagedRole = (role: string) => role === "editor" || role === "viewer";
+const clampLimit = (limit: number | undefined, fallback: number, max: number) =>
+  typeof limit === "number" && Number.isFinite(limit) ? Math.min(max, Math.max(1, Math.trunc(limit))) : fallback;
+const clampOffset = (offset: number | undefined) =>
+  typeof offset === "number" && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0;
 
 // Guarda SQL viva de permiso de remoción y protección del último owner (elimina TOCTOU en binding.batch).
 const CAN_REMOVE_MEMBER_SQL = `EXISTS (
@@ -104,7 +111,12 @@ export class D1NoteRepository implements NoteRepository {
 
   async findByWorkspace(workspaceId: string, _userId: string, filter?: NoteSearchFilter): Promise<DomainNote[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
-      const conds = [eq(notes.workspaceId, scope.workspaceId), or(eq(notes.visibility, "workspace"), eq(notes.createdBy, scope.userId))];
+      const limit = clampLimit(filter?.limit, DEFAULT_NOTES_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT);
+      const offset = clampOffset(filter?.offset);
+      const conds = [
+        eq(notes.workspaceId, scope.workspaceId),
+        filter?.onlyOwn ? eq(notes.createdBy, scope.userId) : or(eq(notes.visibility, "workspace"), eq(notes.createdBy, scope.userId)),
+      ];
       if (filter?.isPinned !== undefined) conds.push(eq(notes.isPinned, filter.isPinned));
       if (filter?.isArchived !== undefined) conds.push(eq(notes.isArchived, filter.isArchived));
       if (filter?.visibility !== undefined) conds.push(eq(notes.visibility, filter.visibility));
@@ -112,7 +124,13 @@ export class D1NoteRepository implements NoteRepository {
         const pattern = `%${escapeLikePattern(filter.query.trim()).toLowerCase()}%`;
         conds.push(sql`(lower(${notes.title}) LIKE ${pattern} ESCAPE '\\' OR lower(${notes.content}) LIKE ${pattern} ESCAPE '\\')`);
       }
-      const rows = await db.select().from(notes).where(and(...conds)).orderBy(desc(notes.isPinned), desc(notes.updatedAt));
+      const rows = await db
+        .select()
+        .from(notes)
+        .where(and(...conds))
+        .orderBy(desc(notes.isPinned), desc(notes.updatedAt), asc(notes.id))
+        .limit(limit)
+        .offset(offset);
       return rows.map((r) => this.mapRow(r));
     });
   }
@@ -122,6 +140,9 @@ export class D1NoteRepository implements NoteRepository {
   }
 
   async save(note: DomainNote): Promise<void> {
+    if (note.content.length > NOTE_CONTENT_MAX) {
+      throw new RangeError(`El contenido no puede superar los ${NOTE_CONTENT_MAX} caracteres`);
+    }
     await getTenantExecutor(this.tenant).forWorkspace(note.workspaceId, async (db, scope, binding) => {
       const [existing] = await db.select().from(notes).where(and(eq(notes.id, note.id), eq(notes.workspaceId, scope.workspaceId))).limit(1);
       const visibility: ItemVisibility = note.visibility ?? existing?.visibility ?? "private";
@@ -246,11 +267,33 @@ export class D1TodoRepository implements TodoRepository {
 
   async findByWorkspace(workspaceId: string, _userId: string, filter?: TodoFilter): Promise<DomainTodo[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
-      const conds = [eq(todos.workspaceId, scope.workspaceId), or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId))];
+      const limit = clampLimit(filter?.limit, DEFAULT_TODOS_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT);
+      const offset = clampOffset(filter?.offset);
+      const conds = [
+        eq(todos.workspaceId, scope.workspaceId),
+        filter?.onlyOwn ? eq(todos.createdBy, scope.userId) : or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId)),
+      ];
       if (filter?.noteId !== undefined) conds.push(filter.noteId === null ? isNull(todos.noteId) : eq(todos.noteId, filter.noteId));
       if (filter?.isDone !== undefined) conds.push(eq(todos.isDone, filter.isDone));
       if (filter?.visibility !== undefined) conds.push(eq(todos.visibility, filter.visibility));
-      const rows = await db.select().from(todos).where(and(...conds)).orderBy(asc(todos.dueDate), asc(todos.createdAt));
+      if (filter?.hasDueDate !== undefined) conds.push(filter.hasDueDate ? isNotNull(todos.dueDate) : isNull(todos.dueDate));
+      if (filter?.dueDateLte !== undefined) conds.push(and(isNotNull(todos.dueDate), lte(todos.dueDate, filter.dueDateLte))!);
+      if (filter?.dueDateGt !== undefined) conds.push(and(isNotNull(todos.dueDate), gt(todos.dueDate, filter.dueDateGt))!);
+      // En SQLite `NULL` ordena primero en `ASC`: colocar los pendientes activos con fecha antes que `NULL` y completados
+      // evita que tareas sin fecha desplacen a los pendientes vencidos o de «Hoy» al aplicar `LIMIT`.
+      const rows = await db
+        .select()
+        .from(todos)
+        .where(and(...conds))
+        .orderBy(
+          asc(todos.isDone),
+          sql`CASE WHEN ${todos.dueDate} IS NULL THEN 1 ELSE 0 END ASC`,
+          asc(todos.dueDate),
+          asc(todos.createdAt),
+          asc(todos.id),
+        )
+        .limit(limit)
+        .offset(offset);
       return rows.map((r) => this.mapRow(r));
     });
   }
@@ -266,7 +309,7 @@ export class D1TodoRepository implements TodoRepository {
         or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId)),
         eq(todos.isDone, false),
         lte(todos.dueDate, refDate),
-      ));
+      )).orderBy(asc(todos.dueDate), asc(todos.createdAt), asc(todos.id)).limit(DEFAULT_TODOS_PAGE_LIMIT);
       return res.map((r) => this.mapRow(r));
     });
     return sortTodosForView(rows, "today", refDate);

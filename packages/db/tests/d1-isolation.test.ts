@@ -258,4 +258,93 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     const clearedBatch = await presOwner.getAuthorizedAvatarMeta([U_OWNER]);
     expect(clearedBatch.get(U_OWNER)).toEqual({ hasAvatar: false, avatarUpdatedAt: null });
   });
+
+  it("aplica tope NOTE_CONTENT_MAX en D1 y pagina notas y pendientes con orden determinista y onlyOwn (NV-7)", async () => {
+    const nowTs = "2026-12-06T00:00:00.000Z";
+    const wsOwner = new D1WorkspaceRepository(tenantOf(U_OWNER));
+    const agencyId = await wsOwner.createAgencyWorkspace("Agencia Paginacion");
+    const invToken = "tok-pag-admin-1";
+    await wsOwner.createInvitationWithTokenHash({ workspaceId: agencyId, email: "admin@hubly.mx", role: "admin", tokenHash: await sha256Hex(invToken) });
+    await new D1WorkspaceRepository(tenantOf(U_ADMIN, "admin@hubly.mx")).acceptInvitation(invToken);
+
+    const noteOwner = new D1NoteRepository(tenantOf(U_OWNER), agencyId);
+    const noteAdmin = new D1NoteRepository(tenantOf(U_ADMIN), agencyId);
+    const todoOwner = new D1TodoRepository(tenantOf(U_OWNER), agencyId);
+
+    // Tope de contenido de nota (100 000 caracteres): rechaza 100 001 en repositorio y acepta 100 000 exactos en D1
+    await expect(noteOwner.save({
+      id: "note-too-long", workspaceId: agencyId, createdBy: U_OWNER, title: "Larga", content: "x".repeat(100_001),
+      isPinned: false, isArchived: false, visibility: "private", version: 1, createdAt: nowTs, updatedAt: nowTs,
+    })).rejects.toThrow(/100000/);
+
+    await noteOwner.save({
+      id: "note-exact-max", workspaceId: agencyId, createdBy: U_OWNER, title: "Exacta", content: "x".repeat(100_000),
+      isPinned: false, isArchived: false, visibility: "private", version: 1, createdAt: "2026-12-05T00:00:00.000Z", updatedAt: "2026-12-05T00:00:00.000Z",
+    });
+    expect((await noteOwner.findById("note-exact-max"))?.content.length).toBe(100_000);
+
+    // 5 notas adicionales del owner + 2 compartidas del admin (mismo timestamp para probar tie-breaker por id)
+    for (let i = 1; i <= 5; i += 1) {
+      await noteOwner.save({
+        id: `note-p-${i}`, workspaceId: agencyId, createdBy: U_OWNER, title: `P ${i}`, content: "",
+        isPinned: false, isArchived: false, visibility: "private", version: 1, createdAt: nowTs, updatedAt: nowTs,
+      });
+      await todoOwner.save({
+        id: `todo-p-${i}`, workspaceId: agencyId, createdBy: U_OWNER, noteId: null, title: `Todo ${i}`, detail: "",
+        dueDate: "2026-12-10", priority: "medium", visibility: "private", isDone: false, doneAt: null, createdAt: nowTs, updatedAt: nowTs,
+      });
+    }
+    for (let i = 1; i <= 2; i += 1) {
+      await noteAdmin.save({
+        id: `note-admin-shared-${i}`, workspaceId: agencyId, createdBy: U_ADMIN, title: `Admin ${i}`, content: "",
+        isPinned: false, isArchived: false, visibility: "workspace", version: 1, createdAt: nowTs, updatedAt: nowTs,
+      });
+    }
+
+    // Paginación determinista sin duplicados ni huecos
+    const page1 = await noteOwner.findByWorkspace(agencyId, U_OWNER, { limit: 3, offset: 0 });
+    const page2 = await noteOwner.findByWorkspace(agencyId, U_OWNER, { limit: 3, offset: 3 });
+    const page3 = await noteOwner.findByWorkspace(agencyId, U_OWNER, { limit: 3, offset: 6 });
+    expect(page1).toHaveLength(3);
+    expect(page2).toHaveLength(3);
+    expect(page3).toHaveLength(2);
+    expect(new Set([...page1, ...page2, ...page3].map((n) => n.id)).size).toBe(8);
+
+    // onlyOwn filtra en SQL excluyendo las 2 notas compartidas del admin
+    const ownOnly = await noteOwner.findByWorkspace(agencyId, U_OWNER, { onlyOwn: true, limit: 50, offset: 0 });
+    expect(ownOnly).toHaveLength(6);
+    expect(ownOnly.every((n) => n.createdBy === U_OWNER)).toBe(true);
+
+    // Paginación en D1TodoRepository
+    const tPage1 = await todoOwner.findByWorkspace(agencyId, U_OWNER, { limit: 2, offset: 0 });
+    const tPage2 = await todoOwner.findByWorkspace(agencyId, U_OWNER, { limit: 2, offset: 2 });
+    const tPage3 = await todoOwner.findByWorkspace(agencyId, U_OWNER, { limit: 2, offset: 4 });
+    expect([tPage1.length, tPage2.length, tPage3.length]).toEqual([2, 2, 1]);
+    expect(new Set([...tPage1, ...tPage2, ...tPage3].map((t) => t.id)).size).toBe(5);
+
+    // En SQLite los NULL ordenan primero en ASC: 205 tareas sin fecha jamás deben desplazar a las vencidas/de Hoy
+    const noDateStatements = [];
+    for (let i = 1; i <= 205; i += 1) {
+      noDateStatements.push(
+        testEnv.DB.prepare(
+          "INSERT INTO todos (id, workspace_id, created_by, visibility, title, detail, due_date, priority, is_done, created_at, updated_at) VALUES (?, ?, ?, 'private', ?, '', NULL, 'low', 0, ?, ?)",
+        ).bind(`todo-nodate-${i}`, agencyId, U_OWNER, `Sin fecha ${i}`, "2026-12-01T00:00:00.000Z", "2026-12-01T00:00:00.000Z"),
+      );
+    }
+    await testEnv.DB.batch(noDateStatements);
+    await todoOwner.save({
+      id: "todo-overdue-priority", workspaceId: agencyId, createdBy: U_OWNER, noteId: null, title: "Vencida crítica", detail: "",
+      dueDate: "2026-12-04", priority: "high", visibility: "private", isDone: false, doneAt: null, createdAt: nowTs, updatedAt: nowTs,
+    });
+    const defaultTodoPage = await todoOwner.findByWorkspace(agencyId, U_OWNER);
+    expect(defaultTodoPage).toHaveLength(200);
+    expect(defaultTodoPage[0]?.id).toBe("todo-overdue-priority");
+
+    // Filtrado por vista en SQL antes del LIMIT
+    const dueByToday = await todoOwner.findByWorkspace(agencyId, U_OWNER, { isDone: false, dueDateLte: "2026-12-06", limit: 10 });
+    expect(dueByToday.map((t) => t.id)).toEqual(["todo-overdue-priority"]);
+    const noDatePage = await todoOwner.findByWorkspace(agencyId, U_OWNER, { isDone: false, hasDueDate: false, limit: 10 });
+    expect(noDatePage).toHaveLength(10);
+    expect(noDatePage.every((t) => t.dueDate === null)).toBe(true);
+  });
 });
