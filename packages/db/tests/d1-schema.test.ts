@@ -9,10 +9,10 @@ import { d1Schema, notes, todos, user, userPreferences, workspaceMembers, worksp
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as unknown as TestEnv;
 const EXPECTED_TABLES = [
-  "account", "chat_attachment_reservations", "chat_attachments", "chat_conversations", "chat_mentions",
-  "chat_messages", "chat_quotas", "chat_reactions", "chat_reads", "chat_typing", "notes", "session",
-  "todos", "user", "user_preferences", "user_presence", "verification", "workspace_invitations",
-  "workspace_members", "workspaces",
+  "account", "brands", "chat_attachment_reservations", "chat_attachments", "chat_conversations", "chat_mentions",
+  "chat_messages", "chat_quotas", "chat_reactions", "chat_reads", "chat_typing", "content_piece_events",
+  "content_pieces", "notes", "session", "todos", "user", "user_preferences", "user_presence", "verification",
+  "workspace_invitations", "workspace_members", "workspaces",
 ] as const;
 
 describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
@@ -21,12 +21,12 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     await ensureD1ForeignKeys(testEnv.DB);
   });
 
-  it("crea las 20 tablas, índices compuestos por workspace_id y mantiene d1-client fuera de exports", async () => {
+  it("crea las 23 tablas, índices compuestos por workspace_id y mantiene d1-client fuera de exports", async () => {
     const tables = await testEnv.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations' ORDER BY name",
     ).all<{ name: string }>();
     expect(tables.results.map((r) => r.name)).toEqual([...EXPECTED_TABLES]);
-    expect(Object.keys(d1Schema)).toHaveLength(20);
+    expect(Object.keys(d1Schema)).toHaveLength(23);
 
     const indexes = await testEnv.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -38,6 +38,8 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
       "workspace_members_user_workspace_idx", "workspace_invitations_active_email_idx",
       "workspace_invitations_workspace_status_idx", "chat_messages_author_created_idx",
       "chat_messages_thread_idx", "chat_mentions_unread_idx", "chat_attachment_reservations_ws_msg_idx",
+      "brands_workspace_visibility_archived_idx", "content_pieces_workspace_planned_date_idx",
+      "content_pieces_workspace_brand_idx", "content_piece_events_workspace_piece_at_idx",
     ]) {
       expect(indexNames.has(required), `Falta índice ${required}`).toBe(true);
     }
