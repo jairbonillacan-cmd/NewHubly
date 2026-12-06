@@ -4,6 +4,13 @@
   // en local van en `.dev.vars` (ignorado por Git) y en Cloudflare vía `wrangler secret put`.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hubly-web",
+  // Previews: la versión activa (`main`) vive en `preview.hubly.mx`; cada PR (`wrangler versions upload`) tiene su
+  // URL de versión `<id>-hubly-web.<subdominio>.workers.dev`. Todas están detrás de Cloudflare Access (app
+  // `hubly-preview`, solo el dueño, que cubre también `*-hubly-web.*.workers.dev`). El `workers.dev` base sigue
+  // apagado. No afecta a `pnpm dev`.
+  "workers_dev": false,
+  "preview_urls": true,
+  "routes": [{ "pattern": "preview.hubly.mx", "custom_domain": true }],
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
   "main": "vinext/server/fetch-handler",

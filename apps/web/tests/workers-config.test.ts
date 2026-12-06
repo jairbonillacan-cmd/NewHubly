@@ -65,6 +65,12 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     };
 
     expect(parsed.name).toBe("hubly-web");
+    // Fase 6: `main` en preview.hubly.mx y cada PR en su URL de versión (ambos detrás de Access); el workers.dev
+    // base apagado. `preview_urls: false` dejaría a los PR sin URL alcanzable (hallazgo P1 de Codex en #358).
+    const rootRouting = parsed as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(rootRouting.workers_dev).toBe(false);
+    expect(rootRouting.preview_urls).toBe(true);
+    expect(rootRouting.routes).toEqual([{ pattern: "preview.hubly.mx", custom_domain: true }]);
     expect(parsed.compatibility_flags).toContain("nodejs_compat");
     expect(parsed.main).toBe("vinext/server/fetch-handler");
     expect(parsed.assets.binding).toBe("ASSETS");
