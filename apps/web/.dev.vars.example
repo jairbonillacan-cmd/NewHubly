@@ -7,7 +7,7 @@
 SITE_URL=http://127.0.0.1:3100
 NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100
 EMAIL_PROVIDER=memory
-EMAIL_FROM=Hubly <no-responder@hubly.mx>
+EMAIL_FROM=Hubly <no-responder@send.hubly.mx>
 HUBLY_DEFAULT_TIMEZONE=America/Mexico_City
 
 # --- Autenticación (Better Auth sobre D1) ---

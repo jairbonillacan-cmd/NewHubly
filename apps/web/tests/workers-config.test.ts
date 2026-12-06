@@ -79,7 +79,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       traces: { enabled: true },
     });
     expect(parsed.vars).toEqual({
-      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+      EMAIL_FROM: "Hubly <no-responder@send.hubly.mx>",
     });
     expect(parsed.vars.SITE_URL).toBeUndefined();
     expect(parsed.vars.NEXT_PUBLIC_SITE_URL).toBeUndefined();
@@ -87,6 +87,11 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
 
     const prod = parsed.env.production;
     expect(prod.name).toBe("hubly-web-prod");
+    // Fase 6: producción solo en el dominio canónico, nunca expuesta en *.workers.dev ni en URLs de preview.
+    const prodRouting = prod as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(prodRouting.workers_dev).toBe(false);
+    expect(prodRouting.preview_urls).toBe(false);
+    expect(prodRouting.routes).toEqual([{ pattern: "hubly.mx", custom_domain: true }]);
     expect(prod.d1_databases).toEqual([
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
@@ -95,7 +100,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       SITE_URL: "https://hubly.mx",
       NEXT_PUBLIC_SITE_URL: "https://hubly.mx",
       EMAIL_PROVIDER: "resend",
-      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+      EMAIL_FROM: "Hubly <no-responder@send.hubly.mx>",
       NEXT_PUBLIC_TURNSTILE_SITE_KEY: expect.stringMatching(/^0x4[A-Za-z0-9_-]{18,}$/),
       TURNSTILE_ALLOWED_HOSTNAMES: "hubly.mx",
     });
@@ -119,6 +124,12 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     // La raíz (previews/local) nunca hereda la Site Key ni los hostnames de producción.
     expect(parsed.vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY).toBeUndefined();
     expect(parsed.vars.TURNSTILE_ALLOWED_HOSTNAMES).toBeUndefined();
+
+    // El remitente debe pertenecer al dominio verificado en Resend (`send.hubly.mx`); con `@hubly.mx`
+    // Resend rechaza todos los envíos (hallazgo de Fase 6).
+    for (const from of [parsed.vars.EMAIL_FROM, prod.vars.EMAIL_FROM]) {
+      expect(from).toMatch(/<[^@\s>]+@send\.hubly\.mx>$/);
+    }
 
     for (const secretKey of ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "R2_SECRET_ACCESS_KEY", "TURNSTILE_SECRET_KEY"]) {
       expect(parsed.vars[secretKey]).toBeUndefined();
