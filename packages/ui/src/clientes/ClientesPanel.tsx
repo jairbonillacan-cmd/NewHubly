@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Chip, Input, Label, Switch, TextField } from "@heroui/react";
-import { useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Dialog, Heading, Modal, ModalOverlay, Radio, RadioGroup } from "react-aria-components";
 import { Hubi } from "../components/brand/Hubi";
 import { MARCA_COLOR_BG, type CalendarioColorMarca } from "../calendario/types";
@@ -34,6 +34,8 @@ export interface ClientesPanelProps {
   marcas: MarcaItem[] | null;
   /** owner/admin: crean, editan y archivan. */
   puedeGestionar: boolean;
+  /** Espacio de agencia: las marcas se comparten con el equipo o son privadas. En un espacio personal no aplica. */
+  puedeCompartir: boolean;
   error?: string | null | undefined;
   /** Indicador retrasado de recarga (movimiento.md, regla 4). */
   cargando?: boolean | undefined;
@@ -63,14 +65,22 @@ export function ClientesPanel(props: ClientesPanelProps) {
 
   const activas = useMemo(() => (marcas ?? []).filter((m) => !m.archivada), [marcas]);
   const archivadas = useMemo(() => (marcas ?? []).filter((m) => m.archivada), [marcas]);
-  const visibles = pestana === "activas" ? activas : archivadas;
+  // Si ya no quedan archivadas (p. ej. tras restaurar la última) el selector desaparece: se vuelve a «Activas» y se
+  // sincroniza el estado interno para no saltar de golpe a «Archivadas» la próxima vez que se archive una marca.
+  const pestanaVisible: Pestana = archivadas.length === 0 ? "activas" : pestana;
+  useEffect(() => {
+    if (archivadas.length === 0 && pestana === "archivadas") setPestana("activas");
+  }, [archivadas.length, pestana]);
+  const visibles = pestanaVisible === "activas" ? activas : archivadas;
 
   return (
     <section aria-labelledby="clientes-titulo" className="hubly-glass hubly-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
       <header className="flex flex-wrap items-center gap-3">
         <div className="flex min-w-0 grow flex-col">
           <h2 id="clientes-titulo" className="m-0 text-xl font-bold tracking-(--tracking-tight)">Clientes</h2>
-          <p className="m-0 text-sm text-(--text-secondary)">Las marcas con las que trabaja tu equipo. Cada pieza del calendario puede llevar una.</p>
+          <p className="m-0 text-sm text-(--text-secondary)">
+            {props.puedeCompartir ? "Las marcas con las que trabaja tu equipo." : "Las marcas con las que trabajas."} Cada pieza del calendario puede llevar una.
+          </p>
         </div>
         {props.cargando && <span role="status" className="text-xs text-(--text-muted)">Actualizando…</span>}
         {puedeGestionar && marcas !== null && (
@@ -100,7 +110,7 @@ export function ClientesPanel(props: ClientesPanelProps) {
       ) : (
         <>
           {archivadas.length > 0 && (
-            <RadioGroup aria-label="Mostrar marcas" orientation="horizontal" value={pestana} onChange={(v) => setPestana(v as Pestana)} className="flex gap-1 self-start rounded-xl bg-(--glass-hover) p-1">
+            <RadioGroup aria-label="Mostrar marcas" orientation="horizontal" value={pestanaVisible} onChange={(v) => setPestana(v as Pestana)} className="flex gap-1 self-start rounded-xl bg-(--glass-hover) p-1">
               {([["activas", `Activas · ${activas.length}`], ["archivadas", `Archivadas · ${archivadas.length}`]] as const).map(([id, texto]) => (
                 <Radio key={id} value={id} className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center rounded-lg px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary)" : "text-(--text-secondary)"}`}>
                   {texto}
@@ -110,12 +120,12 @@ export function ClientesPanel(props: ClientesPanelProps) {
           )}
           {visibles.length === 0 ? (
             <p role="status" className="m-0 py-8 text-center text-sm text-(--text-secondary)">
-              {pestana === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
+              {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
             </p>
           ) : (
-            <ul aria-label={pestana === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
+            <ul aria-label={pestanaVisible === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
               {visibles.map((marca) => (
-                <MarcaTarjeta key={marca.id} marca={marca} puedeGestionar={puedeGestionar} calendarioHref={props.calendarioHref(marca.id)}
+                <MarcaTarjeta key={marca.id} marca={marca} puedeGestionar={puedeGestionar} puedeCompartir={props.puedeCompartir} calendarioHref={props.calendarioHref(marca.id)}
                   onEditar={() => setFormulario({ modo: "editar", marca })} onArchivar={() => props.onArchivar(marca.id, !marca.archivada)} />
               ))}
             </ul>
@@ -127,8 +137,16 @@ export function ClientesPanel(props: ClientesPanelProps) {
         <MarcaDialog
           key={formulario.modo === "editar" ? formulario.marca.id : "nueva"}
           formulario={formulario}
+          puedeCompartir={props.puedeCompartir}
           onClose={() => setFormulario(null)}
-          onGuardar={(valores) => (formulario.modo === "crear" ? props.onCrear(valores) : props.onEditar(formulario.marca.id, valores))}
+          onGuardar={async (valores) => {
+            if (formulario.modo === "crear") {
+              const err = await props.onCrear(valores);
+              if (!err) setPestana("activas");
+              return err;
+            }
+            return props.onEditar(formulario.marca.id, valores);
+          }}
         />
       )}
     </section>
@@ -150,8 +168,8 @@ function SinMarcas({ puedeGestionar, onCrear }: { puedeGestionar: boolean; onCre
   );
 }
 
-function MarcaTarjeta({ marca, puedeGestionar, calendarioHref, onEditar, onArchivar }: {
-  marca: MarcaItem; puedeGestionar: boolean; calendarioHref: string; onEditar: () => void; onArchivar: () => void;
+function MarcaTarjeta({ marca, puedeGestionar, puedeCompartir, calendarioHref, onEditar, onArchivar }: {
+  marca: MarcaItem; puedeGestionar: boolean; puedeCompartir: boolean; calendarioHref: string; onEditar: () => void; onArchivar: () => void;
 }) {
   const tituloId = `marca-${marca.id}`;
   return (
@@ -161,7 +179,7 @@ function MarcaTarjeta({ marca, puedeGestionar, calendarioHref, onEditar, onArchi
         <div className="flex min-w-0 grow flex-col gap-1">
           <h3 id={tituloId} className="m-0 truncate text-base font-semibold">{marca.nombre}</h3>
           <div className="flex flex-wrap gap-1">
-            {marca.visibilidad === "private" && <Chip size="sm" variant="soft"><Icon name="candado" className="size-3" />Solo tú</Chip>}
+            {puedeCompartir && marca.visibilidad === "private" && <Chip size="sm" variant="soft"><Icon name="candado" className="size-3" />Solo tú</Chip>}
             {marca.archivada && <Chip size="sm" variant="soft">Archivada</Chip>}
           </div>
         </div>
@@ -189,7 +207,9 @@ function MarcaTarjeta({ marca, puedeGestionar, calendarioHref, onEditar, onArchi
   );
 }
 
-function MarcaDialog({ formulario, onClose, onGuardar }: { formulario: Formulario; onClose: () => void; onGuardar: (valores: MarcaFormValores) => MarcaGuardado }) {
+function MarcaDialog({ formulario, puedeCompartir, onClose, onGuardar }: {
+  formulario: Formulario; puedeCompartir: boolean; onClose: () => void; onGuardar: (valores: MarcaFormValores) => MarcaGuardado;
+}) {
   const inicial = formulario.modo === "editar" ? formulario.marca : null;
   const [nombre, setNombre] = useState(inicial?.nombre ?? "");
   const [color, setColor] = useState<CalendarioColorMarca>(inicial?.color ?? "azul");
@@ -198,6 +218,8 @@ function MarcaDialog({ formulario, onClose, onGuardar }: { formulario: Formulari
   const [guardando, setGuardando] = useState(false);
   // Solo quien creó la marca puede cambiar su visibilidad (lo valida también el servidor).
   const puedeCambiarVisibilidad = !inicial || inicial.esMia;
+  // Privatizar una marca compartida desvincula las piezas del equipo que la usan (trigger de D1): se avisa antes de guardar.
+  const privatizaCompartida = puedeCompartir && inicial?.visibilidad === "workspace" && privada;
 
   async function enviar(event: FormEvent) {
     event.preventDefault();
@@ -233,7 +255,7 @@ function MarcaDialog({ formulario, onClose, onGuardar }: { formulario: Formulari
                   ))}
                 </RadioGroup>
               </div>
-              {puedeCambiarVisibilidad ? (
+              {!puedeCompartir ? null : puedeCambiarVisibilidad ? (
                 <Switch size="sm" isSelected={privada} onChange={setPrivada}>
                   <Switch.Content className="flex min-h-11 flex-row items-center gap-2 text-sm">
                     <Switch.Control><Switch.Thumb /></Switch.Control>
@@ -245,6 +267,11 @@ function MarcaDialog({ formulario, onClose, onGuardar }: { formulario: Formulari
                 </Switch>
               ) : (
                 <p className="m-0 text-xs text-(--text-muted)">Solo quien creó la marca puede cambiar quién la ve.</p>
+              )}
+              {privatizaCompartida && (
+                <p role="status" className="m-0 rounded-xl bg-(--glass-hover) px-3 py-2 text-sm">
+                  Al hacerla privada, las piezas del equipo que la usan quedarán sin marca. Tus piezas privadas la conservan.
+                </p>
               )}
               {error && <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{error}</p>}
             </div>
