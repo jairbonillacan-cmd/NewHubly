@@ -7,8 +7,90 @@ const channelSlug = z.string().trim().toLowerCase().min(1).max(48).regex(/^[a-z0
 const conversationId = z.uuid();
 
 const timestamp = z.iso.datetime();
-// Emoji corto: la validación estricta (un solo grafema pictográfico) la aplica Postgres.
-const reactionEmoji = z.string().trim().min(1).max(16);
+const REACTION_EMOJI_MAX_BYTES = 16;
+const graphemeSegmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+const SINGLE_PICTOGRAPHIC_RE = /^\p{Extended_Pictographic}$/u;
+const SINGLE_EMOJI_MODIFIER_RE = /^\p{Emoji_Modifier}$/u;
+const isRegionalIndicator = (cp: number) => cp >= 0x1f1e6 && cp <= 0x1f1ff;
+
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (const ch of value) {
+    const cp = ch.codePointAt(0)!;
+    bytes += cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
+  }
+  return bytes;
+}
+
+/**
+ * Valida en O(n) (sin ReDoS) que una reacción sea exactamente un grafema pictográfico
+ * (o una bandera de 2 indicadores regionales) de hasta 16 bytes UTF-8, compatible con el CHECK de D1.
+ */
+export function isValidReactionEmoji(value: string): boolean {
+  if (!value || value.length > REACTION_EMOJI_MAX_BYTES) return false;
+  const byteLength = utf8ByteLength(value);
+  if (byteLength < 1 || byteLength > REACTION_EMOJI_MAX_BYTES) return false;
+
+  let graphemeCount = 0;
+  for (const _segment of graphemeSegmenter.segment(value)) {
+    void _segment;
+    graphemeCount += 1;
+    if (graphemeCount > 1) return false;
+  }
+  if (graphemeCount !== 1) return false;
+
+  const chars = Array.from(value);
+  if (chars.length === 2 && isRegionalIndicator(chars[0]!.codePointAt(0)!) && isRegionalIndicator(chars[1]!.codePointAt(0)!)) {
+    return true;
+  }
+
+  let prevWasZwj = false;
+  let prevWasVs16 = false;
+  let prevWasPictographic = false;
+  let hasPictographic = false;
+
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i]!;
+    const cp = ch.codePointAt(0)!;
+    // Coincide con el CHECK de D1 (`unicode(emoji) >= 8252` y ningún codepoint <= 8204 ni NUL).
+    if (i === 0 && cp < 0x203c) return false;
+    if (cp <= 0x200c) return false;
+    if (cp === 0x200d) {
+      if (i === 0 || i === chars.length - 1 || prevWasZwj) return false;
+      prevWasZwj = true;
+      prevWasVs16 = false;
+      prevWasPictographic = false;
+      continue;
+    }
+    if (cp === 0xfe0f) {
+      if (i === 0 || prevWasVs16 || prevWasZwj) return false;
+      prevWasVs16 = true;
+      prevWasPictographic = false;
+      continue;
+    }
+    if (SINGLE_EMOJI_MODIFIER_RE.test(ch)) {
+      if (!prevWasPictographic) return false;
+      prevWasZwj = false;
+      prevWasVs16 = false;
+      prevWasPictographic = false;
+      continue;
+    }
+    if (SINGLE_PICTOGRAPHIC_RE.test(ch)) {
+      hasPictographic = true;
+      prevWasZwj = false;
+      prevWasVs16 = false;
+      prevWasPictographic = true;
+      continue;
+    }
+    return false;
+  }
+  return hasPictographic;
+}
+
+// Reacción estricta: un solo grafema pictográfico (o bandera) de hasta 16 bytes UTF-8; validado en Zod y D1.
+const reactionEmoji = z.string().trim().min(1).max(16).refine(isValidReactionEmoji, {
+  message: "La reacción debe ser un único emoji válido.",
+});
 export const chatReactionSummarySchema = z.object({
   emoji: reactionEmoji,
   count: positiveCursor,
