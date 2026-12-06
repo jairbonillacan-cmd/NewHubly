@@ -65,7 +65,7 @@ export const createContentPieceSchema = z.object({
   plannedTime: timeOfDaySchema.nullable().optional().default(null),
   assigneeId: z.uuid('ID de responsable inválido').nullable().optional().default(null),
   status: z.enum(['idea', 'borrador'] as const, { message: 'Estado inicial inválido' }).default('idea'),
-  visibility: visibilitySchema.default('workspace'),
+  visibility: visibilitySchema.default('private'),
 });
 
 export const updateContentPieceSchema = z.object({

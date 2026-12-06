@@ -36,6 +36,7 @@ describe('Contratos Zod del calendario editorial (ADR 0011, #192, #228)', () => 
     expect(sinMarca.brandId).toBeNull();
     expect(sinMarca.status).toBe('idea');
     expect(sinMarca.channel).toBe('instagram');
+    expect(sinMarca.visibility).toBe('private');
 
     const conMarca = createContentPieceSchema.parse({
       brandId: BRAND_ID,

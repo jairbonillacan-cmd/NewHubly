@@ -223,6 +223,15 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
     return actor;
   }
 
+  function canReadItem(item: { visibility: ItemVisibility; createdBy: string }, actorUserId: string): boolean {
+    return item.visibility === 'workspace' || item.createdBy === actorUserId;
+  }
+
+  function canEditItem(item: { visibility: ItemVisibility; createdBy: string }, actor: { userId: string; role: WorkspaceRole }): boolean {
+    return (item.visibility === 'private' && item.createdBy === actor.userId)
+      || (item.visibility === 'workspace' && canWriteContentPiece(actor.role));
+  }
+
   async function validateBrandLink(
     brandId: string | null,
     pieceVisibility: ItemVisibility,
@@ -230,7 +239,9 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
   ): Promise<void> {
     if (brandId === null) return;
     const brand = await guarded(() => repo.findBrandById(ctx.workspaceId, brandId));
-    if (!brand) throw new ContentAccessError('NOT_FOUND', 'La marca indicada no existe en este espacio.');
+    if (!brand || !canReadItem(brand, actorUserId)) {
+      throw new ContentAccessError('NOT_FOUND', 'La marca indicada no existe en este espacio.');
+    }
     if (!canLinkPieceToBrand(pieceVisibility, brand.visibility, brand.createdBy, actorUserId)) {
       throw new ContentRequestError(
         'VALIDATION',
@@ -241,32 +252,33 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
 
   return {
     async getSnapshot(filter?: unknown): Promise<ContentWorkspaceSnapshot> {
-      requireAccess();
+      const actor = requireAccess();
       let cleanFilter: ContentPieceFilter | undefined;
       if (filter !== undefined) {
         const parsed = contentRangeFilterSchema.safeParse(filter);
         if (!parsed.success) throw new ContentRequestError('VALIDATION');
         cleanFilter = stripUndefined(parsed.data) as ContentPieceFilter;
       }
-      const [brands, pieces, members] = await guarded(() =>
+      const [rawBrands, rawPieces, members] = await guarded(() =>
         Promise.all([
           repo.listBrands(ctx.workspaceId, cleanFilter?.includeArchived),
           repo.listPieces(ctx.workspaceId, cleanFilter),
           repo.listMembers(ctx.workspaceId),
         ]),
       );
+      const brands = rawBrands.filter((b) => canReadItem(b, actor.userId));
+      const pieces = rawPieces.filter((p) => canReadItem(p, actor.userId));
       const campaigns = Array.from(new Set(pieces.map((p) => p.campaign.trim()).filter(Boolean))).sort((a, b) =>
         a.localeCompare(b, 'es'),
       );
       return { workspaceId: ctx.workspaceId, brands, pieces, campaigns, members };
     },
     async getPieceDetail(pieceId: string): Promise<{ piece: ContentPiece; events: ContentPieceEvent[] }> {
-      requireAccess();
+      const actor = requireAccess();
       if (!deleteContentPieceSchema.safeParse({ pieceId }).success) throw new ContentRequestError('VALIDATION');
-      const [piece, events] = await guarded(() =>
-        Promise.all([repo.findPieceById(ctx.workspaceId, pieceId), repo.listPieceEvents(ctx.workspaceId, pieceId)]),
-      );
-      if (!piece) throw new ContentAccessError('NOT_FOUND');
+      const piece = await guarded(() => repo.findPieceById(ctx.workspaceId, pieceId));
+      if (!piece || !canReadItem(piece, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      const events = await guarded(() => repo.listPieceEvents(ctx.workspaceId, pieceId));
       return { piece, events };
     },
     async countPiecesForWeek(from: string, to: string): Promise<number> {
@@ -283,9 +295,14 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       return await guarded(() => repo.createBrand({ workspaceId: ctx.workspaceId, createdBy: actor.userId, ...parsed.data }));
     },
     async updateBrand(raw: unknown): Promise<Brand> {
-      requireManageBrands();
+      const actor = requireManageBrands();
       const parsed = updateBrandSchema.safeParse(raw);
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
+      const existing = await guarded(() => repo.findBrandById(ctx.workspaceId, parsed.data.brandId));
+      if (!existing || !canReadItem(existing, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (parsed.data.visibility !== undefined && parsed.data.visibility !== existing.visibility && existing.createdBy !== actor.userId) {
+        throw new ContentAccessError('FORBIDDEN');
+      }
       const updated = await guarded(() =>
         repo.updateBrand({
           ...(stripUndefined(parsed.data) as Parameters<ContentRepository['updateBrand']>[0]),
@@ -307,9 +324,13 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const actor = requireWritePiece();
       const parsed = updateContentPieceSchema.safeParse(raw);
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
+      const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
+      if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
+      if (parsed.data.visibility !== undefined && parsed.data.visibility !== current.visibility && current.createdBy !== actor.userId) {
+        throw new ContentAccessError('FORBIDDEN');
+      }
       if (parsed.data.brandId !== undefined || parsed.data.visibility !== undefined) {
-        const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
-        if (!current) throw new ContentAccessError('NOT_FOUND');
         const nextVisibility = parsed.data.visibility ?? current.visibility;
         const nextBrandId = parsed.data.brandId !== undefined ? parsed.data.brandId : current.brandId;
         await validateBrandLink(nextBrandId, nextVisibility, actor.userId);
@@ -325,11 +346,12 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       return updated;
     },
     async transitionPieceStatus(raw: unknown): Promise<ContentPiece> {
-      requireWritePiece();
+      const actor = requireWritePiece();
       const parsed = transitionContentPieceStatusSchema.safeParse(raw);
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
-      if (!current) throw new ContentAccessError('NOT_FOUND');
+      if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
       if (!canTransitionContentStatus(current.status, parsed.data.status)) {
         throw new ContentRequestError('CONFLICT', 'Transición de estado de pieza no permitida.');
       }
@@ -347,9 +369,12 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       return updated;
     },
     async reschedulePiece(raw: unknown): Promise<ContentPiece> {
-      requireWritePiece();
+      const actor = requireWritePiece();
       const parsed = rescheduleContentPieceSchema.safeParse(raw);
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
+      const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
+      if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
       const updated = await guarded(() =>
         repo.reschedulePiece({
           workspaceId: ctx.workspaceId,
@@ -366,8 +391,11 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const parsed = deleteContentPieceSchema.safeParse(raw);
       if (!parsed.success) throw new ContentRequestError('VALIDATION');
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
-      if (!current) throw new ContentAccessError('NOT_FOUND');
-      if (!canDeleteContentPiece(actor.role, current.createdBy === actor.userId)) {
+      if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      const canDelete = current.visibility === 'private'
+        ? current.createdBy === actor.userId
+        : canDeleteContentPiece(actor.role, current.createdBy === actor.userId);
+      if (!canDelete) {
         throw new ContentAccessError('FORBIDDEN');
       }
       if (!(await guarded(() => repo.deletePiece(ctx.workspaceId, parsed.data.pieceId)))) {

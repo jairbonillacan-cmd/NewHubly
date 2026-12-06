@@ -133,12 +133,41 @@ describe('Servicio de calendario editorial (ADR 0011, #192, #228)', () => {
 
     const sinMarca = await svc.createPiece({ title: 'Idea libre', plannedDate: '2026-11-10' });
     expect(sinMarca.brandId).toBeNull();
+    expect(sinMarca.visibility).toBe('private');
 
     const svcWithPrivatePiece = createContentService(
       baseCtx,
       makeRepo({ findPieceById: vi.fn().mockResolvedValue({ ...basePiece, brandId: privateBrandId, visibility: 'private' }) }),
     );
     await expect(svcWithPrivatePiece.updatePiece({ pieceId, visibility: 'workspace' })).rejects.toMatchObject({ code: 'VALIDATION' });
+  });
+
+  it('impide a otros miembros (incluido otro owner) leer, modificar, reprogramar, transicionar o borrar piezas privadas ajenas', async () => {
+    const privatePieceOfOther: ContentPiece = { ...basePiece, createdBy: otherUserId, visibility: 'private' };
+    const privateBrandOfOther: Brand = { ...privateBrand, createdBy: otherUserId, visibility: 'private' };
+    const listPieceEvents = vi.fn().mockResolvedValue([]);
+    const repo = makeRepo({
+      listBrands: vi.fn().mockResolvedValue([baseBrand, privateBrandOfOther]),
+      listPieces: vi.fn().mockResolvedValue([basePiece, privatePieceOfOther]),
+      findPieceById: vi.fn().mockResolvedValue(privatePieceOfOther),
+      findBrandById: vi.fn().mockResolvedValue(privateBrandOfOther),
+      listPieceEvents,
+    });
+    const otherOwnerSvc = createContentService(baseCtx, repo);
+
+    const snap = await otherOwnerSvc.getSnapshot();
+    expect(snap.brands.map((b) => b.id)).toEqual([brandId]);
+    expect(snap.pieces.map((p) => p.id)).toEqual([pieceId]);
+    expect(snap.pieces.every((p) => p.visibility === 'workspace')).toBe(true);
+
+    await expect(otherOwnerSvc.getPieceDetail(pieceId)).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(listPieceEvents).not.toHaveBeenCalled();
+
+    await expect(otherOwnerSvc.updatePiece({ pieceId, title: 'Secuestrada' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(otherOwnerSvc.transitionPieceStatus({ pieceId, status: 'borrador' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(otherOwnerSvc.reschedulePiece({ pieceId, plannedDate: '2026-11-20' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(otherOwnerSvc.deletePiece({ pieceId })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(otherOwnerSvc.updateBrand({ brandId: privateBrandId, name: 'Ajena' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
   it('valida transiciones de estado v1, asigna publishedDate y traduce errores D1/SQLite y TenantAccessError', async () => {

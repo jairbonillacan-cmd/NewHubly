@@ -36,6 +36,7 @@ Las tres tablas se gobiernan por migraciones SQL de D1 y se acceden exclusivamen
    - Canal: `channel TEXT NOT NULL DEFAULT 'instagram' CHECK (channel IN ('instagram', 'facebook', 'tiktok', 'linkedin', 'x', 'youtube', 'blog', 'email', 'otro'))`.
    - Agenda: `planned_date TEXT NOT NULL` (`YYYY-MM-DD`), `planned_time TEXT NULL` (`HH:MM`), `assignee_id TEXT NULL`.
    - Ciclo de vida v1: `idea ↔ borrador → revision → aprobada → publicada` (reservando `aprobacion_cliente`, `programada` y `medida` para Fases 3 y 4).
+   - Visibilidad por defecto: `visibility TEXT NOT NULL DEFAULT 'private'` (conforme al [ADR 0007](0007-roles-invitaciones-y-visibilidad-agencia.md); compartir una pieza con toda la agencia exige acción explícita `visibility = 'workspace'`).
    - **Invariantes de visibilidad (#228):**
      - Una pieza con `visibility = 'workspace'` solo puede vincularse a una marca con `visibility = 'workspace'` (o quedar sin marca `brand_id = NULL`).
      - Al privatizar una marca (`workspace → private`), se desvinculan atómicamente (`brand_id = NULL`) todas las piezas `workspace` y las piezas privadas de otros autores en el mismo `binding.batch()`.
