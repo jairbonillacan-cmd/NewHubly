@@ -177,7 +177,7 @@ export class ResendEmailAdapter implements EmailPort {
       throw new Error(`timeoutMs inválido para ResendEmailAdapter (debe estar entre ${MIN_TIMEOUT_MS} y ${MAX_TIMEOUT_MS} ms)`);
     }
     this.timeoutMs = Math.trunc(timeoutMs);
-    this.fetchImpl = options.fetchImpl ?? fetch;
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
   async send(message: EmailMessage): Promise<EmailSendResult> {
@@ -188,16 +188,22 @@ export class ResendEmailAdapter implements EmailPort {
     };
     let response: Response;
     try {
-      response = await this.fetchImpl(`${this.apiBaseUrl}/emails`, {
+      const fetchFn = this.fetchImpl;
+      response = await fetchFn(`${this.apiBaseUrl}/emails`, {
         method: "POST",
         headers: { Authorization: `Bearer ${this.#apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify(payload),
-        redirect: "error",
+        redirect: "manual",
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (error) {
       const reason = error instanceof Error ? error.message.split(this.#apiKey).join("[REDACTED]") : "error de red";
       throw new Error(`Error al enviar correo con Resend: ${reason}`);
+    }
+    if (response.type === "opaqueredirect" || (response.status >= 300 && response.status < 400)) {
+      await response.body?.cancel().catch(() => undefined);
+      const detail = response.status >= 300 && response.status < 400 ? ` (HTTP ${response.status})` : "";
+      throw new Error(`Resend devolvió una redirección no permitida${detail}`);
     }
     if (!response.ok) {
       await response.body?.cancel().catch(() => undefined);

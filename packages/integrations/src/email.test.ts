@@ -164,8 +164,118 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
       res.end();
     });
     const redirectAdapter = new ResendEmailAdapter({ apiKey, apiBaseUrl: redirectUrl });
-    await expect(redirectAdapter.send(msg)).rejects.toThrow(/Error al enviar correo con Resend/);
+    await expect(redirectAdapter.send(msg)).rejects.toThrow(/redirección no permitida.*HTTP 302/i);
     expect(leakedAuth).toBeUndefined();
+  });
+
+  it("ResendEmailAdapter es compatible con workerd: desacopla this en fetch, usa redirect manual y rechaza 302/307/opaqueredirect cancelando body", async () => {
+    const apiKey = "clave-workerd-no-filtrar";
+    const msg = buildMagicLinkEmail({ to: "ana@agencia.mx", actionUrl: "https://hubly.mx/entrar" });
+
+    let strictReceiverOk = false;
+    let capturedRedirect: string | undefined;
+    const strictFetch = (async function (
+      this: unknown,
+      _input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ): Promise<Response> {
+      "use strict";
+      capturedRedirect = init?.redirect;
+      if (this !== undefined) {
+        throw new TypeError("Illegal invocation");
+      }
+      strictReceiverOk = true;
+      return new Response(JSON.stringify({ id: "msg-workerd-strict" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const strictAdapter = new ResendEmailAdapter({ apiKey, fetchImpl: strictFetch });
+    expect(await strictAdapter.send(msg)).toEqual({ id: "msg-workerd-strict", provider: "resend" });
+    expect(strictReceiverOk).toBe(true);
+    expect(capturedRedirect).toBe("manual");
+
+    const originalFetch = globalThis.fetch;
+    let defaultReceiverOk = false;
+    let defaultRedirect: string | undefined;
+    globalThis.fetch = (async function (
+      this: unknown,
+      _input: Parameters<typeof fetch>[0],
+      init?: Parameters<typeof fetch>[1],
+    ): Promise<Response> {
+      "use strict";
+      defaultRedirect = init?.redirect;
+      if (this !== globalThis) {
+        throw new TypeError("Illegal invocation");
+      }
+      defaultReceiverOk = true;
+      return new Response(JSON.stringify({ id: "msg-workerd-global" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const defaultAdapter = new ResendEmailAdapter({ apiKey });
+      expect(await defaultAdapter.send(msg)).toEqual({ id: "msg-workerd-global", provider: "resend" });
+      expect(defaultReceiverOk).toBe(true);
+      expect(defaultRedirect).toBe("manual");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+
+    for (const status of [302, 307] as const) {
+      const redirectResponse = new Response(`Redirección con ${apiKey}`, {
+        status,
+        headers: { Location: `https://evil.example/steal?k=${apiKey}` },
+      });
+      const responseBody = redirectResponse.body;
+      if (!responseBody) {
+        expect.unreachable("La respuesta de redirección debe tener body");
+      }
+      const cancelSpy = vi.spyOn(responseBody, "cancel");
+      const adapter = new ResendEmailAdapter({
+        apiKey,
+        fetchImpl: (async (_input, init) => {
+          expect(init?.redirect).toBe("manual");
+          return redirectResponse;
+        }) as typeof fetch,
+      });
+      try {
+        await adapter.send(msg);
+        expect.unreachable(`Debió rechazar redirección HTTP ${status}`);
+      } catch (err) {
+        const message = (err as Error).message;
+        expect(message).toMatch(new RegExp(`redirección no permitida.*HTTP ${status}`, "i"));
+        expect(message).not.toContain(apiKey);
+      }
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+    }
+
+    const opaqueCancel = vi.fn<() => Promise<void>>().mockResolvedValue(undefined);
+    const opaqueResponse = {
+      type: "opaqueredirect",
+      status: 0,
+      ok: false,
+      headers: new Headers({ Location: `https://evil.example/steal?k=${apiKey}` }),
+      body: { cancel: opaqueCancel },
+    } as unknown as Response;
+    const opaqueAdapter = new ResendEmailAdapter({
+      apiKey,
+      fetchImpl: (async (_input, init) => {
+        expect(init?.redirect).toBe("manual");
+        return opaqueResponse;
+      }) as typeof fetch,
+    });
+    try {
+      await opaqueAdapter.send(msg);
+      expect.unreachable("Debió rechazar opaqueredirect");
+    } catch (err) {
+      const message = (err as Error).message;
+      expect(message).toMatch(/redirección no permitida/i);
+      expect(message).not.toContain(apiKey);
+    }
+    expect(opaqueCancel).toHaveBeenCalledTimes(1);
   });
 
   it("CloudflareEmailAdapter formatea remitente { email, name }, replyTo y falla si falta binding", async () => {
