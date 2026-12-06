@@ -6,7 +6,7 @@ import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   archiveNoteAction, changeNoteVisibilityAction, changeTodoVisibilityAction, changeWorkspaceMemberRoleAction, createAgencyWorkspaceAction,
-  createNoteAction, createTodoAction, createTodoFromNoteAction, exportWorkspaceAction, inviteWorkspaceMemberAction, loadWorkspaceDashboardAction,
+  createNoteAction, createTodoAction, createTodoFromNoteAction, exportWorkspaceAction, inviteWorkspaceMemberAction, loadMoreNotesAction, loadWorkspaceDashboardAction,
   pinNoteAction, removeOrLeaveWorkspaceMemberAction, removeWallpaperAction, revokeWorkspaceInvitationAction, saveNoteAction, saveUserPreferencesAction, selectActiveWorkspaceAction, toggleTodoAction,
   updateTodoAction, uploadWallpaperAction, removeAvatarAction, saveDisplayNameAction, savePresenceAction, uploadAvatarAction,
   type WorkspaceInvitationSummary, type WorkspaceMemberSummary, type WorkspaceNote, type WorkspaceSummary, type WorkspaceTodo, type WorkspaceTodoView,
@@ -26,7 +26,7 @@ export type AutosaveState = NoteSaveState;
 export interface ActionErrorState { message: string; retry: () => Promise<void>; }
 export interface WorkspaceScreenProps {
   initialStatus?: ScreenStatus; errorMessage?: string; todayDate?: string; initialTimezone?: string; initialView?: WorkspaceTodoView;
-  initialTodos?: WorkspaceTodo[]; initialNotes?: WorkspaceNote[]; initialActionError?: ActionErrorState | null;
+  initialTodos?: WorkspaceTodo[]; initialNotes?: WorkspaceNote[]; initialHasMoreNotes?: boolean; initialActionError?: ActionErrorState | null;
   currentUserId?: string; initialActiveWorkspace?: WorkspaceSummary; initialWorkspaces?: WorkspaceSummary[];
   initialMembers?: WorkspaceMemberSummary[]; initialPendingInvitations?: WorkspaceInvitationSummary[];
   /** Preferencias visuales guardadas (#83); sin ellas el espacio usa las de por defecto. */
@@ -177,7 +177,7 @@ export function mergeReloadedNotes<TNote extends { id: string; title: string; co
 
 export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
-  todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialActionError = null,
+  todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
   currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, onSavePreferences,
   initialChat = null, chatMode = false, initiallyUnread = false,
   onRetry, onLoginRedirect, onTimezoneRefresh, onSignOut, onSaveNote, onCreateTodo, onToggleTodo, onExport,
@@ -186,6 +186,9 @@ export function WorkspaceScreen({
   const [movingOverdue, setMovingOverdue] = useState(false);
   const movingOverdueRef = useRef(false);
   const [notes, setNotes] = useState<WorkspaceNote[]>(initialNotes);
+  const [hasMoreNotes, setHasMoreNotes] = useState<boolean>(initialHasMoreNotes);
+  const [notesPageOffset, setNotesPageOffset] = useState<number>(initialNotes.length);
+  const [loadingMoreNotes, setLoadingMoreNotes] = useState<boolean>(false);
   const [chat, setChat] = useState(initialChat);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
@@ -327,6 +330,7 @@ export function WorkspaceScreen({
     await runSafe("No se pudo crear la nota.", async () => {
       const created = await createNoteAction({ title: "Nueva nota", content: "" }, wsId);
       setNotes((prev) => [created, ...prev]); setNoteStatus((prev) => ({ ...prev, [created.id]: "saved" }));
+      setNotesPageOffset((prev) => prev + 1);
       createdId = created.id;
     });
     return createdId;
@@ -384,6 +388,26 @@ export function WorkspaceScreen({
     setNotes((prev) => prev.map((n) => (n.id === id ? saved : n)));
   });
 
+  const handleLoadMoreNotes = () => {
+    if (loadingMoreNotes || !hasMoreNotes) return;
+    const originWsId = wsId;
+    setLoadingMoreNotes(true);
+    void runSafe("No se pudieron cargar más notas.", async () => {
+      try {
+        const page = await loadMoreNotesAction(notesPageOffset, originWsId);
+        if (originWsId !== activeWorkspaceIdRef.current) return;
+        setNotes((prev) => {
+          const seen = new Set(prev.map((n) => n.id));
+          return [...prev, ...page.notes.filter((n) => !seen.has(n.id))];
+        });
+        setNotesPageOffset((prev) => prev + page.notes.length);
+        setHasMoreNotes(page.hasMore);
+      } finally {
+        setLoadingMoreNotes(false);
+      }
+    });
+  };
+
   const handleDownloadExport = (format: "json" | "md") => runSafe("No se pudo exportar tu espacio.", async () => {
     const custom = onExport ? await onExport(format) : undefined;
     const remote = custom ? undefined : await exportWorkspaceAction(wsId);
@@ -410,6 +434,8 @@ export function WorkspaceScreen({
       setNotes(fresh.notes);
       setNoteStatus({});
     }
+    setNotesPageOffset(fresh.notes.length);
+    setHasMoreNotes(fresh.hasMoreNotes);
     setTodos(fresh.todos);
     onApplied?.();
   };
@@ -538,6 +564,9 @@ export function WorkspaceScreen({
       timezone={initialTimezone}
       todos={todos.map((t) => toEspacioTodo(t, activeWs, currentUserId))}
       notes={notes.map((n) => toEspacioNote(n, activeWs, currentUserId))}
+      hasMoreNotes={hasMoreNotes}
+      loadingMoreNotes={loadingMoreNotes}
+      onLoadMoreNotes={handleLoadMoreNotes}
       noteSaveStates={noteStatus}
       actionError={actionError ? { message: actionError.message, onRetry: () => { void actionError.retry(); } } : null}
       captureError={captureError}

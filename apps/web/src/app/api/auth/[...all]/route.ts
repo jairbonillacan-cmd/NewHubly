@@ -69,10 +69,62 @@ function finalizeEmailLinkResponse(response: Response, origin: string, expectedD
   return withNoStore(response);
 }
 
+const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
+
+/**
+ * Lista blanca estricta de rutas `POST` directas en `/api/auth/[...all]`.
+ * Solo se permiten operaciones post-autenticación que exigen sesión existente;
+ * todo flujo pre-auth (`/sign-in/*`, `/sign-up/*`, `/send-verification-email`,
+ * `/forget-password`, `/request-password-reset`, etc.) debe entrar por Server Actions
+ * protegidas con Cloudflare Turnstile.
+ */
+const ALLOWED_DIRECT_AUTH_POST_PATHS: ReadonlySet<string> = new Set([
+  "/api/auth/sign-out",
+  "/api/auth/update-user",
+]);
+
+function normalizeAuthPathname(rawPathname: string): string {
+  if (
+    rawPathname.includes("%")
+    || rawPathname.includes("\\")
+    || rawPathname.includes("..")
+    || CONTROL_RE.test(rawPathname)
+  ) {
+    return "";
+  }
+  const collapsed = rawPathname.replace(/\/{2,}/g, "/").replace(/\/+$/, "").toLowerCase();
+  return collapsed || "/";
+}
+
+function forbiddenDirectAuthResponse(): Response {
+  return Response.json(
+    { error: "Operación no permitida directamente." },
+    {
+      status: 403,
+      headers: {
+        "Cache-Control": "private, no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    },
+  );
+}
+
 async function handleAuthRequest(request: Request, method: "GET" | "POST"): Promise<Response> {
   const url = new URL(request.url);
-  const isVerifyEmail = method === "GET" && url.pathname.endsWith("/verify-email");
-  const isVerifyMagicLink = method === "GET" && url.pathname.endsWith("/magic-link/verify");
+  const normalizedPath = normalizeAuthPathname(url.pathname);
+
+  if (method === "POST") {
+    if (!ALLOWED_DIRECT_AUTH_POST_PATHS.has(normalizedPath)) {
+      return forbiddenDirectAuthResponse();
+    }
+    const auth = await getBetterAuth();
+    const handler = toNextJsHandler(auth);
+    const response = await handler.POST(request);
+    return withNoStore(response);
+  }
+
+  const isVerifyEmail = normalizedPath === "/api/auth/verify-email" || url.pathname.endsWith("/verify-email");
+  const isVerifyMagicLink = normalizedPath === "/api/auth/magic-link/verify" || url.pathname.endsWith("/magic-link/verify");
 
   if (isVerifyEmail || isVerifyMagicLink) {
     const runtimeEnv = await resolveRuntimeEnv();
@@ -105,7 +157,7 @@ async function handleAuthRequest(request: Request, method: "GET" | "POST"): Prom
 
   const auth = await getBetterAuth();
   const handler = toNextJsHandler(auth);
-  const response = await handler[method](request);
+  const response = await handler.GET(request);
   return withNoStore(response);
 }
 

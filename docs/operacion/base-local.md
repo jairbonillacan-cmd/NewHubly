@@ -1,30 +1,52 @@
-# Base de datos local igual a la de CI
+# Entorno y base de datos local (100 % Cloudflare, sin Docker)
 
-Las pruebas de `packages/db` (RLS, repositorios) y las e2e de `apps/web` necesitan el mismo Postgres que levanta CI. Con Docker instalado, basta un comando:
+Desde el [ADR 0015](../adr/0015-arquitectura-cloudflare.md), Hubly corre localmente sobre **Miniflare / `workerd`** (Cloudflare D1 y R2 locales) **sin Docker ni Postgres**. Tanto el servidor de desarrollo como las pruebas de aislamiento usan las mismas migraciones SQL de [`packages/db/migrations/`](../../packages/db/migrations/) que corren en CI y en producción.
 
-```sh
-pnpm db:local up      # levanta el contenedor, aplica el arranque y todas las migraciones
-pnpm db:local down    # lo elimina
-pnpm db:local reset   # down + up: base limpia
-pnpm db:local plan    # muestra la imagen, el SQL de arranque y las migraciones sin ejecutar nada
-```
-
-Después, corre las pruebas con la misma URL que CI:
+## Arranque rápido en local
 
 ```sh
-# bash
-DATABASE_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres pnpm test
-# PowerShell
-$env:DATABASE_URL = "postgresql://postgres:postgres@127.0.0.1:54322/postgres"; pnpm test
+pnpm install --frozen-lockfile
 ```
 
-## Cómo se mantiene igual a CI
+### 1. Variables locales (`.dev.vars`)
 
-- `packages/config/db-local.mjs` no copia SQL. Lee de [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) la imagen del servicio `postgres` y los pasos `Bootstrap…`, y los ejecuta en el mismo orden. Luego aplica `supabase/migrations/*.sql` por orden de nombre.
-- Si alguien cambia el workflow y el script deja de encontrar esos bloques, falla `packages/config/db-local.test.mjs`.
+En desarrollo local, los fallbacks de `apps/web` permiten levantar la app sin secretos externos (`SITE_URL` cae a `http://127.0.0.1:3100`, `EmailPort` usa `InMemoryEmailAdapter` y Turnstile se degrada limpiamente cuando no hay `TURNSTILE_SECRET_KEY`).
+
+Si necesitas probar integraciones locales (p. ej. Resend de prueba, Turnstile de pruebas o activar el piloto de chat), crea `apps/web/.dev.vars` (ignorado por Git):
+
+```sh
+# apps/web/.dev.vars (NUNCA versionar ni poner claves de producción)
+BETTER_AUTH_SECRET="clave-solo-desarrollo-local-con-al-menos-32-caracteres"
+# HUBLY_CHAT_PILOT_WORKSPACE_IDS="uuid-agencia-local-1"
+```
+
+### 2. Migraciones D1 locales y servidor de desarrollo (puerto `3100`)
+
+```sh
+# Aplicar migraciones SQL de packages/db/migrations en la base D1 local de Miniflare:
+pnpm --filter @hubly/web exec wrangler d1 migrations apply DB --local --config wrangler.jsonc
+
+# Levantar Hubly en http://127.0.0.1:3100 (Vite + vinext + Miniflare; nunca puerto 3000):
+pnpm dev
+```
+
+Para inspeccionar o reiniciar la base local de Miniflare, borra el directorio temporal `apps/web/.wrangler/state` (ignorado por Git) y vuelve a aplicar `wrangler d1 migrations apply DB --local --config wrangler.jsonc`.
+
+## Pruebas locales iguales a CI
+
+Las pruebas de `@hubly/db` (aislamiento multi-tenant en `TenantDb`, roles, visibilidad, invitaciones y chat 2.0) corren contra **D1 real en Miniflare** mediante `@cloudflare/vitest-plugin`, sin contenedores ni servicios externos:
+
+```sh
+pnpm lint                                    # ESLint (--max-warnings 0) + fronteras (dependency-cruiser)
+pnpm typecheck                               # TypeScript estricto en los 8 paquetes
+pnpm test                                    # Todas las pruebas unitarias, integración D1 local y E2E
+pnpm build                                   # Build dual Next.js
+pnpm --filter @hubly/web build:vinext        # Build Worker Cloudflare (presupuesto < 3 MiB gzip)
+```
 
 ## Seguridad
 
-- El puerto se publica solo en `127.0.0.1`. La contraseña `postgres` es la de CI, no un secreto, y no debe quedar abierta a la red local.
-- Es una base desechable con datos dummy. Nunca la apuntes a producción ni le cargues datos reales de clientes (Constitución).
-- No reemplaza a `supabase start`. Aquí no corren Auth, Storage API ni PostgREST, igual que en CI. Para validar flujos que los necesitan, como las pistas de #275 y #307, usa `supabase start`.
+- El servidor local escucha en `127.0.0.1:3100` (nunca `3000` ni expuesto públicamente).
+- El estado local en `.wrangler/state` es desechable y solo debe contener datos sintéticos.
+- Nunca coloques secretos de producción (`hubly-prod`, `hubly-media-prod`, `RESEND_API_KEY` de prod o `BETTER_AUTH_SECRET` de prod) en `.dev.vars`, `.env*`, el chat ni los logs ([Constitución](../CONSTITUCION.md)).
+- Para el aprovisionamiento y cutover en la cuenta real de Cloudflare, sigue [`docs/operacion/despliegue-cloudflare.md`](despliegue-cloudflare.md).

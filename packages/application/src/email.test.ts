@@ -6,7 +6,7 @@ import {
 
 describe("Application: EmailPort y plantillas en español para hubly.mx", () => {
   it("expone remitente oficial de hubly.mx y escapa caracteres HTML peligrosos", () => {
-    expect(DEFAULT_EMAIL_FROM).toBe("Hubly <no-responder@hubly.mx>");
+    expect(DEFAULT_EMAIL_FROM).toBe("Hubly <no-responder@send.hubly.mx>");
     expect(escapeHtml(`<script>alert("xss"&'1')</script>`)).toBe("&lt;script&gt;alert(&quot;xss&quot;&amp;&#39;1&#39;)&lt;/script&gt;");
   });
 

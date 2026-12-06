@@ -16,7 +16,7 @@ export interface EmailMessage {
 export interface EmailSendResult { id: string; provider: EmailProvider; }
 export interface EmailPort { send(message: EmailMessage): Promise<EmailSendResult>; }
 
-export const DEFAULT_EMAIL_FROM = "Hubly <no-responder@hubly.mx>";
+export const DEFAULT_EMAIL_FROM = "Hubly <no-responder@send.hubly.mx>";
 
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const CONTROL_GLOBAL_RE = /[\u0000-\u001F\u007F-\u009F]+/g;

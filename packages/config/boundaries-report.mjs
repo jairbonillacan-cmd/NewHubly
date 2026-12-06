@@ -22,45 +22,24 @@ const HEROUI_CSS_IMPORT_RE = /@import\s+(?:url\()?["']@heroui(\/styles)?/;
 const HEROUI_CODE_IMPORT_RE = /(from\s+["']@heroui(\/.*)?["']|import\s+["']@heroui(\/.*)?["'])/;
 const HEROUI_PRO_CODE_IMPORT_RE = /(from\s+["']@heroui(-|\/)pro(\/.*)?["']|import\s+["']@heroui(-|\/)pro(\/.*)?["'])/;
 
-// Regla 1 (#69): Registro explícito y documentado de rutas vigentes en apps/web/src/app.
-export const KNOWN_APP_ROUTES = new Map([
-  ["/", "Página principal pública (landing)"],
-  ["/chat", "Chat interno de agencias habilitadas"],
-  ["/chat/sin-leer", "Chat abierto en la vista «Sin leer» (#212)"],
-  ["/hub", "Hub: el centro del espacio de trabajo (antes /hoy)"],
-  ["/calendario", "Herramienta Calendario del carril (#212)"],
-  ["/contenido", "Herramienta Contenido del carril (#212)"],
-  ["/clientes", "Herramienta Clientes del carril (#212)"],
-  ["/anuncios", "Herramienta Anuncios del carril (#212)"],
-  ["/reportes", "Herramienta Reportes del carril (#212)"],
-  ["/login", "Inicio de sesión y enlace mágico"],
-  ["/registro", "Creación de cuenta (#212)"],
-  ["/invitacion", "Aceptación de invitación a agencia por fragmento URL"],
-  ["/privacidad", "Política de privacidad pública"],
-  ["/terminos", "Términos del servicio públicos"],
-  ["/precios", "Planes y precios públicos (precio en «Próximamente»)"],
-  ["/api/chat", "API privada de chat de agencia"],
-  ["/api/chat/attachments", "Subida y descarga privada autenticada de adjuntos del chat de agencia"],
-  ["/api/auth/[...all]", "Endpoint servidor de Better Auth con cookies HttpOnly (ADR 0015)"],
-  ["/api/media/avatars/[userId]", "Avatar privado autenticado servido desde R2 tras verificar sesión y agencia (ADR 0015)"],
-  ["/api/media/wallpaper", "Fondo propio autenticado servido desde R2 tras verificar sesión (ADR 0015)"],
-]);
+// Regla 1 (#69, ADR 0016): Rutas retiradas que nunca deben reintroducirse (Corrections as Code).
+// Las rutas nuevas ya no exigen editar una lista blanca manual: basta con estar referenciadas en apps/web/src.
+export const RETIRED_APP_ROUTES = new Set(["/auth/callback", "/auth/confirm", "/hoy"]);
 
-// Regla 3 (#69): Lista blanca explícita de claves de preferencias de interfaz en localStorage/sessionStorage.
-export const ALLOWED_BROWSER_STORAGE_KEYS = new Set(["hubly-theme", "hubly-accent", "hubly-accent-color", "hubly-estilo", "hubly-hud", "hubly-fondo-movimiento", "hubly-widgets", "hubly_tz_refresh_attempted", "hubly-carril", "hubly-lienzo"]);
+// Regla 3 (#69, ADR 0016): Prefijo seguro para preferencias visuales en localStorage/sessionStorage y claves retiradas.
+// Cualquier clave sensible (token/session/auth/jwt/secret/password/cookie/etc.) o sin prefijo seguro se rechaza.
+export const SAFE_BROWSER_PREFERENCE_KEY_RE = /^hubly[-_][a-z0-9_-]{1,48}$/;
+export const RETIRED_BROWSER_STORAGE_KEYS = new Set(["hubly-espacio"]);
 
-// Regla 4 (#69): Placeholders neutros y correos oficiales de contacto de Hubly permitidos en interfaz y enlaces mailto:.
-export const ALLOWED_UI_PLACEHOLDER_EMAILS = new Set([
-  "equipo@agencia.es",
-  "privacidad@hubly.mx",
-  "legal@hubly.mx",
-  "soporte@hubly.mx",
-  "hola@hubly.mx",
-  "no-responder@hubly.mx",
-  "privacidad@hubly.es",
-  "legal@hubly.es",
-  "soporte@hubly.es",
-  "hola@hubly.es",
+// Regla 4 (#69, ADR 0016): Dominios oficiales de contacto de Hubly y placeholders neutros permitidos en UI.
+export const ALLOWED_UI_EMAIL_DOMAINS = new Set([
+  "hubly.mx",
+  "send.hubly.mx", // Subdominio de envío verificado en Resend (remitente transaccional, Fase 6).
+  "hubly.es",
+  "agencia.es",
+  "example.com",
+  "example.org",
+  "ejemplo.com",
 ]);
 
 const IGNORED_DIRS = new Set(["node_modules", ".next", ".turbo", ".git", "dist", ".wrangler", ".vinext", ".cloudflare"]);
@@ -144,18 +123,18 @@ export function routePathFromAppFile(relPath) {
   return segments.length === 0 ? "/" : `/${segments.join("/")}`;
 }
 
-// Regla 1 (#69): Sin rutas huérfanas en apps/web/src/app.
+// Regla 1 (#69, ADR 0016): Sin rutas huérfanas ni rutas retiradas en apps/web/src/app.
 export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], options = {}) {
-  const knownRoutes = options.knownRoutes ?? KNOWN_APP_ROUTES;
+  const retiredRoutes = options.retiredRoutes ?? RETIRED_APP_ROUTES;
   const routes = normalizeItems(routeFiles, options);
   const sources = normalizeItems(appSourceFiles, options);
   const violations = [];
 
   for (const { rel } of routes) {
     const route = routePathFromAppFile(rel);
-    if (!knownRoutes.has(route)) {
+    if (retiredRoutes.has(route)) {
       violations.push(
-        `${rel}: la ruta "${route}" no está registrada en KNOWN_APP_ROUTES (#69). Al retirar una pantalla se debe borrar su ruta y añadir redirección permanente en next.config.ts.`,
+        `${rel}: la ruta "${route}" fue retirada y está prohibido reintroducirla (ADR 0015, ADR 0016).`,
       );
     }
     if (route !== "/") {
@@ -193,15 +172,17 @@ export function findClientDatabaseViolations(files, options = {}) {
   return violations;
 }
 
-// Regla 3 (#69): Nada de sesión ni tokens en el navegador ni exposición de tokens desde Server Actions.
-const SENSITIVE_STORAGE_KEY_RE = /(token|session|auth|jwt|secret|credential|supabase|access_token|refresh_token)/i;
+// Regla 3 (#69, ADR 0016): Nada de sesión ni tokens en el navegador ni exposición de tokens desde Server Actions.
+const SENSITIVE_STORAGE_KEY_RE =
+  /(token|session|auth|jwt|secret|credential|password|passwd|cookie|csrf|oauth|api[-_]?key|supabase|access_token|refresh_token)/i;
 const SERVER_ACTION_TOKEN_LEAK_RE = /\b(access_token|refresh_token|provider_token|provider_refresh_token|token_hash|client_secret)\b/;
 const STORAGE_CALL_RE = /\b(?:localStorage|sessionStorage|storage)\s*\??\.\s*(?:getItem|setItem|removeItem)\s*\(\s*([^,)\s]+)/g;
 const STORAGE_BRACKET_RE = /\b(?:localStorage|sessionStorage)\s*\[\s*([^\]]+)\s*\]/g;
 const STORAGE_PROP_RE = /\b(?:localStorage|sessionStorage)\s*\.\s*(?!getItem\b|setItem\b|removeItem\b|clear\b|key\b|length\b)([a-zA-Z_$][\w$]*)/g;
 
 export function findBrowserStorageAndTokenViolations(files, options = {}) {
-  const allowedKeys = options.allowedKeys ?? ALLOWED_BROWSER_STORAGE_KEYS;
+  const safeKeyRe = options.safeKeyPattern ?? SAFE_BROWSER_PREFERENCE_KEY_RE;
+  const retiredKeys = options.retiredKeys ?? RETIRED_BROWSER_STORAGE_KEYS;
   const violations = [];
 
   for (const { rel, content } of normalizeItems(files, options)) {
@@ -221,10 +202,11 @@ export function findBrowserStorageAndTokenViolations(files, options = {}) {
     for (const rawKey of rawArgs) {
       if (!rawKey) continue;
       const literalMatch = /^["'`]([^"'`]+)["'`]$/.exec(rawKey);
+      const isStaticString = Boolean(literalMatch) || localConsts.has(rawKey);
       const resolvedKey = literalMatch ? literalMatch[1] : localConsts.get(rawKey) ?? rawKey;
-      if (SENSITIVE_STORAGE_KEY_RE.test(resolvedKey) || !allowedKeys.has(resolvedKey)) {
+      if (!isStaticString || SENSITIVE_STORAGE_KEY_RE.test(resolvedKey) || retiredKeys.has(resolvedKey) || !safeKeyRe.test(resolvedKey)) {
         violations.push(
-          `${rel}: clave "${resolvedKey}" no permitida en localStorage/sessionStorage; prohibido guardar sesión/tokens en el navegador y solo se admiten preferencias en ALLOWED_BROWSER_STORAGE_KEYS (#69)`,
+          `${rel}: clave "${resolvedKey}" no permitida en localStorage/sessionStorage; prohibido guardar sesión/tokens o claves sin prefijo seguro hubly-*/hubly_* (#69, ADR 0016)`,
         );
       }
     }
@@ -290,7 +272,7 @@ function extractEmailsFromLiteral(text) {
 }
 
 export function findHardcodedTenantViolations(files, options = {}) {
-  const allowedPlaceholders = options.allowedPlaceholderEmails ?? ALLOWED_UI_PLACEHOLDER_EMAILS;
+  const allowedDomains = options.allowedEmailDomains ?? ALLOWED_UI_EMAIL_DOMAINS;
   const violations = [];
 
   for (const { rel, content } of normalizeItems(files, options)) {
@@ -303,7 +285,8 @@ export function findHardcodedTenantViolations(files, options = {}) {
     }
 
     for (const email of extractEmailsFromLiteral(stripped)) {
-      if (!allowedPlaceholders.has(email)) {
+      const domain = email.slice(email.indexOf("@") + 1).toLowerCase();
+      if (!allowedDomains.has(domain)) {
         violations.push(`${rel}: correo electrónico literal "${email}" prohibido en código de producción (#69)`);
       }
     }

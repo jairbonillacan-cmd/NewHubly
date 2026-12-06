@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 import { hasActiveSessionAction, signInWithMagicLinkAction, signUpWithPasswordAction } from "../src/actions/auth";
-import { linkErrorMessage } from "../src/app/(public)/login/page";
+import { linkErrorMessage } from "../src/app/(public)/login/LoginScreen";
 import { GET as authGet } from "../src/app/api/auth/[...all]/route";
 import {
   EMAIL_LINK_ERRORS,

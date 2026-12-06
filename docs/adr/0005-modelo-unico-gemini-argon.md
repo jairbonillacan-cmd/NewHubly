@@ -1,6 +1,6 @@
 # 0005. Excepción de modelo único Gemini 4 Argon y protocolo de revisión
 
-Estado: Aceptado
+Estado: Reemplazado por [0016](0016-reglas-agiles-corrections-as-code.md)
 Fecha: 2026-11-02
 Issue: #17
 

@@ -49,19 +49,23 @@ describe("tokens semánticos de @hubly/ui, paleta Grafito y azul tinta (#52) e i
     expect(tokens.layout.viewportHeight).toBe("var(--measure-viewport-height)");
   });
 
-  it("instala HeroUI v3 OSS, Tailwind 4, @tailwindcss/postcss y peer dependencies con versiones exactas y sin HeroUI Pro", () => {
+  it("mantiene versiones exactas en HeroUI y dependencias de producción, permite semver estable en devDependencies y prohíbe HeroUI Pro (ADR 0006, ADR 0016)", () => {
     const pkg = JSON.parse(readFileSync(pkgJsonPath, "utf8")) as { scripts?: Record<string, string>; dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
     const webPkg = JSON.parse(readFileSync(webPkgJsonPath, "utf8")) as { dependencies?: Record<string, string>; devDependencies?: Record<string, string> };
+    const EXACT_SEMVER_RE = /^\d+\.\d+\.\d+$/;
+    const STABLE_DEV_SEMVER_RE = /^[~^]?\d+\.\d+\.\d+$/;
+    const stripRange = (v?: string) => v?.replace(/^[~^]/, "");
+
     const deps = pkg.dependencies ?? {};
     for (const name of ["@heroui/react", "@heroui/styles", "@internationalized/date", "@react-aria/ssr", "@react-aria/utils", "react-aria", "react-aria-components", "tailwind-variants", "tailwindcss"]) {
-      expect(deps[name]).toMatch(/^\d+\.\d+\.\d+$/);
+      expect(deps[name], `Dependencia HeroUI/UI ${name} debe usar versión semver exacta`).toMatch(EXACT_SEMVER_RE);
     }
-    expect(pkg.devDependencies?.["@tailwindcss/postcss"]).toBe(deps["tailwindcss"]);
-    expect(webPkg.devDependencies?.["@tailwindcss/postcss"]).toBe(deps["tailwindcss"]);
+    expect(stripRange(pkg.devDependencies?.["@tailwindcss/postcss"])).toBe(deps["tailwindcss"]);
+    expect(stripRange(webPkg.devDependencies?.["@tailwindcss/postcss"])).toBe(deps["tailwindcss"]);
     expect(existsSync(webPostcssConfigPath)).toBe(true);
     expect(readFileSync(webPostcssConfigPath, "utf8")).toContain("@tailwindcss/postcss");
-    expect(pkg.devDependencies?.["storybook"]).toMatch(/^\d+\.\d+\.\d+$/);
-    expect(pkg.devDependencies?.["@storybook/react-vite"]).toBe(pkg.devDependencies?.["storybook"]);
+    expect(pkg.devDependencies?.["storybook"]).toMatch(STABLE_DEV_SEMVER_RE);
+    expect(stripRange(pkg.devDependencies?.["@storybook/react-vite"])).toBe(stripRange(pkg.devDependencies?.["storybook"]));
     expect(pkg.scripts?.["build-storybook"]).toBe("storybook build -o storybook-static");
     const previewContent = readFileSync(resolve(currentDir, "../.storybook/preview.tsx"), "utf8");
     expect(previewContent).toContain("../src/tokens.css");
@@ -71,10 +75,20 @@ describe("tokens semánticos de @hubly/ui, paleta Grafito y azul tinta (#52) e i
       expect(existsSync(resolve(currentDir, "stories", story))).toBe(true);
     }
 
-    const allDeps = { ...deps, ...(pkg.devDependencies ?? {}), ...(webPkg.dependencies ?? {}), ...(webPkg.devDependencies ?? {}) };
-    for (const [name, version] of Object.entries(allDeps)) {
+    const prodDeps = { ...deps, ...(webPkg.dependencies ?? {}) };
+    for (const [name, version] of Object.entries(prodDeps)) {
       expect(name).not.toMatch(/@heroui(-|\/)pro\b/);
-      if (version !== "workspace:*") expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+      if (version !== "workspace:*") {
+        expect(version, `Dependencia de producción ${name} debe fijarse en versión exacta`).toMatch(EXACT_SEMVER_RE);
+      }
+    }
+
+    const devDeps = { ...(pkg.devDependencies ?? {}), ...(webPkg.devDependencies ?? {}) };
+    for (const [name, version] of Object.entries(devDeps)) {
+      expect(name).not.toMatch(/@heroui(-|\/)pro\b/);
+      if (version !== "workspace:*") {
+        expect(version, `devDependency ${name} debe usar semver estable (exacto, ^ o ~ sin prereleases)`).toMatch(STABLE_DEV_SEMVER_RE);
+      }
     }
   });
 

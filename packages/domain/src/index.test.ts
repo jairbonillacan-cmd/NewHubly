@@ -67,7 +67,17 @@ describe('Domain logic', () => {
     expect(archiveNote(baseNote, true, now).isArchived).toBe(true);
     expect(new NoteNotFoundError('x').message).toContain('x');
     expect(new TodoNotFoundError('y').message).toContain('y');
+    expect(new NoteNotFoundError('n-1\nINJECTED').message).toBe('Nota no encontrada: [id inválido]');
+    expect(new TodoNotFoundError('t-1\r\nFAKE').message).toBe('Pendiente no encontrado: [id inválido]');
     expect(new ConcurrencyError(1, 2).message).toContain('esperada 1');
+  });
+
+  it('no interpola workspaceId sin validar en UnauthorizedWorkspaceError (NV-12)', async () => {
+    const { UnauthorizedWorkspaceError } = await import('./index.js');
+    const err = new UnauthorizedWorkspaceError('ws-1\nFAKE_LOG_LINE');
+    expect(err.message).toBe('No autorizado en el espacio de trabajo');
+    expect(err.message).not.toContain('ws-1');
+    expect(err.message).not.toContain('\n');
   });
 
   it('aplica reglas puras del ADR 0007: visibilidad, permisos por rol, miembros e invitaciones (#61)', () => {
