@@ -1,8 +1,14 @@
-import { ChatAccessError, ChatRequestError } from "@hubly/application";
+import { buildSafeContentDisposition, ChatAccessError, ChatRequestError } from "@hubly/application";
 import { SessionExpiredError } from "../../../../server/composition/auth";
 import {
-  ChatAttachmentError, commitChatAttachmentUploads, listSignedChatAttachmentsForMessages, listSignedChatMessageAttachments,
+  ChatAttachmentError,
+  commitChatAttachmentUploads,
+  listSignedChatAttachmentsForMessages,
+  listSignedChatMessageAttachments,
+  loadVerifiedChatAttachmentBinary,
   reserveChatAttachmentUploads,
+  sanitizeAttachmentFileName,
+  uploadChatAttachmentToQuarantine,
 } from "../../../../server/composition/chat-attachments";
 import { isJsonContentType, isSameOriginRequest } from "../../../../server/composition/http";
 
@@ -28,21 +34,59 @@ function failed(error: unknown): Response {
 
 export async function GET(request: Request): Promise<Response> {
   const params = new URL(request.url).searchParams;
+  const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
   try {
-    // Lote (#259): las URLs firmadas de varios mensajes en una sola petición, para pintar el historial.
+    const attachmentId = params.get("attachmentId");
+    if (attachmentId !== null) {
+      const media = await loadVerifiedChatAttachmentBinary({
+        workspaceId: params.get("workspaceId") ?? "",
+        conversationId: params.get("conversationId") ?? "",
+        attachmentId,
+        requestHeaders,
+      });
+      const download = params.get("download") === "1" || params.get("download") === "true";
+      const disposition = buildSafeContentDisposition(sanitizeAttachmentFileName(media.fileName), !download);
+      return new Response(new Uint8Array(media.bytes), {
+        status: 200,
+        headers: {
+          "Content-Type": media.mimeType,
+          "X-Content-Type-Options": "nosniff",
+          "Cache-Control": "private, no-store",
+          "Content-Disposition": disposition,
+          "Content-Security-Policy": "sandbox",
+        },
+      });
+    }
+
+    // Lote (#259): las URLs privadas de varios mensajes en una sola petición, para pintar el historial.
     const messageIds = (params.get("messageIds") ?? "").split(",").map((id) => id.trim()).filter(Boolean);
     if (messageIds.length > 0) {
       return json({ attachmentsByMessage: await listSignedChatAttachmentsForMessages({
-        workspaceId: params.get("workspaceId") ?? "", conversationId: params.get("conversationId") ?? "", messageIds,
+        workspaceId: params.get("workspaceId") ?? "",
+        conversationId: params.get("conversationId") ?? "",
+        messageIds,
+        requestHeaders,
       }) });
     }
     return json({ attachments: await listSignedChatMessageAttachments({
-      workspaceId: params.get("workspaceId") ?? "", conversationId: params.get("conversationId") ?? "", messageId: params.get("messageId") ?? "",
+      workspaceId: params.get("workspaceId") ?? "",
+      conversationId: params.get("conversationId") ?? "",
+      messageId: params.get("messageId") ?? "",
+      requestHeaders,
     }) });
   } catch (error) { return failed(error); }
 }
 
-// Solo JSON: el archivo sube directo a Storage con una URL firmada (op "reserve") y el servidor lo sanea al confirmar (op "commit").
+// Subida autenticada same-origin a cuarentena en R2 (`quarantine/{ws}/{conv}/{id}`) en modo binding puro (`env.MEDIA_BUCKET`).
+export async function PUT(request: Request): Promise<Response> {
+  if (!isSameOriginRequest(request)) return json({ error: "La solicitud de adjuntos no está permitida." }, 403);
+  try {
+    const uploaded = await uploadChatAttachmentToQuarantine(request);
+    return json({ ok: true, id: uploaded.id });
+  } catch (error) { return failed(error); }
+}
+
+// Solo JSON: el archivo sube a cuarentena (URL prefirmada R2 o PUT same-origin) con op "reserve" y el servidor lo sanea al confirmar (op "commit").
 export async function POST(request: Request): Promise<Response> {
   if (!isSameOriginRequest(request)) return json({ error: "La solicitud de adjuntos no está permitida." }, 403);
   if (!isJsonContentType(request)) {
@@ -52,11 +96,12 @@ export async function POST(request: Request): Promise<Response> {
   if (!body || typeof body !== "object" || Array.isArray(body)) return json({ error: "La solicitud de adjuntos no es válida." }, 400);
   const input = body as Record<string, unknown>;
   const workspaceId = String(input.workspaceId ?? ""), conversationId = String(input.conversationId ?? ""), messageId = String(input.messageId ?? "");
+  const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
   try {
     if (input.op === "reserve") {
       const rawFiles: unknown[] = Array.isArray(input.files) ? input.files : [];
       return json({ reservations: await reserveChatAttachmentUploads({
-        workspaceId, conversationId, messageId,
+        workspaceId, conversationId, messageId, requestHeaders,
         files: rawFiles.map((raw) => {
           const f = (raw ?? {}) as Record<string, unknown>;
           return { fileName: String(f.fileName ?? "adjunto"), mimeType: String(f.mimeType ?? ""), byteSize: Number(f.byteSize ?? 0) };
@@ -65,7 +110,7 @@ export async function POST(request: Request): Promise<Response> {
     }
     if (input.op === "commit") {
       const reservationIds = Array.isArray(input.reservationIds) ? input.reservationIds.map(String) : [];
-      return json({ attachments: await commitChatAttachmentUploads({ workspaceId, conversationId, messageId, reservationIds }) });
+      return json({ attachments: await commitChatAttachmentUploads({ workspaceId, conversationId, messageId, reservationIds, requestHeaders }) });
     }
     return json({ error: "Operación de adjuntos no válida." }, 400);
   } catch (error) { return failed(error); }

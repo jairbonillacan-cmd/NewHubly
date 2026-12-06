@@ -56,7 +56,7 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
     getUserPreferencesUseCase(ctx)(),
     loadUserProfile(ctx.userId, ctx.userDisplayName),
     chatEnabled
-      ? composeChatService(activeWorkspace, ctx.claims, ctx.db).list(activeWorkspace.id)
+      ? composeChatService(activeWorkspace, ctx.tenant).list(activeWorkspace.id)
         .then((conversations) => ({ unread: conversations.filter((item) => item.unread).length }), () => ({ unread: null }))
       : Promise.resolve(null),
   ]);

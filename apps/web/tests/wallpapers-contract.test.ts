@@ -5,23 +5,23 @@ import { FONDOS_ILUSTRADOS, WALLPAPERS, WALLPAPERS_ILUSTRADOS } from "@hubly/ui"
 import { describe, expect, it } from "vitest";
 
 const root = join(__dirname, "..", "..", "..");
-const migrationsDir = join(root, "supabase", "migrations");
+const migrationsDir = join(root, "packages", "db", "migrations");
 const publicDir = join(__dirname, "..", "public");
 
-/** Valores del último check de wallpaper en las migraciones: es el que manda en la base de datos. */
+/** Valores del último CHECK de `user_preferences.wallpaper` en las migraciones D1: es el que manda en la base de datos. */
 function wallpapersInLatestMigration(): { file: string; values: string[] } {
   const file = readdirSync(migrationsDir).filter((name) => name.endsWith(".sql")).sort()
-    .filter((name) => /add constraint user_preferences_wallpaper_check/.test(readFileSync(join(migrationsDir, name), "utf8"))).at(-1);
-  if (!file) throw new Error("No hay migración que defina user_preferences_wallpaper_check");
-  const body = readFileSync(join(migrationsDir, file), "utf8").split("add constraint user_preferences_wallpaper_check")[1]!;
+    .filter((name) => /check\s*\(\s*wallpaper\s+in\s*\(/i.test(readFileSync(join(migrationsDir, name), "utf8"))).at(-1);
+  if (!file) throw new Error("No hay migración D1 que defina el CHECK de wallpaper");
+  const body = readFileSync(join(migrationsDir, file), "utf8");
   const list = /check\s*\(\s*wallpaper\s+in\s*\(([\s\S]*?)\)\s*\)/i.exec(body)?.[1] ?? "";
   return { file, values: [...list.matchAll(/'([^']+)'/g)].map((match) => match[1]!) };
 }
 
-describe("Contrato de fondos entre SQL, Zod y la interfaz (issue 238)", () => {
+describe("Contrato de fondos entre SQL D1, Zod y la interfaz (issue 238, ADR 0015)", () => {
   const sorted = (values: readonly string[]) => [...values].sort();
 
-  it("la última migración acepta exactamente los fondos del contrato", () => {
+  it("la última migración D1 acepta exactamente los fondos del contrato", () => {
     const { file, values } = wallpapersInLatestMigration();
     expect(sorted(values), file).toEqual(sorted(wallpaperSchema.options));
   });

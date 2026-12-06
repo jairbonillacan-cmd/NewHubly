@@ -660,6 +660,8 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     expect((await viewerAtt.listMessageAttachments(general, chMsg.id)).map((a) => a.id)).toEqual([confirmed.id]);
     expect((await viewerAtt.listConversationAttachments(general, [chMsg.id])).map((a) => a.id)).toEqual([confirmed.id]);
     expect((await viewerAtt.findAccessibleAttachment(confirmed.id))?.objectPath).toBe(confirmed.objectPath);
+    expect((await viewerAtt.findAccessibleAttachment(confirmed.id, general))?.objectPath).toBe(confirmed.objectPath);
+    expect(await viewerAtt.findAccessibleAttachment(confirmed.id, dm)).toBeNull();
 
     // Adjunto en DM: visible para peer, completamente bloqueado para owner y viewer
     const dmRes = await editorAtt.reserveAttachment({
@@ -1198,5 +1200,68 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
       ).listMessageAttachments(ch, chMsg.id),
     ).rejects.toBeInstanceOf(ChatAccessError);
     expect(removedAttRaw.map((r) => r.results)).toEqual([[], []]);
+  });
+
+  it("findActiveReservation exige escritura viva: devuelve null si el autor pasa a viewer, el canal se archiva, el par DM pasa a viewer, hay TOCTOU o el mensaje se retira", async () => {
+    const ws = await createSeededAgency("Agencia Reservas Escritura");
+    const general = await chatOf(U_OWNER, ws).ensureGeneral();
+    const ch = (await chatOf(U_OWNER, ws).command({ kind: "createChannel", workspaceId: ws, slug: "archivo-resv" })).conversationId;
+    const dm = (await chatOf(U_EDITOR, ws).command({ kind: "openDirect", workspaceId: ws, recipientId: U_PEER })).conversationId;
+
+    const genMsg = (await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: general, retryKey: crypto.randomUUID(), body: "Msg general" })).message!;
+    const chMsg = (await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: ch, retryKey: crypto.randomUUID(), body: "Msg canal" })).message!;
+    const dmMsg = (await chatOf(U_EDITOR, ws).command({ kind: "send", workspaceId: ws, conversationId: dm, retryKey: crypto.randomUUID(), body: "Msg DM" })).message!;
+
+    const genResv = await attOf(U_EDITOR, ws).reserveAttachment({ conversationId: general, messageId: genMsg.id, fileName: "gen.png", mimeType: "image/png", byteSize: 512 });
+    const chResv = await attOf(U_EDITOR, ws).reserveAttachment({ conversationId: ch, messageId: chMsg.id, fileName: "ch.png", mimeType: "image/png", byteSize: 512 });
+    const dmResv = await attOf(U_EDITOR, ws).reserveAttachment({ conversationId: dm, messageId: dmMsg.id, fileName: "dm.png", mimeType: "image/png", byteSize: 512 });
+
+    expect((await attOf(U_EDITOR, ws).findActiveReservation(general, genMsg.id, genResv.id))?.id).toBe(genResv.id);
+    expect((await attOf(U_EDITOR, ws).findActiveReservation(ch, chMsg.id, chResv.id))?.id).toBe(chResv.id);
+    expect((await attOf(U_EDITOR, ws).findActiveReservation(dm, dmMsg.id, dmResv.id))?.id).toBe(dmResv.id);
+
+    // 1) Canal archivado → findActiveReservation devuelve null
+    await chatOf(U_OWNER, ws).command({ kind: "archiveChannel", workspaceId: ws, conversationId: ch });
+    expect(await attOf(U_EDITOR, ws).findActiveReservation(ch, chMsg.id, chResv.id)).toBeNull();
+
+    // 2) Par del DM degradado a viewer → findActiveReservation devuelve null aunque el autor siga siendo editor
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+    expect(await attOf(U_EDITOR, ws).findActiveReservation(dm, dmMsg.id, dmResv.id)).toBeNull();
+
+    // 3) Autor degradado a viewer en ventana TOCTOU (justo tras resolveScope) y en llamadas directas → null
+    const toctouDb = {
+      prepare: (query: string) => {
+        const stmt = testEnv.DB.prepare(query);
+        if (!query.includes("FROM chat_attachment_reservations r")) return stmt;
+        return {
+          bind: (...values: unknown[]) => {
+            const bound = stmt.bind(...values);
+            return {
+              first: async <T = unknown>(col?: string) => {
+                await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_EDITOR, "viewer");
+                return col === undefined ? bound.first<T>() : bound.first<T>(col);
+              },
+            };
+          },
+        };
+      },
+      exec: (query: string) => testEnv.DB.exec(query),
+      dump: () => testEnv.DB.dump(),
+      batch: <T = unknown>(statements: D1PreparedStatement[]) => testEnv.DB.batch<T>(statements),
+    } as unknown as D1Database;
+    expect(
+      await new D1ChatAttachmentRepository(new TenantDb(toctouDb, { userId: U_EDITOR, emailVerified: true }), ws)
+        .findActiveReservation(general, genMsg.id, genResv.id),
+    ).toBeNull();
+    expect(await attOf(U_EDITOR, ws).findActiveReservation(general, genMsg.id, genResv.id)).toBeNull();
+
+    // 4) Restaurado a editor: si el mensaje ya fue retirado (m.deleted_at IS NOT NULL), devuelve null
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_EDITOR, "editor");
+    expect((await attOf(U_EDITOR, ws).findActiveReservation(general, genMsg.id, genResv.id))?.id).toBe(genResv.id);
+    await testEnv.DB
+      .prepare("UPDATE chat_messages SET body = NULL, deleted_at = ? WHERE workspace_id = ? AND conversation_id = ? AND id = ?")
+      .bind(new Date().toISOString(), ws, general, genMsg.id)
+      .run();
+    expect(await attOf(U_EDITOR, ws).findActiveReservation(general, genMsg.id, genResv.id)).toBeNull();
   });
 });

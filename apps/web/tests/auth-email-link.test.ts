@@ -17,29 +17,11 @@ import {
   setD1DatabaseForTests,
   setEmailPortForTests,
   setSessionResolverForTests,
-  setWorkspaceDbForTests,
   workspaceNameFromMetadata,
 } from "../src/server/composition";
 import { createTestD1Database, type TestD1Handle } from "./helpers/test-d1";
 
 const SITE = "http://127.0.0.1:3100";
-
-function fakeWorkspaceDb() {
-  const members: Array<{ workspaceId: string; userId: string; role: string }> = [];
-  const tx = {
-    execute: vi.fn().mockImplementation(async () => {
-      if (members.length === 0 && tx.execute.mock.calls.length >= 5) {
-        members.push({ workspaceId: "ws-nuevo", userId: "u-nuevo", role: "owner" });
-        return [{ id: "ws-nuevo" }];
-      }
-      return [];
-    }),
-    select: vi.fn().mockImplementation(() => ({ from: () => ({ where: () => ({ limit: async (c: number) => members.slice(0, c) }) }) })),
-  };
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
-  return tx;
-}
 
 function extractFirstActionUrl(text: string): string {
   const match = /https?:\/\/[^\s"'<>]+/.exec(text);
@@ -65,14 +47,12 @@ describe("Enlaces de correo con Better Auth (/api/auth/[...all]), registro con b
     setSessionResolverForTests(null);
     setEmailPortForTests(null);
     setD1DatabaseForTests(null);
-    setWorkspaceDbForTests(undefined);
     d1?.close();
     d1 = null;
   });
 
   it("verifica el correo tras registro vía /api/auth/verify-email, emite cookie HttpOnly, lleva a /hub?bienvenida=1 y conserva workspace_name", async () => {
-    const { emailAdapter } = setupRealAuth();
-    const tx = fakeWorkspaceDb();
+    const { d1: handle, emailAdapter } = setupRealAuth();
 
     const signUp = await signUpWithPasswordAction({
       email: "ana@agencia.es",
@@ -106,8 +86,10 @@ describe("Enlaces de correo con Better Auth (/api/auth/[...all]), registro con b
     expect(session.email).toBe("ana@agencia.es");
     expect(session.workspaceName).toBe("Agencia Ana");
 
-    await ensureAuthenticatedWorkspace(undefined, undefined, new Headers({ cookie: cookieHeader }));
-    expect(JSON.stringify(tx.execute.mock.calls)).toContain("Agencia Ana");
+    const ctx = await ensureAuthenticatedWorkspace(undefined, undefined, new Headers({ cookie: cookieHeader }));
+    expect(ctx.workspaceName).toBe("Agencia Ana");
+    const wsRow = handle.sqlite.prepare("SELECT name, kind FROM workspaces WHERE id = ?").get(ctx.workspaceId) as { name: string; kind: string } | undefined;
+    expect(wsRow).toEqual({ name: "Agencia Ana", kind: "personal" });
   });
 
   it("enlace mágico: hashea el token en D1, inicia sesión con cookie HttpOnly, lleva a /hub?bienvenida=1 si es nuevo y a /hub si ya existe, y es de un solo uso", async () => {

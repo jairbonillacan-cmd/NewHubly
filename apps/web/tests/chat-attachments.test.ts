@@ -1,70 +1,22 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
-let messageRetired = false;
-let conversationDenied = false;
-let purgeDenied = false;
-let quarantineOnly = false;
-let removeRejects = false;
-let removeSilentlyEmpty = false;
-const expiredPaths: string[] = [];
-const calls: string[] = [];
-const commandSpy = vi.fn(async (input: { conversationId: string }) => { calls.push("command"); return { conversationId: input.conversationId }; });
-vi.mock("../src/server/composition/chat", () => ({
-  isChatEnabled: (id: string) => (process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS ?? "").split(",").includes(id),
-  getChatService: async () => ({ command: commandSpy }),
-}));
-const storedRows: Array<{ id: string; message_id: string; object_path: string; file_name: string; mime_type: string; byte_size: number; width: number | null; height: number | null }> = [];
-const reservedRows = new Map<string, { id: string; file_name: string; mime_type: string; byte_size: number; quarantine_path: string; final_path: string }>();
-const bucketFiles = new Map<string, Uint8Array>();
-
-vi.mock("@hubly/db", () => ({
-  sql: (strings: TemplateStringsArray, ...values: unknown[]) => ({ text: strings.join("?"), values }),
-  withUserContext: async (_claims: unknown, fn: (tx: { execute: (q: { text?: string; values?: unknown[] }) => Promise<unknown[]> }) => Promise<unknown>) =>
-    fn({
-      execute: async (q) => {
-        const text = q?.text ?? "";
-        const vals = q?.values ?? [];
-        if (text.includes("chat_expired_reservation_paths")) return expiredPaths.map((object_path) => ({ object_path }));
-        if (text.includes("chat_message_attachment_paths")) {
-          if (purgeDenied) throw Object.assign(new Error("denegado"), { code: "42501" });
-          if (quarantineOnly) {
-            // Solo queda huérfana la copia en cuarentena: required false y sin objeto en Storage.
-            return storedRows.map((r) => ({ object_path: r.object_path.replace(/\/([^/]+)$/, "/quarantine/$1"), required: false }));
-          }
-          return storedRows.flatMap((r) => [
-            { object_path: r.object_path, required: true },
-            { object_path: r.object_path.replace(/\/([^/]+)$/, "/quarantine/$1"), required: false },
-          ]);
-        }
-        if (text.includes("chat_reserve_attachment_upload")) {
-          const [wsId, convId, , fileName, mimeType, byteSize] = vals as [string, string, string, string, string, number];
-          const id = `44444444-4444-4444-8444-${String(reservedRows.size + 1).padStart(12, "0")}`;
-          const row = { id, file_name: fileName, mime_type: mimeType, byte_size: byteSize, quarantine_path: `${wsId}/${convId}/quarantine/${id}`, final_path: `${wsId}/${convId}/${id}` };
-          reservedRows.set(id, row);
-          return [row];
-        }
-        if (text.includes("from private.chat_attachment_reservations")) {
-          const id = String(vals[0] ?? "");
-          const row = reservedRows.get(id);
-          return row ? [row] : [];
-        }
-        if (text.includes("chat_register_attachment")) {
-          const [wsId, convId, msgId, id, fileName, mimeType, byteSize, width, height] = vals as [string, string, string, string, string, string, number, number | null, number | null];
-          reservedRows.delete(id);
-          storedRows.push({ id, message_id: msgId, object_path: `${wsId}/${convId}/${id}`, file_name: fileName, mime_type: mimeType, byte_size: byteSize, width, height });
-          return [{ id }];
-        }
-        if (text.includes("from private.chat_conversations")) return conversationDenied ? [] : [{ id: CONV_ID }];
-        if (text.includes("from private.chat_attachments")) return messageRetired ? [] : storedRows;
-        if (messageRetired) return [];
-        return storedRows.length > 0 ? storedRows : [{ id: "33333333-3333-4333-8333-333333333333" }];
-      },
-    }),
-}));
-import { GET, POST } from "../src/app/api/chat/attachments/route";
+import { GET, POST, PUT } from "../src/app/api/chat/attachments/route";
 import { POST as chatPOST } from "../src/app/api/chat/route";
-import { setSessionResolverForTests, setSupabaseServerClientFactoryForTests } from "../src/server/composition/auth";
-import { CHAT_ATTACHMENT_MAX_BYTES, purgeMessageAttachmentsFromStorage, sanitizeAttachmentFileName, sanitizeChatAttachment } from "../src/server/composition/chat-attachments";
+import {
+  createInMemoryStorageAdapterForTests,
+  setD1DatabaseForTests,
+  setSessionResolverForTests,
+  setStoragePortForTests,
+} from "../src/server/composition";
+import {
+  CHAT_ATTACHMENT_MAX_BYTES,
+  chatAttachmentObjectPath,
+  chatAttachmentQuarantinePath,
+  purgeMessageAttachmentsFromStorage,
+  sanitizeAttachmentFileName,
+  sanitizeChatAttachment,
+} from "../src/server/composition/chat-attachments";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 const crcTable = Array.from({ length: 256 }, (_, n) => {
   let c = n; for (let k = 0; k < 8; k += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0;
@@ -95,61 +47,134 @@ const makeGif = () => new Uint8Array([
   0x2c, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x06, 0x00, 0x00, 0x02, 0x02, 0x4c, 0x01, 0x00, 0x3b,
 ]);
 const makePdf = (extra = "") => new TextEncoder().encode(`%PDF-1.7\n1 0 obj\n<< /Type /Catalog ${extra} >>\nendobj\n%%EOF\n`);
-const jsonRequest = (body: unknown, origin = "http://localhost:3100"): Request =>
-  new Request("http://localhost:3100/api/chat/attachments", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
 
-const WS_ID = "11111111-1111-4111-8111-111111111111", CONV_ID = "22222222-2222-4222-8222-222222222222", MSG_ID = "33333333-3333-4333-8333-333333333333";
-let removeFails = false;
-function installStorageStub(userId = WS_ID): void {
-  process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = WS_ID;
-  setSessionResolverForTests(() => ({ claims: { sub: userId, role: "authenticated" }, email: "ana@test.local", displayName: null }));
-  setSupabaseServerClientFactoryForTests(() => ({
-    storage: {
-      from: () => ({
-        createSignedUploadUrl: async (path: string) => ({ data: { signedUrl: `https://storage.test/upload/${path}`, token: "tok" }, error: null }),
-        download: async (path: string) => {
-          const bytes = bucketFiles.get(path);
-          return bytes ? { data: new Blob([Uint8Array.from(bytes)]), error: null } : { data: null, error: { message: "404" } };
-        },
-        upload: async (path: string, bytes: Uint8Array) => { bucketFiles.set(path, new Uint8Array(bytes)); return { data: { path }, error: null }; },
-        // Como la API real: devuelve solo los objetos que existían y se borraron.
-        remove: async (paths: string[]) => {
-          calls.push(`remove:${paths.join(",")}`);
-          if (removeRejects) throw new Error("Fallo de red en Storage");
-          if (removeFails) return { data: null, error: { message: "Storage caído" } };
-          if (removeSilentlyEmpty) return { data: [], error: null };
-          const deleted = paths.filter((p) => bucketFiles.delete(p)).map((name) => ({ name }));
-          return { data: deleted, error: null };
-        },
-        createSignedUrl: async (p: string, s: number, opts?: { download?: string | boolean }) =>
-          bucketFiles.has(p)
-            ? { data: { signedUrl: `https://storage.test/${p}?exp=${s}${opts?.download ? `&download=${encodeURIComponent(String(opts.download))}` : ""}` }, error: null }
-            : { data: null, error: { message: "404" } },
-      }),
-    },
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  }) as any);
-}
+const ORIGIN = "http://localhost:3100";
+const jsonRequest = (body: unknown, origin = ORIGIN): Request =>
+  new Request(`${ORIGIN}/api/chat/attachments`, { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
 const chatRequest = (body: unknown): Request =>
-  new Request("http://localhost:3100/api/chat", { method: "POST", headers: { origin: "http://localhost:3100", "content-type": "application/json" }, body: JSON.stringify(body) });
-function seedStoredAttachment(id = "55555555-5555-4555-8555-555555555555"): string {
-  const path = `${WS_ID}/${CONV_ID}/${id}`;
-  storedRows.push({ id, message_id: MSG_ID, object_path: path, file_name: "foto.png", mime_type: "image/png", byte_size: 10, width: 1, height: 1 });
-  bucketFiles.set(path, new Uint8Array([1]));
-  return path;
-}
+  new Request(`${ORIGIN}/api/chat`, { method: "POST", headers: { origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify(body) });
 
-function resetAttachmentTestState(): void {
-  setSessionResolverForTests(null); setSupabaseServerClientFactoryForTests(null); storedRows.length = 0; reservedRows.clear(); bucketFiles.clear();
-  messageRetired = false; conversationDenied = false; purgeDenied = false; removeFails = false; removeRejects = false; removeSilentlyEmpty = false;
-  expiredPaths.length = 0; calls.length = 0; commandSpy.mockClear(); quarantineOnly = false;
-}
+const WS_ID = "11111111-1111-4111-8111-111111111111";
+const OWNER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1";
+const EDITOR_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2";
+const PEER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa3";
+const VIEWER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa4";
+const OUTSIDER_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa5";
 
-describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (Issue 205, ADR 0012)", () => {
-  afterEach(resetAttachmentTestState);
+describe("Adjuntos de chat sobre Cloudflare D1 + R2 (StoragePort): cuarentena, PUT/GET privados, purga y seguridad (issue 330, ADR 0012, ADR 0015)", () => {
+  let d1: TestD1Handle;
+  let storage: ReturnType<typeof createInMemoryStorageAdapterForTests>;
+  let generalConvId: string;
+  let editorMsgId: string;
+  let editorMsg2Id: string;
+  let dmConvId: string;
+  let dmMsgId: string;
+
+  const actAs = (userId: string | null) =>
+    setSessionResolverForTests(userId ? () => ({ claims: { sub: userId, role: "authenticated" }, email: `${userId}@hubly.mx`, emailVerified: true, displayName: null }) : () => null);
+
+  beforeEach(async () => {
+    d1 = createTestD1Database();
+    storage = createInMemoryStorageAdapterForTests();
+    setD1DatabaseForTests(d1.binding);
+    setStoragePortForTests(storage);
+    process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = WS_ID;
+
+    for (const [id, email] of [
+      [OWNER_ID, "owner@hubly.mx"],
+      [EDITOR_ID, "editor@hubly.mx"],
+      [PEER_ID, "peer@hubly.mx"],
+      [VIEWER_ID, "viewer@hubly.mx"],
+      [OUTSIDER_ID, "outsider@hubly.mx"],
+    ] as const) {
+      seedTestUser(d1, { id, email });
+    }
+    const ts = new Date().toISOString();
+    d1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia Chat', 'ag-chat', 'agency', ?, ?)").run(WS_ID, ts, ts);
+    for (const [uid, role] of [
+      [OWNER_ID, "owner"],
+      [EDITOR_ID, "editor"],
+      [PEER_ID, "editor"],
+      [VIEWER_ID, "viewer"],
+    ] as const) {
+      d1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, ?, ?)").run(WS_ID, uid, role, ts);
+    }
+
+    // Bootstrap #general y mensajes reales vía API de chat sobre D1
+    actAs(EDITOR_ID);
+    const bootRes = await chatPOST(chatRequest({ kind: "bootstrap", workspaceId: WS_ID }));
+    generalConvId = ((await bootRes.json()) as { conversationId: string }).conversationId;
+    const msg1Res = await chatPOST(chatRequest({ kind: "send", workspaceId: WS_ID, conversationId: generalConvId, retryKey: crypto.randomUUID(), body: "Adjunto uno" }));
+    editorMsgId = ((await msg1Res.json()) as { message: { id: string } }).message.id;
+    const msg2Res = await chatPOST(chatRequest({ kind: "send", workspaceId: WS_ID, conversationId: generalConvId, retryKey: crypto.randomUUID(), body: "Adjunto dos" }));
+    editorMsg2Id = ((await msg2Res.json()) as { message: { id: string } }).message.id;
+
+    // Directo privado entre EDITOR_ID y PEER_ID (invisible para OWNER_ID y VIEWER_ID)
+    const dmRes = await chatPOST(chatRequest({ kind: "openDirect", workspaceId: WS_ID, recipientId: PEER_ID }));
+    dmConvId = ((await dmRes.json()) as { conversationId: string }).conversationId;
+    const dmMsgRes = await chatPOST(chatRequest({ kind: "send", workspaceId: WS_ID, conversationId: dmConvId, retryKey: crypto.randomUUID(), body: "Contrato privado" }));
+    dmMsgId = ((await dmMsgRes.json()) as { message: { id: string } }).message.id;
+  });
+
+  afterEach(() => {
+    setSessionResolverForTests(null);
+    setStoragePortForTests(null);
+    setD1DatabaseForTests(null);
+    delete process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
+    d1.close();
+  });
+
+  async function uploadAndCommit(params: {
+    convId?: string;
+    msgId?: string;
+    fileName: string;
+    mimeType: string;
+    bytes: Uint8Array;
+  }) {
+    const convId = params.convId ?? generalConvId;
+    const msgId = params.msgId ?? editorMsgId;
+    const resReserve = await POST(jsonRequest({
+      op: "reserve",
+      workspaceId: WS_ID,
+      conversationId: convId,
+      messageId: msgId,
+      files: [{ fileName: params.fileName, mimeType: params.mimeType, byteSize: params.bytes.byteLength }],
+    }));
+    expect(resReserve.status).toBe(200);
+    const { reservations } = (await resReserve.json()) as {
+      reservations: Array<{ id: string; quarantinePath: string; signedUrl: string }>;
+    };
+    const resv = reservations[0]!;
+    const putRes = await PUT(new Request(`${ORIGIN}${resv.signedUrl}`, {
+      method: "PUT",
+      headers: {
+        origin: ORIGIN,
+        "content-type": params.mimeType,
+        "content-length": String(params.bytes.byteLength),
+      },
+      body: new Uint8Array(params.bytes),
+    }));
+    expect(putRes.status).toBe(200);
+    const commitRes = await POST(jsonRequest({
+      op: "commit",
+      workspaceId: WS_ID,
+      conversationId: convId,
+      messageId: msgId,
+      reservationIds: [resv.id],
+    }));
+    expect(commitRes.status).toBe(200);
+    const { attachments } = (await commitRes.json()) as {
+      attachments: Array<{ id: string; fileName: string; mimeType: string; width: number | null; height: number | null; url: string; downloadUrl: string }>;
+    };
+    return { reservation: resv, attachment: attachments[0]! };
+  }
 
   it("valida firma binaria real, conserva apóstrofos, limpia metadatos y rechaza PDFs con escapes hex o acciones", () => {
     expect(sanitizeAttachmentFileName("plan d'action.pdf")).toBe("plan d'action.pdf");
+    const attId = "44444444-4444-4444-8444-444444444444";
+    expect(chatAttachmentQuarantinePath(WS_ID, generalConvId, attId)).toBe(`quarantine/${WS_ID}/${generalConvId}/${attId}`);
+    expect(chatAttachmentObjectPath(WS_ID, generalConvId, attId)).toBe(`${WS_ID}/${generalConvId}/${attId}`);
+
     const cleanPng = sanitizeChatAttachment(makePng(24, 18, true), "../captura.png");
     expect(cleanPng).toMatchObject({ mimeType: "image/png", fileName: "captura.png", width: 24, height: 18 });
     expect(new TextDecoder().decode(cleanPng.bytes)).not.toContain("Secreto");
@@ -157,7 +182,6 @@ describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (
     expect(cleanGif).toMatchObject({ mimeType: "image/gif", width: 8, height: 6 });
     expect(new TextDecoder().decode(cleanGif.bytes)).not.toContain("GPS!");
     expect(sanitizeChatAttachment(makePdf(), "plan d'action.pdf")).toMatchObject({ mimeType: "application/pdf", fileName: "plan d'action.pdf", width: null, height: null });
-    // Los enlaces normales (/URI) se aceptan.
     expect(sanitizeChatAttachment(makePdf("/Annots [<< /Subtype /Link /A << /S /URI /URI (https://hubly.mx) >> >>]"), "con-enlace.pdf")).toMatchObject({ mimeType: "application/pdf" });
     expect(() => sanitizeChatAttachment(new TextEncoder().encode("<svg><script>alert(1)</script></svg>"), "falso.png")).toThrow();
     for (const payload of [
@@ -173,233 +197,401 @@ describe("Adjuntos de chat: firma binaria, limpieza, cuarentena y ruta privada (
     expect(() => sanitizeChatAttachment(new Uint8Array(CHAT_ATTACHMENT_MAX_BYTES + 1), "enorme.png")).toThrow(/10 MB/);
   });
 
-  it("reserva subida firmada a cuarentena, sanea en commit, borra la cuarentena por la API tras registrar y firma por 1h", async () => {
-    installStorageStub();
+  it("flujo completo reserve (quarantine/{ws}/{conv}/{id}) → PUT autenticado → commit saneado → GET binario seguro y bloqueo en DM/ajeno/borrado", async () => {
+    actAs(EDITOR_ID);
     expect((await POST(jsonRequest({ op: "reserve" }, "https://evil.example"))).status).toBe(403);
+
     const png = makePng(16, 12, true);
-    const resReserve = await POST(jsonRequest({ op: "reserve", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, files: [{ fileName: "l'image.png", mimeType: "image/png", byteSize: png.byteLength }] }));
-    expect(resReserve.status).toBe(200);
-    const { reservations } = (await resReserve.json()) as { reservations: Array<{ id: string; quarantinePath: string; signedUrl: string }> };
-    expect(reservations[0]?.signedUrl).toContain("/quarantine/");
-    bucketFiles.set(reservations[0]!.quarantinePath, png);
+    const { reservation, attachment } = await uploadAndCommit({
+      fileName: "l'image.png",
+      mimeType: "image/png",
+      bytes: png,
+    });
 
-    const resCommit = await POST(jsonRequest({ op: "commit", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, reservationIds: [reservations[0]!.id] }));
-    expect(resCommit.status).toBe(200);
-    const body = (await resCommit.json()) as { attachments: Array<{ id: string; fileName: string; url: string; downloadUrl: string; width: number; height: number }> };
-    expect(body.attachments[0]).toMatchObject({ fileName: "l'image.png", width: 16, height: 12 });
-    expect(body.attachments[0]?.url).toContain("exp=3600");
-    expect(body.attachments[0]?.downloadUrl).toContain("download=l'image.png");
-    expect(bucketFiles.has(reservations[0]!.quarantinePath)).toBe(false);
-    expect(calls).toContain(`remove:${reservations[0]!.quarantinePath}`);
+    // Clave de cuarentena usa el prefijo raíz `quarantine/{ws}/{conv}/{id}` (ADR 0015) y se borra tras commit
+    expect(reservation.quarantinePath).toBe(`quarantine/${WS_ID}/${generalConvId}/${reservation.id}`);
+    expect(storage.has(reservation.quarantinePath)).toBe(false);
+    expect(storage.has(chatAttachmentObjectPath(WS_ID, generalConvId, attachment.id))).toBe(true);
 
-    expect((await GET(new Request(`http://localhost:3100/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${CONV_ID}&messageId=${MSG_ID}`))).status).toBe(200);
-    const purged = await purgeMessageAttachmentsFromStorage(WS_ID, CONV_ID, MSG_ID);
-    expect(purged).toContain(body.attachments[0] && `${WS_ID}/${CONV_ID}/${body.attachments[0].id}`);
-    expect(bucketFiles.size).toBe(0);
-    messageRetired = true;
-    expect((await GET(new Request(`http://localhost:3100/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${CONV_ID}&messageId=${MSG_ID}`))).status).toBe(404);
+    // El binario almacenado no conserva metadatos tEXt
+    const storedFinal = await storage.get(chatAttachmentObjectPath(WS_ID, generalConvId, attachment.id));
+    expect(new TextDecoder().decode(storedFinal!.bytes)).not.toContain("Secreto");
+
+    expect(attachment).toMatchObject({ fileName: "l'image.png", width: 16, height: 12 });
+    expect(attachment.url).toContain(`/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${generalConvId}&attachmentId=${attachment.id}`);
+    expect(attachment.downloadUrl).toContain("download=1");
+
+    // GET binario: 401 sin sesión
+    actAs(null);
+    expect((await GET(new Request(`${ORIGIN}${attachment.url}`))).status).toBe(401);
+
+    // GET binario: 404 para externo y para conversación equivocada
+    actAs(OUTSIDER_ID);
+    expect((await GET(new Request(`${ORIGIN}${attachment.url}`))).status).toBe(404);
+    actAs(VIEWER_ID);
+    expect((await GET(new Request(`${ORIGIN}/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${dmConvId}&attachmentId=${attachment.id}`))).status).toBe(404);
+
+    // GET binario: 200 para viewer del canal con cabeceras estrictas (inline y download=1)
+    const viewRes = await GET(new Request(`${ORIGIN}${attachment.url}`));
+    expect(viewRes.status).toBe(200);
+    expect(viewRes.headers.get("content-type")).toBe("image/png");
+    expect(viewRes.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(viewRes.headers.get("cache-control")).toBe("private, no-store");
+    expect(viewRes.headers.get("content-security-policy")).toBe("sandbox");
+    expect(viewRes.headers.get("content-disposition")).toMatch(/^inline; filename="l'image\.png"/);
+
+    const dlRes = await GET(new Request(`${ORIGIN}${attachment.downloadUrl}`));
+    expect(dlRes.status).toBe(200);
+    expect(dlRes.headers.get("content-disposition")).toMatch(/^attachment; filename="l'image\.png"/);
+
+    // Adjunto PDF en DM privado: visible para PEER_ID, 404 para OWNER_ID y VIEWER_ID
+    actAs(EDITOR_ID);
+    const pdf = makePdf();
+    const dmUploaded = await uploadAndCommit({
+      convId: dmConvId,
+      msgId: dmMsgId,
+      fileName: "plan d'action.pdf",
+      mimeType: "application/pdf",
+      bytes: pdf,
+    });
+    actAs(PEER_ID);
+    const peerPdf = await GET(new Request(`${ORIGIN}${dmUploaded.attachment.downloadUrl}`));
+    expect(peerPdf.status).toBe(200);
+    expect(peerPdf.headers.get("content-type")).toBe("application/pdf");
+    expect(peerPdf.headers.get("content-disposition")).toMatch(/^attachment; filename="plan d'action\.pdf"/);
+    expect(peerPdf.headers.get("content-security-policy")).toBe("sandbox");
+
+    actAs(OWNER_ID);
+    expect((await GET(new Request(`${ORIGIN}${dmUploaded.attachment.url}`))).status).toBe(404);
+    actAs(VIEWER_ID);
+    expect((await GET(new Request(`${ORIGIN}${dmUploaded.attachment.url}`))).status).toBe(404);
+
+    // Al retirar el mensaje, la descarga y el listado devuelven 404 y el objeto desaparece de R2
+    actAs(EDITOR_ID);
+    const removeRes = await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId }));
+    expect(removeRes.status).toBe(200);
+    expect(storage.has(chatAttachmentObjectPath(WS_ID, generalConvId, attachment.id))).toBe(false);
+    expect((await GET(new Request(`${ORIGIN}${attachment.url}`))).status).toBe(404);
+    expect((await GET(new Request(`${ORIGIN}/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${generalConvId}&messageId=${editorMsgId}`))).status).toBe(404);
   });
 
-  it("borra de Storage las reservas vencidas antes de reservar, sin bloquear si falla", async () => {
-    installStorageStub();
-    const stale = `${WS_ID}/${CONV_ID}/quarantine/66666666-6666-4666-8666-666666666666`;
-    expiredPaths.push(stale); bucketFiles.set(stale, new Uint8Array([1]));
-    const reserve = () => POST(jsonRequest({ op: "reserve", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, files: [{ fileName: "a.png", mimeType: "image/png", byteSize: 10 }] }));
-    expect((await reserve()).status).toBe(200);
-    expect(bucketFiles.has(stale)).toBe(false);
-    removeFails = true;
-    expect((await reserve()).status).toBe(200);
+  it("PUT /api/chat/attachments bloquea cross-origin (403), sin sesión (401), otro usuario (404), MIME o tamaño distinto (400)", async () => {
+    actAs(EDITOR_ID);
+    const png = makePng(8, 8);
+    const reserveRes = await POST(jsonRequest({
+      op: "reserve",
+      workspaceId: WS_ID,
+      conversationId: generalConvId,
+      messageId: editorMsgId,
+      files: [{ fileName: "foto.png", mimeType: "image/png", byteSize: png.byteLength }],
+    }));
+    const { reservations } = (await reserveRes.json()) as { reservations: Array<{ id: string; signedUrl: string }> };
+    const uploadUrl = `${ORIGIN}${reservations[0]!.signedUrl}`;
+
+    // Cross-origin → 403
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: "https://evil.example", "content-type": "image/png" }, body: png }))).status).toBe(403);
+    // Sin sesión → 401
+    actAs(null);
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: ORIGIN, "content-type": "image/png" }, body: png }))).status).toBe(401);
+    // Otro usuario → 404
+    actAs(PEER_ID);
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: ORIGIN, "content-type": "image/png" }, body: png }))).status).toBe(404);
+    // MIME distinto → 400
+    actAs(EDITOR_ID);
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: ORIGIN, "content-type": "application/pdf" }, body: png }))).status).toBe(400);
+    // Tamaño distinto (más grande que reserva) → 400
+    const bigger = new Uint8Array(png.byteLength + 10);
+    bigger.set(png);
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: ORIGIN, "content-type": "image/png" }, body: bigger }))).status).toBe(400);
+    // Tamaño válido → 200
+    expect((await PUT(new Request(uploadUrl, { method: "PUT", headers: { origin: ORIGIN, "content-type": "image/png" }, body: png }))).status).toBe(200);
+  });
+
+  it("emite URL prefirmada directa cuando StoragePort soporta firma S3 directa", async () => {
+    setStoragePortForTests(storage, { directPresignedUpload: true });
+    actAs(EDITOR_ID);
+    const png = makePng(8, 8);
+    const res = await POST(jsonRequest({
+      op: "reserve",
+      workspaceId: WS_ID,
+      conversationId: generalConvId,
+      messageId: editorMsgId,
+      files: [{ fileName: "directo.png", mimeType: "image/png", byteSize: png.byteLength }],
+    }));
+    expect(res.status).toBe(200);
+    const { reservations } = (await res.json()) as { reservations: Array<{ signedUrl: string; quarantinePath: string }> };
+    expect(reservations[0]!.signedUrl).toMatch(/^https:\/\/storage\.hubly\.test\/quarantine\//);
+    expect(reservations[0]!.signedUrl).toContain("sig=");
+  });
+
+  it("borra de R2 las reservas vencidas antes de reservar (sin bloquear si falla) y hace rollback si commit falla", async () => {
+    actAs(EDITOR_ID);
+    const staleId = "66666666-6666-4666-8666-666666666666";
+    const staleQ = chatAttachmentQuarantinePath(WS_ID, generalConvId, staleId);
+    const staleFinal = chatAttachmentObjectPath(WS_ID, generalConvId, staleId);
+    d1.sqlite.prepare(
+      `INSERT INTO chat_attachment_reservations (id, workspace_id, conversation_id, message_id, author_id, file_name, mime_type, byte_size, quarantine_path, final_path, expires_at)
+       VALUES (?, ?, ?, ?, ?, 'viejo.png', 'image/png', 10, ?, ?, '2020-01-01T00:00:00.000Z')`,
+    ).run(staleId, WS_ID, generalConvId, editorMsgId, EDITOR_ID, staleQ, staleFinal);
+    await storage.put(staleQ, makePng(), { contentType: "image/png" });
+
+    const reserve = () => POST(jsonRequest({
+      op: "reserve",
+      workspaceId: WS_ID,
+      conversationId: generalConvId,
+      messageId: editorMsgId,
+      files: [{ fileName: "nuevo.png", mimeType: "image/png", byteSize: 32 }],
+    }));
+    const r1 = await reserve();
+    expect(r1.status).toBe(200);
+    expect(storage.has(staleQ)).toBe(false);
+
+    // Si en commit el archivo subido es malicioso (SVG), hace rollback borrando cuarentena y reserva
+    const { reservations } = (await r1.json()) as { reservations: Array<{ id: string; quarantinePath: string }> };
+    await storage.put(reservations[0]!.quarantinePath, new TextEncoder().encode("<svg></svg>"), { contentType: "image/png" });
+    const badCommit = await POST(jsonRequest({
+      op: "commit",
+      workspaceId: WS_ID,
+      conversationId: generalConvId,
+      messageId: editorMsgId,
+      reservationIds: [reservations[0]!.id],
+    }));
+    expect(badCommit.status).toBe(400);
+    expect(storage.has(reservations[0]!.quarantinePath)).toBe(false);
+    const leftoverResv = d1.sqlite.prepare("SELECT id FROM chat_attachment_reservations WHERE id = ?").get(reservations[0]!.id);
+    expect(leftoverResv).toBeUndefined();
   });
 
   it("solo acepta JSON con op reserve o commit", async () => {
-    installStorageStub();
+    actAs(EDITOR_ID);
     const form = new FormData(); form.append("files", new Blob([makePng()]), "a.png");
-    const multipart = new Request("http://localhost:3100/api/chat/attachments", { method: "POST", headers: { origin: "http://localhost:3100" }, body: form });
+    const multipart = new Request(`${ORIGIN}/api/chat/attachments`, { method: "POST", headers: { origin: ORIGIN }, body: form });
     expect((await POST(multipart)).status).toBe(415);
     expect((await POST(jsonRequest({ op: "upload", workspaceId: WS_ID }))).status).toBe(400);
   });
 
-  it("al retirar un mensaje propio borra sus adjuntos con bucket.remove ANTES del comando", async () => {
-    // El permiso es el mismo que el de retirar (solo el autor); lo decide SQL (chat_message_attachment_paths).
-    installStorageStub();
-    const path = seedStoredAttachment();
-    const res = await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID }));
-    expect(res.status).toBe(200);
-    expect(bucketFiles.has(path)).toBe(false);
-    expect(calls[0]).toMatch(/^remove:/);
-    expect(calls[0]).toContain(path);
-    expect(calls[1]).toBe("command");
-    expect(commandSpy).toHaveBeenCalledTimes(1);
-  });
+  it("si la purga de adjuntos obligatorios falla no retira el mensaje (503); si solo hay cuarentena huérfana sí retira (200); ajeno recibe 404", async () => {
+    actAs(EDITOR_ID);
+    const { attachment } = await uploadAndCommit({ fileName: "foto.png", mimeType: "image/png", bytes: makePng() });
+    const finalPath = chatAttachmentObjectPath(WS_ID, generalConvId, attachment.id);
 
-  it("si la purga falla o no se confirma, no retira el mensaje y devuelve error", async () => {
-    installStorageStub();
-    seedStoredAttachment();
-    removeFails = true;
-    const failedRes = await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID }));
+    // 1. Fallo en deleteMany sobre ruta obligatoria → 503 y el mensaje sigue intacto
+    const failSpy = vi.spyOn(storage, "deleteMany").mockResolvedValueOnce({ deleted: [], failed: [finalPath] });
+    const failedRes = await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId }));
     expect(failedRes.status).toBe(503);
-    expect(commandSpy).not.toHaveBeenCalled();
+    const stillAlive = d1.sqlite.prepare("SELECT deleted_at FROM chat_messages WHERE id = ?").get(editorMsgId) as { deleted_at: string | null };
+    expect(stillAlive.deleted_at).toBeNull();
+    failSpy.mockRestore();
 
-    // Storage responde sin error pero no borró el adjunto (p. ej. lo filtró la política): tampoco se retira.
-    removeFails = false; bucketFiles.clear();
-    expect((await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID }))).status).toBe(503);
-    expect(commandSpy).not.toHaveBeenCalled();
+    // 2. Otro miembro (OWNER_ID no es autor) → 404 y no borra nada de Storage
+    actAs(OWNER_ID);
+    const delSpy = vi.spyOn(storage, "deleteMany");
+    expect((await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId }))).status).toBe(404);
+    expect(delSpy).not.toHaveBeenCalled();
+    delSpy.mockRestore();
 
-    // Quien no puede retirar el mensaje (otra persona, viewer, conversación archivada): SQL 42501, 404,
-    // ningún archivo borrado y sin comando.
-    purgeDenied = true;
-    const callsBefore = calls.length;
-    expect((await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID }))).status).toBe(404);
-    expect(calls.slice(callsBefore).some((call) => call.startsWith("remove:"))).toBe(false);
-    expect(commandSpy).not.toHaveBeenCalled();
+    // 3. Mensaje con solo una reserva sin confirmar (optionalPaths, sin requiredFinalPaths) → 200
+    actAs(EDITOR_ID);
+    await POST(jsonRequest({
+      op: "reserve",
+      workspaceId: WS_ID,
+      conversationId: generalConvId,
+      messageId: editorMsg2Id,
+      files: [{ fileName: "pendiente.png", mimeType: "image/png", byteSize: 16 }],
+    }));
+    const optionalRemove = await chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsg2Id }));
+    expect(optionalRemove.status).toBe(200);
+
+    // 4. Purga directa del primer mensaje funciona y borra de Storage
+    const purged = await purgeMessageAttachmentsFromStorage(WS_ID, generalConvId, editorMsgId);
+    expect(purged).toContain(finalPath);
+    expect(storage.has(finalPath)).toBe(false);
   });
 
-  it("reutiliza un único cliente de Storage al listar y firmar varios adjuntos en paralelo (issue 292)", async () => {
-    let clientCount = 0;
-    process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = WS_ID;
-    setSessionResolverForTests(() => ({ claims: { sub: WS_ID, role: "authenticated" }, email: "ana@test.local", displayName: null }));
-    setSupabaseServerClientFactoryForTests(() => {
-      clientCount += 1;
-      return {
-        storage: {
-          from: () => ({
-            createSignedUrl: async (p: string, s: number, opts?: { download?: string | boolean }) => ({
-              data: { signedUrl: `https://storage.test/${p}?exp=${s}${opts?.download ? `&download=${encodeURIComponent(String(opts.download))}` : ""}` },
-              error: null,
-            }),
-          }),
-        },
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      } as any;
-    });
-
-    seedStoredAttachment("55555555-5555-4555-8555-555555555551");
-    seedStoredAttachment("55555555-5555-4555-8555-555555555552");
-    seedStoredAttachment("55555555-5555-4555-8555-555555555553");
-
-    const res = await GET(new Request(`http://localhost:3100/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${CONV_ID}&messageId=${MSG_ID}`));
-    expect(res.status).toBe(200);
-    const body = (await res.json()) as { attachments: Array<{ id: string; url: string; downloadUrl: string }> };
-    expect(body.attachments).toHaveLength(3);
-    // La sesión se verifica con Better Auth; se crea 1 único cliente compartido de Storage para firmar los 3 adjuntos en paralelo.
-    expect(clientCount).toBe(1);
-  });
-});
-
-describe("No bloqueantes de las revisiones del PR 230 (issue 260)", () => {
-  const removeRequest = () => chatPOST(chatRequest({ kind: "remove", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID }));
-
-  afterEach(resetAttachmentTestState);
-
-  it("con rutas required:false y remove sin objetos borrados, invoca remove y el mensaje sí se retira (200)", async () => {
-    installStorageStub();
-    seedStoredAttachment();
-    quarantineOnly = true; // Solo queda huérfana la cuarentena y Storage no devuelve borrados.
-    const response = await removeRequest();
-    expect(response.status).toBe(200);
-    expect(calls[0]).toMatch(/^remove:.*\/quarantine\//);
-    expect(calls[1]).toBe("command");
-    expect(commandSpy).toHaveBeenCalledTimes(1);
-  });
-
-  async function reservePng(): Promise<{ id: string; quarantinePath: string }> {
+  it("si falla el borrado de cuarentena tras commit conserva el adjunto (200) y registra console.error (issue 260)", async () => {
+    actAs(EDITOR_ID);
     const png = makePng(8, 8);
-    const reserve = await POST(jsonRequest({ op: "reserve", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, files: [{ fileName: "foto.png", mimeType: "image/png", byteSize: png.byteLength }] }));
-    const { reservations } = await reserve.json() as { reservations: Array<{ id: string; quarantinePath: string }> };
-    bucketFiles.set(reservations[0]!.quarantinePath, png);
-    return reservations[0]!;
-  }
+    const r = await POST(jsonRequest({
+      op: "reserve", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId,
+      files: [{ fileName: "foto.png", mimeType: "image/png", byteSize: png.byteLength }],
+    }));
+    const { reservations } = (await r.json()) as { reservations: Array<{ id: string; quarantinePath: string; signedUrl: string }> };
+    await PUT(new Request(`${ORIGIN}${reservations[0]!.signedUrl}`, { method: "PUT", headers: { origin: ORIGIN, "content-type": "image/png" }, body: png }));
 
-  it("si Storage devuelve error al borrar la cuarentena tras registrar, conserva el adjunto y registra el error", async () => {
-    installStorageStub();
-    const reservation = await reservePng();
-    removeFails = true;
     const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const delSpy = vi.spyOn(storage, "deleteMany").mockResolvedValueOnce({ deleted: [], failed: [reservations[0]!.quarantinePath] });
     try {
-      const commit = await POST(jsonRequest({ op: "commit", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, reservationIds: [reservation.id] }));
+      const commit = await POST(jsonRequest({
+        op: "commit", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId, reservationIds: [reservations[0]!.id],
+      }));
       expect(commit.status).toBe(200);
-      const body = await commit.json() as { attachments: Array<{ fileName: string }> };
-      expect(body.attachments[0]).toMatchObject({ fileName: "foto.png" });
-      expect(errorSpy).toHaveBeenCalledWith("[chat-attachments] no se pudo borrar la cuarentena tras registrar",
-        expect.objectContaining({ message: "Storage caído", paths: 1 }));
+      expect(errorSpy).toHaveBeenCalledWith("[chat-attachments] cuarentena no borrada por completo tras registrar", { pending: 1, paths: 1 });
     } finally {
+      delSpy.mockRestore();
       errorSpy.mockRestore();
     }
   });
 
-  it("si Storage devuelve data vacío sin error (filtrado por RLS) o rechaza la promesa al borrar cuarentena, registra el aviso", async () => {
-    installStorageStub();
-    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-    try {
-      const first = await reservePng();
-      removeSilentlyEmpty = true;
-      const silentCommit = await POST(jsonRequest({ op: "commit", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, reservationIds: [first.id] }));
-      expect(silentCommit.status).toBe(200);
-      expect(errorSpy).toHaveBeenCalledWith("[chat-attachments] cuarentena no borrada por completo tras registrar",
-        { pending: 1, paths: 1 });
+  it("GET por lote (messageIds) agrupa adjuntos de varios mensajes, rechaza >50 o UUIDs inválidos (400) y niega ajenos (404)", async () => {
+    actAs(EDITOR_ID);
+    await uploadAndCommit({ msgId: editorMsgId, fileName: "foto.png", mimeType: "image/png", bytes: makePng() });
+    await uploadAndCommit({ msgId: editorMsg2Id, fileName: "plan d'action.pdf", mimeType: "application/pdf", bytes: makePdf() });
 
-      errorSpy.mockClear();
-      removeSilentlyEmpty = false;
-      const second = await reservePng();
-      removeRejects = true;
-      const rejectedCommit = await POST(jsonRequest({ op: "commit", workspaceId: WS_ID, conversationId: CONV_ID, messageId: MSG_ID, reservationIds: [second.id] }));
-      expect(rejectedCommit.status).toBe(200);
-      expect(errorSpy).toHaveBeenCalledWith("[chat-attachments] no se pudo borrar la cuarentena tras registrar",
-        { name: "Error", paths: 1 });
-    } finally {
-      errorSpy.mockRestore();
-    }
-  });
-});
+    const batchGet = (messageIds: string) => new Request(
+      `${ORIGIN}/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${generalConvId}&messageIds=${messageIds}`,
+    );
 
-describe("Adjuntos por lote para pintar el historial (issue 259)", () => {
-  const MSG_ID_2 = "77777777-7777-4777-8777-777777777777";
-  const batchGet = (messageIds: string) => new Request(
-    `http://localhost:3100/api/chat/attachments?workspaceId=${WS_ID}&conversationId=${CONV_ID}&messageIds=${messageIds}`,
-  );
+    const res = await GET(batchGet(`${editorMsgId},${editorMsg2Id}`));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { attachmentsByMessage: Record<string, Array<{ fileName: string; mimeType: string; url: string; downloadUrl: string }>> };
+    expect(Object.keys(body.attachmentsByMessage).sort()).toEqual([editorMsgId, editorMsg2Id].sort());
+    expect(body.attachmentsByMessage[editorMsgId]![0]).toMatchObject({ fileName: "foto.png", mimeType: "image/png" });
+    expect(body.attachmentsByMessage[editorMsg2Id]![0]).toMatchObject({ fileName: "plan d'action.pdf", mimeType: "application/pdf" });
 
-  afterEach(resetAttachmentTestState);
-
-  it("GET con messageIds devuelve en una sola respuesta los adjuntos firmados agrupados por mensaje", async () => {
-    installStorageStub();
-    const firstPath = seedStoredAttachment();
-    const secondPath = `${WS_ID}/${CONV_ID}/${MSG_ID_2}`;
-    storedRows.push({ id: MSG_ID_2, message_id: MSG_ID_2, object_path: secondPath, file_name: "plan d'action.pdf", mime_type: "application/pdf", byte_size: 4096, width: null, height: null });
-    bucketFiles.set(secondPath, new Uint8Array([1]));
-
-    const response = await GET(batchGet(`${MSG_ID},${MSG_ID_2}`));
-    expect(response.status).toBe(200);
-    const body = await response.json() as { attachmentsByMessage: Record<string, Array<{ fileName: string; url: string; downloadUrl: string }>> };
-    expect(Object.keys(body.attachmentsByMessage).sort()).toEqual([MSG_ID, MSG_ID_2].sort());
-    expect(body.attachmentsByMessage[MSG_ID]![0]).toMatchObject({
-      fileName: "foto.png",
-      url: `https://storage.test/${firstPath}?exp=3600`,
-      downloadUrl: expect.stringContaining("download=foto.png"),
-    });
-    expect(body.attachmentsByMessage[MSG_ID_2]![0]).toMatchObject({ fileName: "plan d'action.pdf", mimeType: "application/pdf" });
-  });
-
-  it("rechaza lotes con ids inválidos (incluidos mixtos) o con más de 50 mensajes", async () => {
-    installStorageStub();
     expect((await GET(batchGet("no-es-uuid"))).status).toBe(400);
-    expect((await GET(batchGet(`${MSG_ID},no-es-uuid`))).status).toBe(400);
+    expect((await GET(batchGet(`${editorMsgId},no-es-uuid`))).status).toBe(400);
     const many = Array.from({ length: 51 }, (_, i) => `33333333-3333-4333-8333-${String(i).padStart(12, "0")}`).join(",");
     expect((await GET(batchGet(many))).status).toBe(400);
+
+    actAs(OUTSIDER_ID);
+    expect((await GET(batchGet(editorMsgId))).status).toBe(404);
   });
 
-  it("niega con 404 si la sesión no accede a la conversación y omite objetos ya purgados sin romper el lote", async () => {
-    installStorageStub();
-    seedStoredAttachment();
-    const missingPath = `${WS_ID}/${CONV_ID}/${MSG_ID_2}`;
-    storedRows.push({ id: MSG_ID_2, message_id: MSG_ID_2, object_path: missingPath, file_name: "retirado.pdf", mime_type: "application/pdf", byte_size: 2048, width: null, height: null });
-    // missingPath no está en bucketFiles: se omite sin tumbar los adjuntos del primer mensaje.
-    const partial = await GET(batchGet(`${MSG_ID},${MSG_ID_2}`));
-    expect(partial.status).toBe(200);
-    const body = await partial.json() as { attachmentsByMessage: Record<string, Array<{ fileName: string }>> };
-    expect(body.attachmentsByMessage[MSG_ID]?.[0]?.fileName).toBe("foto.png");
-    expect(body.attachmentsByMessage[MSG_ID_2]).toBeUndefined();
+  it("revocar escritura tras reservar (canal archivado, par DM a viewer o autor a viewer) hace fallar PUT y commit con 404 sin tocar StoragePort", async () => {
+    const png = makePng(8, 8);
 
-    conversationDenied = true;
-    expect((await GET(batchGet(MSG_ID))).status).toBe(404);
+    // Crear un canal archivable y un mensaje del editor en él
+    actAs(OWNER_ID);
+    const chRes = await chatPOST(chatRequest({ kind: "createChannel", workspaceId: WS_ID, slug: "temporal" }));
+    expect(chRes.status).toBe(200);
+    const archConvId = ((await chRes.json()) as { conversationId: string }).conversationId;
+
+    actAs(EDITOR_ID);
+    const archMsgRes = await chatPOST(chatRequest({
+      kind: "send", workspaceId: WS_ID, conversationId: archConvId, retryKey: crypto.randomUUID(), body: "Antes de archivar",
+    }));
+    const archMsgId = ((await archMsgRes.json()) as { message: { id: string } }).message.id;
+
+    const reserveOne = async (convId: string, msgId: string) => {
+      const res = await POST(jsonRequest({
+        op: "reserve",
+        workspaceId: WS_ID,
+        conversationId: convId,
+        messageId: msgId,
+        files: [{ fileName: "foto.png", mimeType: "image/png", byteSize: png.byteLength }],
+      }));
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { reservations: Array<{ id: string; quarantinePath: string; signedUrl: string }> };
+      return body.reservations[0]!;
+    };
+
+    const archResv = await reserveOne(archConvId, archMsgId);
+    const dmResv = await reserveOne(dmConvId, dmMsgId);
+    const genResv = await reserveOne(generalConvId, editorMsgId);
+
+    const assertPutAndCommitBlocked = async (convId: string, msgId: string, resv: { id: string; quarantinePath: string; signedUrl: string }) => {
+      const finalPath = chatAttachmentObjectPath(WS_ID, convId, resv.id);
+      const putSpy = vi.spyOn(storage, "put");
+      const getSpy = vi.spyOn(storage, "get");
+      try {
+        const putRes = await PUT(new Request(`${ORIGIN}${resv.signedUrl}`, {
+          method: "PUT",
+          headers: { origin: ORIGIN, "content-type": "image/png", "content-length": String(png.byteLength) },
+          body: new Uint8Array(png),
+        }));
+        expect(putRes.status).toBe(404);
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(storage.has(resv.quarantinePath)).toBe(false);
+
+        // Incluso si el archivo ya hubiera llegado a cuarentena antes de la revocación, commit responde 404 sin descargar ni escribir en ruta final
+        await storage.put(resv.quarantinePath, png, { contentType: "image/png" });
+        putSpy.mockClear();
+        getSpy.mockClear();
+
+        const commitRes = await POST(jsonRequest({
+          op: "commit",
+          workspaceId: WS_ID,
+          conversationId: convId,
+          messageId: msgId,
+          reservationIds: [resv.id],
+        }));
+        expect(commitRes.status).toBe(404);
+        expect(getSpy).not.toHaveBeenCalled();
+        expect(putSpy).not.toHaveBeenCalled();
+        expect(storage.has(finalPath)).toBe(false);
+      } finally {
+        putSpy.mockRestore();
+        getSpy.mockRestore();
+      }
+    };
+
+    // 1) Canal archivado
+    actAs(OWNER_ID);
+    expect((await chatPOST(chatRequest({ kind: "archiveChannel", workspaceId: WS_ID, conversationId: archConvId }))).status).toBe(200);
+    actAs(EDITOR_ID);
+    await assertPutAndCommitBlocked(archConvId, archMsgId, archResv);
+
+    // 2) Par del DM degradado a viewer
+    d1.sqlite.prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").run(WS_ID, PEER_ID);
+    await assertPutAndCommitBlocked(dmConvId, dmMsgId, dmResv);
+
+    // 3) Autor degradado a viewer
+    d1.sqlite.prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").run(WS_ID, EDITOR_ID);
+    await assertPutAndCommitBlocked(generalConvId, editorMsgId, genResv);
+  });
+
+  it("sanea nombres degenerados, controles C1 y sustitutos Unicode rotos en sanitizeAttachmentFileName y en todo el flujo reserve → PUT → commit → GET (200 OK)", async () => {
+    expect(sanitizeAttachmentFileName(".")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("..")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("foo/..")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("foo/.")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("  ..  ")).toBe("adjunto");
+    expect(sanitizeAttachmentFileName(`.${" ".repeat(119)}x`)).toBe("adjunto");
+    expect(sanitizeAttachmentFileName("nombre\u0085.png")).toBe("nombre_.png");
+    expect(sanitizeAttachmentFileName("ctrl\u0080\u009f.png")).toBe("ctrl__.png");
+    expect(sanitizeAttachmentFileName("malo\uD800.png")).toBe("malo\uFFFD.png");
+    expect(sanitizeAttachmentFileName(`${"a".repeat(119)}😀`)).toBe(`${"a".repeat(119)}\uFFFD`);
+
+    actAs(EDITOR_ID);
+    const png = makePng(8, 8);
+    const trickyCases: Array<{ raw: string; expected: string }> = [
+      { raw: ".", expected: "adjunto" },
+      { raw: "..", expected: "adjunto" },
+      { raw: "foo/..", expected: "adjunto" },
+      { raw: "nombre\u0085.png", expected: "nombre_.png" },
+      { raw: "malo\uD800.png", expected: "malo\uFFFD.png" },
+    ];
+
+    for (const { raw, expected } of trickyCases) {
+      const { attachment } = await uploadAndCommit({
+        msgId: editorMsgId,
+        fileName: raw,
+        mimeType: "image/png",
+        bytes: png,
+      });
+      expect(attachment.fileName).toBe(expected);
+
+      const inlineRes = await GET(new Request(`${ORIGIN}${attachment.url}`));
+      expect(inlineRes.status).toBe(200);
+      expect(inlineRes.headers.get("content-disposition")).toMatch(/^inline; filename="[^"]+"; filename\*=UTF-8''/);
+
+      const dlRes = await GET(new Request(`${ORIGIN}${attachment.downloadUrl}`));
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.headers.get("content-disposition")).toMatch(/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
+    }
+
+    // Defensa en profundidad en GET: incluso ante filas legadas o corruptas en D1, nunca responde 500
+    const { attachment: legacyAtt } = await uploadAndCommit({
+      msgId: editorMsg2Id,
+      fileName: "normal.png",
+      mimeType: "image/png",
+      bytes: png,
+    });
+    for (const dirtyName of [".", "..", "nombre\u0085.png", "malo\uD800.png"]) {
+      d1.sqlite.prepare("UPDATE chat_attachments SET file_name = ? WHERE id = ?").run(dirtyName, legacyAtt.id);
+      const res = await GET(new Request(`${ORIGIN}${legacyAtt.downloadUrl}`));
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
+    }
   });
 });

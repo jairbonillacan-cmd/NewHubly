@@ -1,22 +1,42 @@
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
 import {
   acceptWorkspaceInvitationAction, changeNoteVisibilityAction, changeTodoVisibilityAction, changeWorkspaceMemberRoleAction,
   createAgencyWorkspaceAction, createNoteAction, createTodoAction, exportWorkspaceAction, inviteWorkspaceMemberAction, listNotesAction,
   loadWorkspaceDashboardAction, removeOrLeaveWorkspaceMemberAction, revokeWorkspaceInvitationAction, saveNoteAction, selectActiveWorkspaceAction,
 } from "../src/actions";
-import { ensureAuthenticatedWorkspace, issueWorkspaceInvitation, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setSessionResolverForTests } from "../src/server/composition";
-import { seedAuthUserForTests } from "../src/server/composition/testing";
+import {
+  createInMemoryStorageAdapterForTests, ensureAuthenticatedWorkspace, issueWorkspaceInvitation, resolveActiveWorkspaceCookie,
+  setActiveWorkspaceCookieForTests, setD1DatabaseForTests, setSessionResolverForTests, setStoragePortForTests,
+} from "../src/server/composition";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
-describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visibilidad (#63)", { timeout: 30000 }, () => {
+describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visibilidad sobre D1 (#63, ADR 0015)", { timeout: 30000 }, () => {
   const runId = Math.random().toString(36).slice(2, 10);
   const owner = { id: crypto.randomUUID(), email: `owner-${runId}@hubly.local` }, admin = { id: crypto.randomUUID(), email: `admin-${runId}@hubly.local` };
   const editor = { id: crypto.randomUUID(), email: `editor-${runId}@hubly.local` }, viewer = { id: crypto.randomUUID(), email: `viewer-${runId}@hubly.local` }, outsider = { id: crypto.randomUUID(), email: `outsider-${runId}@hubly.local` };
   const actAs = (user: { id: string; email: string } | null) =>
-    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, displayName: null }) : () => null);
+    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, emailVerified: true, displayName: null }) : () => null);
 
-  beforeAll(async () => { for (const u of [owner, admin, editor, viewer, outsider]) await seedAuthUserForTests(u.id, u.email, true); });
+  let d1: TestD1Handle;
+
+  beforeAll(() => {
+    d1 = createTestD1Database();
+    setD1DatabaseForTests(d1.binding);
+    setStoragePortForTests(createInMemoryStorageAdapterForTests());
+    for (const u of [owner, admin, editor, viewer, outsider]) {
+      seedTestUser(d1, { id: u.id, email: u.email, emailVerified: true });
+    }
+  });
+
   afterEach(() => { setSessionResolverForTests(null); });
+
+  afterAll(() => {
+    setSessionResolverForTests(null);
+    setStoragePortForTests(null);
+    setD1DatabaseForTests(null);
+    d1.close();
+  });
 
   it("1. Crea agencia, selecciona espacio activo con cookie httpOnly hubly_ws y cae a personal si la cookie no es miembro", async () => {
     actAs(owner);
@@ -89,7 +109,7 @@ describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visib
     await expect(createNoteAction({ title: "Intento", visibility: "workspace" }, agency.id)).rejects.toThrow();
     const viewerPriv = await createNoteAction({ title: "Apunte Viewer", visibility: "private" }, agency.id);
     await expect(changeNoteVisibilityAction({ noteId: viewerPriv.id, visibility: "workspace" }, agency.id)).rejects.toThrow();
-    // La exportación solo incluye lo creado por quien exporta, aunque RLS le deje leer lo compartido por otros (ADR 0007).
+    // La exportación solo incluye lo creado por quien exporta, aunque pueda leer lo compartido por otros (ADR 0007).
     const viewerExport = await exportWorkspaceAction(agency.id);
     expect(viewerExport.data.notes.map((n) => n.id)).toEqual([viewerPriv.id]);
     expect(viewerExport.markdownContent).not.toContain("Pauta Mensual");

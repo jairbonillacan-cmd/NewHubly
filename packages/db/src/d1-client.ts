@@ -5,7 +5,7 @@ import { d1Schema, type D1Schema } from "./schema-d1";
 
 /**
  * Cliente D1 crudo encapsulado en packages/db (ADR 0015).
- * Jamás se exporta desde `@hubly/db` ni `@hubly/db/internal`; `dependency-cruiser` (`d1-client-cerrado`)
+ * Jamás se exporta fuera de `@hubly/db`; `dependency-cruiser` (`d1-client-cerrado`)
  * limita su importación exclusivamente a `tenant-db.ts` y pruebas de `packages/db`.
  */
 export type HublyD1Database = DrizzleD1Database<D1Schema> & { $client: D1Database };

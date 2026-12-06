@@ -7,7 +7,6 @@ import {
   D1WorkspaceRepository, TenantAccessError, TenantDb,
 } from "../src/index";
 import * as dbPublic from "../src/index";
-import * as dbInternal from "../src/internal";
 
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as unknown as TestEnv;
@@ -57,9 +56,7 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     expect(Object.getOwnPropertySymbols(t)).toEqual([]);
     expect(Reflect.ownKeys(t)).toEqual([]);
     expect("getTenantExecutor" in dbPublic).toBe(false);
-    expect("getTenantExecutor" in dbInternal).toBe(false);
     expect("createRawD1Database" in dbPublic).toBe(false);
-    expect("createRawD1Database" in dbInternal).toBe(false);
 
     // Subclase maliciosa intentando suplantar resolveScope y userId no puede elevar privilegios
     class ForgedTenantDb extends TenantDb {
@@ -230,12 +227,35 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     await expect(prefsAdmin.get(U_OWNER)).rejects.toThrow(TenantAccessError);
     await expect(prefsAdmin.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 70, layoutMode: "free", visiblePanels: ["today"], theme: "light" })).rejects.toThrow(TenantAccessError);
 
-    // Presencia: visible para compañero activo, pero ya no tras remoción ni para un tercero
+    // Presencia y avatares: visible para compañero activo de agencia, pero ya no tras remoción ni para un tercero
     const presOwner = new D1UserPresenceRepository(tenantOf(U_OWNER));
+    const presAdmin = new D1UserPresenceRepository(tenantOf(U_ADMIN));
+    const presEditor = new D1UserPresenceRepository(tenantOf(U_EDITOR));
+    const presOutsider = new D1UserPresenceRepository(tenantOf(U_OUTSIDER));
     await presOwner.upsert("dnd");
     expect(await presOwner.get(U_OWNER)).toBe("dnd");
-    expect(await new D1UserPresenceRepository(tenantOf(U_ADMIN)).get(U_OWNER)).toBe("dnd");
-    expect(await new D1UserPresenceRepository(tenantOf(U_EDITOR)).get(U_OWNER)).toBeNull();
-    expect(await new D1UserPresenceRepository(tenantOf(U_OUTSIDER)).get(U_OWNER)).toBeNull();
+    expect(await presAdmin.get(U_OWNER)).toBe("dnd");
+    expect(await presEditor.get(U_OWNER)).toBeNull();
+    expect(await presOutsider.get(U_OWNER)).toBeNull();
+
+    const avatarTs = "2026-12-06T01:23:45.000Z";
+    await presOwner.setAvatarUpdatedAt(avatarTs);
+    expect(await presOwner.sharesAgencyWith(U_OWNER)).toBe(true);
+    expect(await presAdmin.sharesAgencyWith(U_OWNER)).toBe(true);
+    expect(await presEditor.sharesAgencyWith(U_OWNER)).toBe(false);
+    expect(await presOutsider.sharesAgencyWith(U_OWNER)).toBe(false);
+    expect(await presOwner.getAvatarUpdatedAt(U_OWNER)).toBe(avatarTs);
+    expect(await presAdmin.getAvatarUpdatedAt(U_OWNER)).toBe(avatarTs);
+    expect(await presEditor.getAvatarUpdatedAt(U_OWNER)).toBeNull();
+    expect(await presOutsider.getAvatarUpdatedAt(U_OWNER)).toBeNull();
+
+    const adminBatch = await presAdmin.getAuthorizedAvatarMeta([U_OWNER, U_OUTSIDER]);
+    expect(adminBatch.get(U_OWNER)).toEqual({ hasAvatar: true, avatarUpdatedAt: avatarTs });
+    expect(adminBatch.has(U_OUTSIDER)).toBe(false);
+
+    await presOwner.setAvatarUpdatedAt(null);
+    expect(await presOwner.getAvatarUpdatedAt(U_OWNER)).toBeNull();
+    const clearedBatch = await presOwner.getAuthorizedAvatarMeta([U_OWNER]);
+    expect(clearedBatch.get(U_OWNER)).toEqual({ hasAvatar: false, avatarUpdatedAt: null });
   });
 });

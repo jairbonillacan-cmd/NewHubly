@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
-import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
+import { acceptWorkspaceInvitationAction, changeNoteVisibilityAction, createNoteAction, createTodoAction, exportWorkspaceAction, listNotesAction, saveNoteAction, toggleTodoAction } from "../src/actions";
 import { signInWithMagicLinkAction, signInWithPasswordAction, signOutAction, signUpWithPasswordAction } from "../src/actions/auth";
 import { LoginScreen } from "../src/app/(public)/login/page";
 import { GET as authGet, POST as authPost } from "../src/app/api/auth/[...all]/route";
@@ -18,6 +18,7 @@ import {
   createBetterAuthInstance,
   createHttpOnlyCookieMethods,
   createInMemoryEmailAdapterForTests,
+  createInMemoryStorageAdapterForTests,
   enforceHttpOnlyCookieOptions,
   getBetterAuth,
   getVerifiedServerClaims,
@@ -27,7 +28,7 @@ import {
   resolveBetterAuthSecret,
   resolveEmailPort,
   resolveSiteUrl,
-  resolveSupabaseConfig,
+  resolveStorageRuntime,
   SessionExpiredError,
   setActiveWorkspaceCookieForTests,
   setBetterAuthForTests,
@@ -35,10 +36,9 @@ import {
   setD1DatabaseForTests,
   setEmailPortForTests,
   setSessionResolverForTests,
-  setSupabaseServerClientFactoryForTests,
-  setWorkspaceDbForTests,
+  setStoragePortForTests,
 } from "../src/server/composition";
-import { createTestD1Database, type TestD1Handle } from "./helpers/test-d1";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 type LoginNode = React.ReactElement<Record<string, unknown>>;
 
@@ -101,8 +101,7 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     setEmailPortForTests(null);
     setCloudflareEnvForTests(null);
     setD1DatabaseForTests(null);
-    setSupabaseServerClientFactoryForTests(null);
-    setWorkspaceDbForTests(undefined);
+    setStoragePortForTests(null);
     d1?.close();
     d1 = null;
   });
@@ -118,7 +117,6 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     expect(() => resolveBetterAuthSecret({ NODE_ENV: "production", BETTER_AUTH_SECRET: "corto" })).toThrow("al menos 32 caracteres");
     expect(resolveBetterAuthSecret({ NODE_ENV: "test" }).length).toBeGreaterThanOrEqual(32);
 
-    expect(() => resolveSupabaseConfig({ NODE_ENV: "production" })).toThrow("Configuración de Supabase incompleta");
     expect(() => resolveSiteUrl({ NODE_ENV: "production" })).toThrow("URL del sitio no configurada");
     expect(resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://hubly.mx/" })).toBe("https://hubly.mx");
     expect(() => resolveSiteUrl({ NODE_ENV: "test", SITE_URL: "https://*.hubly.mx" })).toThrow("URL del sitio inválida");
@@ -136,8 +134,8 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
       expect(() => setD1DatabaseForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => setEmailPortForTests(null)).toThrow("Solo permitido en entorno de pruebas");
       expect(() => createInMemoryEmailAdapterForTests()).toThrow("Solo permitido en entorno de pruebas");
-      expect(() => setSupabaseServerClientFactoryForTests(null)).toThrow("Solo permitido en entorno de pruebas");
-      expect(() => setWorkspaceDbForTests(undefined)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => setStoragePortForTests(null)).toThrow("Solo permitido en entorno de pruebas");
+      expect(() => createInMemoryStorageAdapterForTests()).toThrow("Solo permitido en entorno de pruebas");
     } finally {
       vi.unstubAllEnvs();
     }
@@ -234,10 +232,12 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     expect(instC).not.toBe(instB);
   });
 
-  it("resolveEmailPort falla cerrado en producción ante memoria o credenciales faltantes", async () => {
+  it("resolveEmailPort y resolveStorageRuntime fallan cerrado en producción ante memoria o bindings faltantes", async () => {
     await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "memory" })).rejects.toThrow("solo está permitido en desarrollo o pruebas");
     await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "resend" })).rejects.toThrow("Falta resendApiKey");
     await expect(resolveEmailPort({ NODE_ENV: "production", EMAIL_PROVIDER: "cloudflare" })).rejects.toThrow("Falta cloudflareBinding");
+    await expect(resolveStorageRuntime({ NODE_ENV: "production" })).rejects.toThrow("Binding de Cloudflare R2 (MEDIA_BUCKET) no disponible");
+    await expect(resolveStorageRuntime({})).rejects.toThrow("Binding de Cloudflare R2 (MEDIA_BUCKET) no disponible");
   });
 
   it("getVerifiedServerClaims y getVerifiedServerSession validan la sesión real en Better Auth y rechazan cookies ausentes, manipuladas o revocadas", async () => {
@@ -274,55 +274,48 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     await expect(listNotesAction()).rejects.toEqual(expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;[a-z]+;\/login;/) }));
     await expect(createTodoAction({ title: "Intento sin sesión" })).rejects.toEqual(expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;[a-z]+;\/login;/) }));
 
-    const members = [{ workspaceId: "ws-user-a", userId: "user-a", role: "owner" }];
-    const todosB = [{ id: "todo-b", workspaceId: "ws-user-b", createdBy: "user-b", title: "Secreto B", detail: "", dueDate: "2026-11-04", priority: "high", isDone: false, doneAt: null, createdAt: new Date(), updatedAt: new Date() }];
-    const nameOf = (t: unknown) => (t as { [k: symbol]: string })?.[Symbol.for("drizzle:Name")];
-    const tx = {
-      execute: vi.fn().mockResolvedValue([]),
-      select: vi.fn().mockImplementation(() => ({
-        from: (table: unknown) => ({
-          where: (cond?: unknown) => {
-            const n = nameOf(table);
-            if (n === "notes") {
-              const seen = new Set<unknown>();
-              const stack: unknown[] = [cond];
-              while (stack.length > 0) {
-                const cur = stack.pop();
-                if (typeof cur === "string") noteWhereParams.push(cur);
-                else if (cur && typeof cur === "object" && !seen.has(cur)) {
-                  seen.add(cur);
-                  stack.push(...Object.values(cur as Record<string, unknown>));
-                }
-              }
-            }
-            const rows = n === "workspace_members" ? members : [];
-            return { limit: async (c: number) => rows.slice(0, c), orderBy: async () => rows };
-          },
-        }),
-      })),
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
+    d1 = createTestD1Database();
+    setD1DatabaseForTests(d1.binding);
+    const userA = crypto.randomUUID();
+    const userB = crypto.randomUUID();
+    seedTestUser(d1, { id: userA, email: "a@agencia.es" });
+    seedTestUser(d1, { id: userB, email: "b@agencia.es" });
+
+    // Usuario B crea su espacio y un pendiente privado
     setSessionResolverForTests(() => ({
-      claims: { sub: "user-a", role: "authenticated" },
+      claims: { sub: userB, role: "authenticated" },
+      email: "b@agencia.es",
+      emailVerified: true,
+      displayName: null,
+    }));
+    const todoB = await createTodoAction({ title: "Secreto B", priority: "high", dueDate: "2026-11-04" });
+    const wsUserB = todoB.workspaceId;
+
+    // Usuario A intenta acceder a wsUserB, inyectar saltos de línea y buscar con comodines LIKE
+    setSessionResolverForTests(() => ({
+      claims: { sub: userA, role: "authenticated" },
       email: "a@agencia.es",
+      emailVerified: true,
       displayName: null,
     }));
 
-    members.length = 0;
-    const noteWhereParams: string[] = [];
-    await expect(listNotesAction(undefined, "ws-user-b")).rejects.toThrow("No autorizado en el espacio de trabajo: ws-user-b");
+    await expect(listNotesAction(undefined, wsUserB)).rejects.toThrow(`No autorizado en el espacio de trabajo: ${wsUserB}`);
     await expect(listNotesAction(undefined, "ws-1\nINJECTED")).rejects.toThrow(/Identificador inválido/);
-    await expect(exportWorkspaceAction("ws-user-b")).rejects.toThrow("No autorizado en el espacio de trabajo: ws-user-b");
-    members.push({ workspaceId: "ws-user-a", userId: "user-a", role: "owner" });
-    await listNotesAction({ query: "100%_test" }, "ws-user-a");
-    expect(noteWhereParams).toContain("%100\\%\\_test%");
-    await expect(saveNoteAction({ id: "nota-1\nINJECTED", expectedVersion: 1 }, "ws-user-a")).rejects.toThrow(/ID/);
-    await expect(changeNoteVisibilityAction({ noteId: "nota-1\nINJECTED", visibility: "private" }, "ws-user-a")).rejects.toThrow(/Identificador inválido/);
+    await expect(exportWorkspaceAction(wsUserB)).rejects.toThrow(`No autorizado en el espacio de trabajo: ${wsUserB}`);
+
+    const literalNote = await createNoteAction({ title: "Reporte 100%_test", content: "exacto" });
+    await createNoteAction({ title: "Reporte 1000Xtest", content: "señuelo" });
+    const wsUserA = literalNote.workspaceId;
+    const matched = await listNotesAction({ query: "100%_test" }, wsUserA);
+    expect(matched.map((n) => n.id)).toEqual([literalNote.id]);
+
+    await expect(saveNoteAction({ id: "nota-1\nINJECTED", expectedVersion: 1 }, wsUserA)).rejects.toThrow(/ID/);
+    await expect(changeNoteVisibilityAction({ noteId: "nota-1\nINJECTED", visibility: "private" }, wsUserA)).rejects.toThrow(/Identificador inválido/);
     expect(await acceptWorkspaceInvitationAction({ token: 123 as unknown as string })).toMatchObject({ ok: false, code: "INVALIDA" });
-    await expect(toggleTodoAction("todo-b", "ws-user-a")).rejects.toThrow();
-    await expect(toggleTodoAction("bad\nid", "ws-user-a")).rejects.toThrow(/Identificador inválido/);
-    expect(todosB[0]?.isDone).toBe(false);
+    await expect(toggleTodoAction(todoB.id, wsUserA)).rejects.toThrow();
+    await expect(toggleTodoAction("bad\nid", wsUserA)).rejects.toThrow(/Identificador inválido/);
+    const todoBRow = d1.sqlite.prepare("SELECT is_done FROM todos WHERE id = ?").get(todoB.id) as { is_done: number } | undefined;
+    expect(todoBRow?.is_done).toBe(0);
   });
 
   it("middleware omite sesión en rutas públicas y /api/auth, rechaza cookies falsas, redirige /hub -> /login y conserva cookies HttpOnly renovadas", async () => {
@@ -415,21 +408,6 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     setD1DatabaseForTests(d1.binding);
     setEmailPortForTests(emailAdapter);
 
-    const members: Array<{ workspaceId: string; userId: string; role: string }> = [];
-    let activeUserId = "";
-    const tx = {
-      execute: vi.fn().mockImplementation(async () => {
-        if (members.length === 0 && tx.execute.mock.calls.length >= 5) {
-          members.push({ workspaceId: "ws-primer-inicio", userId: activeUserId, role: "owner" });
-          return [{ id: "ws-primer-inicio" }];
-        }
-        return [];
-      }),
-      select: vi.fn().mockImplementation(() => ({ from: () => ({ where: () => ({ limit: async (c: number) => members.slice(0, c) }) }) })),
-    };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
-
     // Validación Zod + usuario inexistente (mensaje genérico)
     expect(await signInWithPasswordAction({ email: "no-es-correo", password: "password123" })).toEqual({ ok: false, message: "Correo electrónico inválido" });
     expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" })).toEqual({ ok: false, message: "No se pudo iniciar sesión" });
@@ -449,13 +427,16 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     const verifyRes = await authGet(new Request(extractFirstUrl(emailAdapter.sent[0]!.text)));
     expect(verifyRes.status).toBe(302);
     const verifiedSession = await getVerifiedServerSession(new Headers({ cookie: cookieHeaderFromSetCookies(verifyRes.headers) }));
-    activeUserId = verifiedSession.claims.sub;
+    const activeUserId = verifiedSession.claims.sub;
 
-    // Contraseña incorrecta → mensaje genérico; contraseña correcta → entra y crea espacio personal.
+    // Contraseña incorrecta → mensaje genérico; contraseña correcta → entra y crea espacio personal en D1.
     expect(await signInWithPasswordAction({ email: "ana@agencia.es", password: "incorrecta" }))
       .toEqual({ ok: false, message: "No se pudo iniciar sesión" });
     const signedIn = await signInWithPasswordAction({ email: "ana@agencia.es", password: "password123" });
-    expect(signedIn).toEqual({ ok: true, workspaceId: "ws-primer-inicio", userId: activeUserId });
+    expect(signedIn).toMatchObject({ ok: true, userId: activeUserId });
+    const signedInWorkspaceId = signedIn.ok ? signedIn.workspaceId : "";
+    const wsRow = d1.sqlite.prepare("SELECT name, kind FROM workspaces WHERE id = ?").get(signedInWorkspaceId) as { name: string; kind: string } | undefined;
+    expect(wsRow).toEqual({ name: "Agencia Ana", kind: "personal" });
 
     // Magic link responde siempre con mensaje genérico y envía correo con enlace a /api/auth/magic-link/verify.
     emailAdapter.clear();

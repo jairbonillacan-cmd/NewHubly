@@ -1,7 +1,9 @@
 import { ChatAccessError } from "@hubly/application";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionExpiredError, getVerifiedServerClaims, getVerifiedServerSession } from "../src/server/composition/auth";
 import { getChatService, isChatEnabled } from "../src/server/composition/chat";
+import { setD1DatabaseForTests } from "../src/server/composition/d1-runtime";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../src/server/composition/auth", async (original) => ({
@@ -9,25 +11,31 @@ vi.mock("../src/server/composition/auth", async (original) => ({
   getVerifiedServerSession: vi.fn(),
   getVerifiedServerClaims: vi.fn(),
 }));
-// Sustituto sin importar @hubly/db: las pruebas de web no pueden depender de infraestructura (ADR 0002).
-const { listUserWorkspaces } = vi.hoisted(() => ({ listUserWorkspaces: vi.fn() }));
-vi.mock("@hubly/db", () => ({
-  DrizzleWorkspaceRepository: vi.fn(function () { return { listUserWorkspaces }; }),
-  DrizzleChatRepository: vi.fn(function () { return {}; }),
-}));
 
 const agency = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const personal = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
-const session = { claims: { sub: "cccccccc-cccc-4ccc-8ccc-cccccccccccc" } } as Awaited<ReturnType<typeof getVerifiedServerSession>>;
+const userId = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+const session = { claims: { sub: userId, role: "authenticated" as const }, email: "editor@agencia.es", displayName: null };
 
-describe("Composición autenticada del chat", () => {
+describe("Composición autenticada del chat sobre D1 (ADR 0015)", () => {
+  let d1: TestD1Handle;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    d1 = createTestD1Database();
+    setD1DatabaseForTests(d1.binding);
+    seedTestUser(d1, { id: userId, email: "editor@agencia.es" });
+    const ts = new Date().toISOString();
+    d1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia', 'agencia', 'agency', ?, ?)").run(agency, ts, ts);
+    d1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Personal', 'personal', 'personal', ?, ?)").run(personal, ts, ts);
+    d1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)").run(agency, userId, ts);
+    d1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(personal, userId, ts);
     vi.stubEnv("HUBLY_CHAT_PILOT_WORKSPACE_IDS", `${agency.toUpperCase()}, ${personal}`);
-    listUserWorkspaces.mockResolvedValue([
-      { id: agency, name: "Agencia", slug: "agencia", kind: "agency", role: "editor" },
-      { id: personal, name: "Personal", slug: "personal", kind: "personal", role: "owner" },
-    ]);
+  });
+
+  afterEach(() => {
+    setD1DatabaseForTests(null);
+    d1.close();
   });
 
   it("normaliza mayúsculas y espacios de la lista de pilotos y del espacio", async () => {
@@ -39,22 +47,24 @@ describe("Composición autenticada del chat", () => {
       .rejects.toBeInstanceOf(ChatAccessError);
   });
 
-  it("exige sesión antes de consultar espacios", async () => {
+  it("exige sesión antes de consultar espacios en D1", async () => {
     vi.mocked(getVerifiedServerSession).mockRejectedValue(new SessionExpiredError());
+    const prepareSpy = vi.spyOn(d1.binding, "prepare");
     await expect(getChatService(agency)).rejects.toBeInstanceOf(SessionExpiredError);
-    expect(listUserWorkspaces).not.toHaveBeenCalled();
+    expect(prepareSpy).not.toHaveBeenCalled();
   });
 
   it("niega agencias fuera del piloto, espacios personales y espacios ajenos", async () => {
     vi.mocked(getVerifiedServerSession).mockResolvedValue(session);
+    const prepareSpy = vi.spyOn(d1.binding, "prepare");
     await expect(getChatService("dddddddd-dddd-4ddd-8ddd-dddddddddddd")).rejects.toBeInstanceOf(ChatAccessError);
-    expect(listUserWorkspaces).not.toHaveBeenCalled();
+    expect(prepareSpy).not.toHaveBeenCalled();
     await expect(getChatService(personal)).rejects.toBeInstanceOf(ChatAccessError);
-    listUserWorkspaces.mockResolvedValue([]);
+    d1.sqlite.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").run(agency, userId);
     await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
   });
 
-  it("las lecturas validan con getClaims y lo demás con getUser, y ambas exigen sesión (issue 312)", async () => {
+  it("las lecturas validan con getVerifiedServerClaims y lo demás con getVerifiedServerSession, y ambas exigen sesión (issue 312)", async () => {
     vi.mocked(getVerifiedServerClaims).mockResolvedValue({ claims: session.claims });
     await getChatService(agency, { readOnly: true });
     expect(getVerifiedServerClaims).toHaveBeenCalledTimes(1);
@@ -65,13 +75,13 @@ describe("Composición autenticada del chat", () => {
     expect(getVerifiedServerSession).toHaveBeenCalledTimes(1);
     expect(getVerifiedServerClaims).toHaveBeenCalledTimes(1);
 
-    listUserWorkspaces.mockClear();
+    const prepareSpy = vi.spyOn(d1.binding, "prepare");
     vi.mocked(getVerifiedServerClaims).mockRejectedValue(new SessionExpiredError());
     await expect(getChatService(agency, { readOnly: true })).rejects.toBeInstanceOf(SessionExpiredError);
-    expect(listUserWorkspaces).not.toHaveBeenCalled();
+    expect(prepareSpy).not.toHaveBeenCalled();
   });
 
-  it("compone el servicio con el rol que viene de la membresía", async () => {
+  it("compone el servicio con el rol que viene de la membresía real en D1", async () => {
     vi.mocked(getVerifiedServerSession).mockResolvedValue(session);
     const chat = await getChatService(agency);
     await expect(chat.command({ kind: "createChannel", workspaceId: agency, slug: "produccion" })).rejects.toBeInstanceOf(ChatAccessError);

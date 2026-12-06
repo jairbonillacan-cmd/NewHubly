@@ -11,37 +11,45 @@ import {
   TZ_REFRESH_STORAGE_KEY, type ActionErrorState, WorkspaceScreen, classifyTodoItemForView,
   executeProtectedAction, itemPermissions, settleOverdueBatch, shouldTriggerQuickCaptureShortcut, syncTimeZoneAndMaybeRefresh,
 } from "../src/components/WorkspaceScreen";
-import { createSystemClock, isValidIanaTimeZone, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setClockNowForTests, setSessionResolverForTests, setTimeZoneResolverForTests, setWorkspaceDbForTests } from "../src/server/composition";
+import { createSystemClock, isValidIanaTimeZone, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setClockNowForTests, setD1DatabaseForTests, setSessionResolverForTests, setStoragePortForTests, setTimeZoneResolverForTests } from "../src/server/composition";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores recuperables y HeroUI (#27 y #46)", () => {
+  let d1: TestD1Handle | null = null;
+
   afterEach(() => {
-    setBetterAuthForTests(null); setSessionResolverForTests(null); setWorkspaceDbForTests(undefined);
+    setBetterAuthForTests(null); setSessionResolverForTests(null); setD1DatabaseForTests(null); setStoragePortForTests(null);
     setTimeZoneResolverForTests(null); setClockNowForTests(null);
+    d1?.close();
+    d1 = null;
   });
 
-  const setupMockDb = (instant: Date) => {
-    const nameOf = (t: unknown) => (t as { [k: symbol]: string })?.[Symbol.for("drizzle:Name")];
+  const setupD1 = (instant: Date) => {
+    d1 = createTestD1Database();
+    const iso = instant.toISOString();
+    seedTestUser(d1, { id: "u-1", email: "ana@agencia.es" });
+    d1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES ('w-1', 'Mi Espacio', 'w-1', 'personal', ?, ?)").run(iso, iso);
+    d1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES ('w-1', 'u-1', 'owner', ?)").run(iso);
+    d1.sqlite.prepare(
+      "INSERT INTO notes (id, workspace_id, created_by, visibility, title, content, is_pinned, is_archived, version, created_at, updated_at) VALUES ('n-1', 'w-1', 'u-1', 'private', 'Estrategia Q4', 'Objetivos', 1, 0, 2, ?, ?)",
+    ).run(iso, iso);
+    d1.sqlite.prepare(
+      "INSERT INTO todos (id, workspace_id, created_by, note_id, visibility, title, detail, due_date, priority, is_done, done_at, created_at, updated_at) VALUES ('t-1', 'w-1', 'u-1', 'n-1', 'private', 'Revisar presupuesto', 'Hoy local', '2026-11-03', 'high', 0, NULL, ?, ?)",
+    ).run(iso, iso);
+
     const tableCounts = new Map<string, number>();
-    const tx = {
-      execute: vi.fn().mockResolvedValue([]),
-      select: vi.fn().mockImplementation(() => ({
-        from: (table: unknown) => ({
-          where: () => {
-            const n = nameOf(table);
-            if (n) tableCounts.set(n, (tableCounts.get(n) ?? 0) + 1);
-            const rows = n === "notes"
-              ? [{ id: "n-1", workspaceId: "w-1", createdBy: "u-1", title: "Estrategia Q4", content: "Objetivos", isPinned: true, isArchived: false, version: 2, createdAt: instant, updatedAt: instant }]
-              : n === "todos"
-                ? [{ id: "t-1", workspaceId: "w-1", createdBy: "u-1", noteId: "n-1", title: "Revisar presupuesto", detail: "Hoy local", dueDate: "2026-11-03", priority: "high", isDone: false, doneAt: null, createdAt: instant, updatedAt: instant }]
-                : [{ workspaceId: "w-1", userId: "u-1", role: "owner", createdAt: instant }];
-            return { limit: async (c: number) => rows.slice(0, c), orderBy: async () => rows };
-          },
-        }),
-      })),
+    const origPrepare = d1.binding.prepare.bind(d1.binding);
+    const wrappedBinding = {
+      ...d1.binding,
+      prepare(query: string) {
+        if (/from\s+["'`]?todos["'`]?/i.test(query)) {
+          tableCounts.set("todos", (tableCounts.get("todos") ?? 0) + 1);
+        }
+        return origPrepare(query);
+      },
     };
     const getSessionSpy = vi.fn().mockResolvedValue({ claims: { sub: "u-1", role: "authenticated" as const }, email: "ana@agencia.es", displayName: null });
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
+    setD1DatabaseForTests(wrappedBinding as typeof d1.binding);
     setSessionResolverForTests(getSessionSpy);
     return { getUserSpy: getSessionSpy, tableCounts };
   };
@@ -81,7 +89,7 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     setClockNowForTests(() => instant);
     setTimeZoneResolverForTests(() => "America/Mexico_City");
     expect(createSystemClock("America/Mexico_City").todayIsoDate()).toBe("2026-11-03");
-    const { getUserSpy, tableCounts } = setupMockDb(instant);
+    const { getUserSpy, tableCounts } = setupD1(instant);
 
     const dashboard = await loadWorkspaceDashboardAction("w-1");
     expect(getUserSpy).toHaveBeenCalledTimes(1);
@@ -153,7 +161,7 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     const instant = new Date("2026-11-04T01:00:00.000Z");
     setClockNowForTests(() => instant);
     setTimeZoneResolverForTests(() => "America/Mexico_City");
-    setupMockDb(instant);
+    setupD1(instant);
 
     await expect(saveNoteAction({ id: "n-1", content: "Sin versión" }, "w-1")).rejects.toThrow();
     await expect(createTodoAction({ title: "   " }, "w-1")).rejects.toThrow("El título es obligatorio");
@@ -219,52 +227,51 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
 
   it("consolida todos en una sola lectura preservando prioridad y carga el resumen de chat en paralelo con fallback (issue 291)", async () => {
     const agencyId = "11111111-1111-4111-8111-111111111111";
+    const peerId = "22222222-2222-4222-8222-222222222222";
     const previousPilot = process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
     const instant = new Date("2026-11-04T01:00:00.000Z");
+    const iso = instant.toISOString();
     setClockNowForTests(() => instant);
     setTimeZoneResolverForTests(() => "America/Mexico_City");
     process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = agencyId;
 
+    const localD1 = createTestD1Database();
+    seedTestUser(localD1, { id: "u-1", email: "ana@agencia.es" });
+    seedTestUser(localD1, { id: peerId, email: "peer@agencia.es" });
+    localD1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia Pulso', 'pulso', 'agency', ?, ?)").run(agencyId, iso, iso);
+    localD1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, 'u-1', 'owner', ?)").run(agencyId, iso);
+    localD1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)").run(agencyId, peerId, iso);
+    for (const [id, title, dueDate, priority] of [
+      ["t-low", "Baja", "2026-11-03", "low"],
+      ["t-high", "Alta", "2026-11-03", "high"],
+      ["t-over", "Vencido", "2026-11-01", "medium"],
+    ] as const) {
+      localD1.sqlite.prepare(
+        "INSERT INTO todos (id, workspace_id, created_by, visibility, title, detail, due_date, priority, is_done, created_at, updated_at) VALUES (?, ?, 'u-1', 'private', ?, '', ?, ?, 0, ?, ?)",
+      ).run(id, agencyId, title, dueDate, priority, iso, iso);
+    }
+    localD1.sqlite.prepare("INSERT INTO chat_conversations (workspace_id, id, kind, slug, created_at, last_message_number, last_change_number) VALUES (?, 'c-1', 'channel', 'general', ?, 1, 1)").run(agencyId, iso);
+    localD1.sqlite.prepare("INSERT INTO chat_conversations (workspace_id, id, kind, slug, created_at, last_message_number, last_change_number) VALUES (?, 'c-2', 'channel', 'equipo', ?, 0, 0)").run(agencyId, iso);
+    localD1.sqlite.prepare("INSERT INTO chat_messages (workspace_id, conversation_id, id, author_id, retry_key, message_number, change_number, body, created_at) VALUES (?, 'c-1', 'm-1', ?, 'r-1', 1, 1, 'Hola', ?)").run(agencyId, peerId, iso);
+
     let chatFails = false;
     let chatExecuted = 0;
     const tableCounts = new Map<string, number>();
-    const nameOf = (t: unknown) => (t as { [k: symbol]: string })?.[Symbol.for("drizzle:Name")];
-    const tx = {
-      execute: vi.fn().mockImplementation(async (query?: unknown) => {
-        const text = JSON.stringify(query ?? "");
-        if (text.includes("chat_conversations")) {
+    const origPrepare = localD1.binding.prepare.bind(localD1.binding);
+    const wrappedBinding = {
+      ...localD1.binding,
+      prepare(query: string) {
+        if (/from\s+["'`]?todos["'`]?/i.test(query)) {
+          tableCounts.set("todos", (tableCounts.get("todos") ?? 0) + 1);
+        }
+        if (query.includes("chat_conversations")) {
           chatExecuted += 1;
           if (chatFails) throw new Error("Chat no disponible");
-          return [
-            { id: "c-1", kind: "channel", slug: "general", peerId: null, archived: false, writable: true, unread: true, changeCursor: 2 },
-            { id: "c-2", kind: "channel", slug: "equipo", peerId: null, archived: false, writable: true, unread: false, changeCursor: 1 },
-          ];
         }
-        return [];
-      }),
-      select: vi.fn().mockImplementation(() => ({
-        from: (table: unknown) => ({
-          where: () => {
-            const n = nameOf(table);
-            if (n) tableCounts.set(n, (tableCounts.get(n) ?? 0) + 1);
-            const rows = n === "workspaces"
-              ? [{ id: agencyId, name: "Agencia Pulso", slug: "pulso", kind: "agency", createdAt: instant, updatedAt: instant }]
-              : n === "todos"
-                ? [
-                  { id: "t-low", workspaceId: agencyId, createdBy: "u-1", noteId: null, title: "Baja", detail: "", dueDate: "2026-11-03", priority: "low", isDone: false, doneAt: null, createdAt: instant, updatedAt: instant },
-                  { id: "t-high", workspaceId: agencyId, createdBy: "u-1", noteId: null, title: "Alta", detail: "", dueDate: "2026-11-03", priority: "high", isDone: false, doneAt: null, createdAt: instant, updatedAt: instant },
-                  { id: "t-over", workspaceId: agencyId, createdBy: "u-1", noteId: null, title: "Vencido", detail: "", dueDate: "2026-11-01", priority: "medium", isDone: false, doneAt: null, createdAt: instant, updatedAt: instant },
-                ]
-                : n === "notes"
-                  ? []
-                  : [{ workspaceId: agencyId, userId: "u-1", role: "owner", createdAt: instant }];
-            return { limit: async (c: number) => rows.slice(0, c), orderBy: async () => rows };
-          },
-        }),
-      })),
+        return origPrepare(query);
+      },
     };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    setWorkspaceDbForTests({ transaction: vi.fn().mockImplementation((cb: (t: typeof tx) => Promise<unknown>) => cb(tx)) } as any);
+    setD1DatabaseForTests(wrappedBinding as typeof localD1.binding);
     setSessionResolverForTests(() => ({ claims: { sub: "u-1", role: "authenticated" }, email: "ana@agencia.es", displayName: null }));
 
     try {
@@ -281,9 +288,11 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
       if (previousPilot === undefined) delete process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
       else process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = previousPilot;
       setSessionResolverForTests(null);
-      setWorkspaceDbForTests(undefined);
+      setD1DatabaseForTests(null);
+      setStoragePortForTests(null);
       setTimeZoneResolverForTests(null);
       setClockNowForTests(null);
+      localD1.close();
     }
   });
 });

@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("server-only", () => ({}));
 import {
@@ -14,20 +14,45 @@ import {
 } from "../../src/actions";
 import { HoyPage } from "../../src/app/(workspace)/hub/page";
 import { shouldTriggerQuickCaptureShortcut } from "../../src/components/WorkspaceScreen";
-import { DEFAULT_APP_TIMEZONE, ensureAuthenticatedWorkspace, setSessionResolverForTests } from "../../src/server/composition";
+import {
+  DEFAULT_APP_TIMEZONE,
+  createInMemoryStorageAdapterForTests,
+  ensureAuthenticatedWorkspace,
+  setD1DatabaseForTests,
+  setSessionResolverForTests,
+  setStoragePortForTests,
+} from "../../src/server/composition";
+import { createTestD1Database, seedTestUser, type TestD1Handle } from "../helpers/test-d1";
 
-describe("Flujo E2E Completo Fase 1A contra Postgres real en Docker (#28 y #46)", { timeout: 30000 }, () => {
-  const userA = { id: crypto.randomUUID(), email: "a@hubly.es" };
-  const userB = { id: crypto.randomUUID(), email: "b@hubly.es" };
+describe("Flujo E2E Completo Fase 1A contra Cloudflare D1 local (#28, #46, ADR 0015)", { timeout: 30000 }, () => {
+  const userA = { id: crypto.randomUUID(), email: "a@hubly.mx" };
+  const userB = { id: crypto.randomUUID(), email: "b@hubly.mx" };
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: DEFAULT_APP_TIMEZONE, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
 
   const actAs = (user: { id: string; email: string } | null) => {
-    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, displayName: null }) : () => null);
+    setSessionResolverForTests(user ? () => ({ claims: { sub: user.id, role: "authenticated" }, email: user.email, emailVerified: true, displayName: null }) : () => null);
   };
+
+  let d1: TestD1Handle;
+
+  beforeAll(() => {
+    d1 = createTestD1Database();
+    setD1DatabaseForTests(d1.binding);
+    setStoragePortForTests(createInMemoryStorageAdapterForTests());
+    seedTestUser(d1, { id: userA.id, email: userA.email, emailVerified: true });
+    seedTestUser(d1, { id: userB.id, email: userB.email, emailVerified: true });
+  });
 
   afterEach(() => { setSessionResolverForTests(null); });
 
-  it("ejecuta flujo diario en Hoy en zona horaria local, persiste datos tras recarga completa de HoyPage y verifica aislamiento RLS", async () => {
+  afterAll(() => {
+    setSessionResolverForTests(null);
+    setStoragePortForTests(null);
+    setD1DatabaseForTests(null);
+    d1.close();
+  });
+
+  it("ejecuta flujo diario en Hoy en zona horaria local, persiste datos tras recarga completa de HoyPage y verifica aislamiento TenantDb", async () => {
     // 0. Sin sesión activa cualquier Server Action redirige a /login (#92)
     actAs(null);
     await expect(listNotesAction()).rejects.toEqual(expect.objectContaining({ digest: expect.stringMatching(/^NEXT_REDIRECT;[a-z]+;\/login;/) }));
@@ -60,7 +85,7 @@ describe("Flujo E2E Completo Fase 1A contra Postgres real en Docker (#28 y #46)"
     expect(savedNote.version).toBe(2);
     await expect(saveNoteAction({ id: createdNote.id, content: "Versión obsoleta", expectedVersion: 1 })).rejects.toThrow();
 
-    // 5. Captura de un único pendiente ligado a la nota y recarga completa de HoyPage desde Postgres real
+    // 5. Captura de un único pendiente ligado a la nota y recarga completa de HoyPage desde D1 local
     const derivedTodo = await createTodoFromNoteAction(savedNote.id, { title: "Enviar minuta por correo", detail: "Adjuntar métricas", dueDate: today, priority: "medium" });
     expect(derivedTodo.noteId).toBe(savedNote.id);
     const reloadedHtml = renderToStaticMarkup(await HoyPage());
