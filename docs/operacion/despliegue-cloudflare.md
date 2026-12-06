@@ -127,12 +127,12 @@ En **Cloudflare Dashboard → Workers & Pages**:
    - **Production branch:** `produccion`.
    - **Root directory:** raíz del monorepo (`/`).
    - **Build command:** `pnpm install --frozen-lockfile && CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext`
-   - **Deploy command:** `pnpm --filter @hubly/web exec wrangler deploy --env production --config wrangler.jsonc`
+   - **Deploy command:** `CLOUDFLARE_ENV=production pnpm --filter @hubly/web exec wrangler deploy` (sin `--config`: Wrangler usa el config generado por el build, `.wrangler/deploy/config.json` → `dist/server/wrangler.json`; `--config wrangler.jsonc` lo saltaría y subiría el Worker sin compilar)
    - **Domains & Routes:** añade el dominio personalizado `hubly.mx` (y desactiva `*.workers.dev` en `hubly-web-prod`).
 2. **Previews (`hubly-web` → `main` y PRs):**
    - Conecta el entorno raíz (`hubly-dev` y `hubly-media-dev`):
      - **Build command:** `pnpm install --frozen-lockfile && pnpm --filter @hubly/web build:vinext`
-     - **Non-production deploy command:** `pnpm --filter @hubly/web exec wrangler versions upload --config wrangler.jsonc`
+     - **Non-production deploy command:** `pnpm --filter @hubly/web exec wrangler versions upload` (sin `--config`, por el mismo motivo)
    - Añade el subdominio de preview sin comodín (p. ej. `preview.hubly.mx`) y define sus variables no-secretas (`SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY=<SITE_KEY_PREVIEW>`, `TURNSTILE_ALLOWED_HOSTNAMES=preview.hubly.mx`).
    - Cada PR queda en su URL de versión `<id>-hubly-web.jairbonillacan.workers.dev` (`preview_urls: true` en `wrangler.jsonc`); `main` queda en `preview.hubly.mx`. La app de Access `hubly-preview` (política `solo-dueno`) cubre `preview.hubly.mx`, `hubly-web.jairbonillacan.workers.dev` y `*-hubly-web.jairbonillacan.workers.dev`. Turnstile no admite `workers.dev`: en las URLs de versión se puede revisar la interfaz, pero el login falla cerrado (diseño intencional).
    - En **Settings → Domains & Routes → Preview URLs** (y en `preview.hubly.mx`), activa **Cloudflare Access** con política reutilizable (`Allow` solo al correo del dueño), según la [sección 5 de `borde-cloudflare.md`](../seguridad/borde-cloudflare.md#5-cloudflare-access-para-previews-main-y-prs).
@@ -238,8 +238,8 @@ Estado real tras la primera ejecución de este runbook. Solo identificadores no 
 **Despliegue**
 
 - **Promoción:** PR #357 (`main → produccion`, merge commit). Migraciones con `d1-produccion.yml`: primero la simulación y después la aplicación con el SHA `4e3b225…`.
-- **Primer despliegue manual** (Workers Builds todavía no conectado): desde el commit de `produccion`, con `CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext` y luego `wrangler deploy --secrets-file <json temporal 600>`, que sube `BETTER_AUTH_SECRET`, `RESEND_API_KEY` y `TURNSTILE_SECRET_KEY` junto con el código. El dominio `hubly.mx` lo crea `routes` en `wrangler.jsonc`.
-- **Preview:** `wrangler deploy --secrets-file … --var SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_TURNSTILE_SITE_KEY:<site key preview> --var TURNSTILE_ALLOWED_HOSTNAMES:preview.hubly.mx`.
+- **Primer despliegue manual** (Workers Builds todavía no conectado): desde el commit de `produccion`, con `CLOUDFLARE_ENV=production pnpm --filter @hubly/web build:vinext` y luego `CLOUDFLARE_ENV=production pnpm --filter @hubly/web exec wrangler deploy --secrets-file <json temporal 600>` (la variable debe ir en **ambas** invocaciones; sin ella el deploy usaría la raíz `hubly-web`/`hubly-dev`), que sube `BETTER_AUTH_SECRET`, `RESEND_API_KEY` y `TURNSTILE_SECRET_KEY` junto con el código. El dominio `hubly.mx` lo crea `routes` en `wrangler.jsonc`.
+- **Preview:** `env -u CLOUDFLARE_ENV pnpm --filter @hubly/web build:vinext` y luego `env -u CLOUDFLARE_ENV pnpm --filter @hubly/web exec wrangler deploy --secrets-file … --var SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_SITE_URL:https://preview.hubly.mx --var NEXT_PUBLIC_TURNSTILE_SITE_KEY:<site key preview> --var TURNSTILE_ALLOWED_HOSTNAMES:preview.hubly.mx`.
 
 **Borde (sección 4)**
 
