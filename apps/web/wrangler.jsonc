@@ -1,0 +1,85 @@
+{
+  // Configuración de Cloudflare Workers para Hubly Web (ADR 0015, Issue #332).
+  // NUNCA añadir secretos aquí (BETTER_AUTH_SECRET, RESEND_API_KEY, etc.):
+  // en local van en `.dev.vars` (ignorado por Git) y en Cloudflare vía `wrangler secret put`.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "hubly-web",
+  "compatibility_date": "2026-12-05",
+  "compatibility_flags": ["nodejs_compat"],
+  "main": "vinext/server/fetch-handler",
+  "assets": {
+    "directory": "dist/client",
+    "html_handling": "none",
+    "not_found_handling": "none",
+    "binding": "ASSETS",
+    "run_worker_first": ["/*", "!/_next/static/*", "!/*/_next/static/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "hubly-dev",
+      // Placeholder local/dry-run: el dueño sustituirá este UUID al aprovisionar D1 en Fase 6.
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "../../packages/db/migrations"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA_BUCKET",
+      "bucket_name": "hubly-media-dev"
+    }
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "invocation_logs": true
+    },
+    "traces": {
+      "enabled": true
+    }
+  },
+  "vars": {
+    // En desarrollo local HTTP sobre 127.0.0.1:3100, sobrescribir SITE_URL/NEXT_PUBLIC_SITE_URL en `.dev.vars`.
+    "SITE_URL": "https://hubly.mx",
+    "NEXT_PUBLIC_SITE_URL": "https://hubly.mx",
+    "EMAIL_PROVIDER": "resend",
+    "EMAIL_FROM": "Hubly <no-responder@hubly.mx>"
+  },
+  "env": {
+    "production": {
+      "name": "hubly-web-prod",
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "hubly-prod",
+          // Placeholder antes del cutover de Fase 6: el dueño sustituirá este UUID al crear `hubly-prod`.
+          "database_id": "00000000-0000-0000-0000-000000000000",
+          "migrations_dir": "../../packages/db/migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA_BUCKET",
+          "bucket_name": "hubly-media-prod"
+        }
+      ],
+      "observability": {
+        "enabled": true,
+        "logs": {
+          "enabled": true,
+          "invocation_logs": true
+        },
+        "traces": {
+          "enabled": true
+        }
+      },
+      "vars": {
+        "SITE_URL": "https://hubly.mx",
+        "NEXT_PUBLIC_SITE_URL": "https://hubly.mx",
+        "EMAIL_PROVIDER": "resend",
+        "EMAIL_FROM": "Hubly <no-responder@hubly.mx>"
+      }
+    }
+  }
+}

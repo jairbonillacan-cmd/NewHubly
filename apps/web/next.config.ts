@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const config: NextConfig = {
-  transpilePackages: ["@hubly/application", "@hubly/contracts", "@hubly/db", "@hubly/ui"],
+  transpilePackages: ["@hubly/application", "@hubly/contracts", "@hubly/db", "@hubly/integrations", "@hubly/ui"],
   // «Tu imagen» admite hasta 5 MB; el formulario añade algo de sobrecarga (#84, ADR 0008).
   // optimizePackageImports evita arrastrar todo @hubly/ui y @heroui/react a las rutas públicas (#291).
   experimental: {
