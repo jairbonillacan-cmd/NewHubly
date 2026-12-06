@@ -134,6 +134,7 @@ En **Cloudflare Dashboard → Workers & Pages**:
      - **Build command:** `pnpm install --frozen-lockfile && pnpm --filter @hubly/web build:vinext`
      - **Non-production deploy command:** `pnpm --filter @hubly/web exec wrangler versions upload --config wrangler.jsonc`
    - Añade el subdominio de preview sin comodín (p. ej. `preview.hubly.mx`) y define sus variables no-secretas (`SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_SITE_URL=https://preview.hubly.mx`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY=<SITE_KEY_PREVIEW>`, `TURNSTILE_ALLOWED_HOSTNAMES=preview.hubly.mx`).
+   - Cada PR queda en su URL de versión `<id>-hubly-web.jairbonillacan.workers.dev` (`preview_urls: true` en `wrangler.jsonc`); `main` queda en `preview.hubly.mx`. La app de Access `hubly-preview` (política `solo-dueno`) cubre `preview.hubly.mx`, `hubly-web.jairbonillacan.workers.dev` y `*-hubly-web.jairbonillacan.workers.dev`. Turnstile no admite `workers.dev`: en las URLs de versión se puede revisar la interfaz, pero el login falla cerrado (diseño intencional).
    - En **Settings → Domains & Routes → Preview URLs** (y en `preview.hubly.mx`), activa **Cloudflare Access** con política reutilizable (`Allow` solo al correo del dueño), según la [sección 5 de `borde-cloudflare.md`](../seguridad/borde-cloudflare.md#5-cloudflare-access-para-previews-main-y-prs).
 
 ### 3.4 Primer despliegue y carga de secretos (sin tocar Git, chat ni logs)
