@@ -1,5 +1,6 @@
 "use client";
 
+import type { DragEvent } from "react";
 import {
   CANAL_INFO,
   ESTADO_PIEZA_LABEL,
@@ -50,25 +51,20 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
   const marcaNombre = pieza.marcaNombre?.trim() || "Sin marca";
   const bgToken = pieza.marcaColor ? MARCA_COLOR_TOKEN[pieza.marcaColor] : "var(--surface-raised)";
   const bgClass = pieza.marcaColor ? MARCA_COLOR_BG[pieza.marcaColor] : "bg-(--surface-raised)";
+  const accessibleName = [
+    pieza.titulo,
+    marcaNombre,
+    canal.label,
+    estadoLabel,
+    hora,
+    pieza.campana ? `Campaña ${pieza.campana}` : null,
+    pieza.responsableNombre ? `Responsable ${pieza.responsableNombre}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
-  return (
-    <button
-      type="button"
-      data-piece-id={pieza.id}
-      {...(pieza.marcaColor ? { "data-brand-color": pieza.marcaColor } : {})}
-      draggable={draggable}
-      {...(selected !== undefined ? { "aria-pressed": selected } : {})}
-      aria-label={`${pieza.titulo} · ${marcaNombre} · ${canal.label} · ${estadoLabel}${hora ? ` · ${hora}` : ""}`}
-      onClick={() => onSelect?.(pieza.id)}
-      onDragStart={(e) => {
-        if (draggable) {
-          e.dataTransfer.setData("text/plain", pieza.id);
-          e.dataTransfer.effectAllowed = "move";
-        }
-      }}
-      style={{ backgroundColor: bgToken }}
-      className={`group flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) transition-colors hover:border-(--border-control) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
-    >
+  const content = (
+    <>
       <span className="flex w-full items-center justify-between gap-1.5">
         <span className="inline-flex min-w-0 items-center gap-1 text-xs font-semibold text-(--text-secondary)">
           <svg
@@ -98,6 +94,43 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
           {pieza.responsableNombre ? ` · ${pieza.responsableNombre}` : ""}
         </span>
       )}
+    </>
+  );
+
+  const sharedDataProps = {
+    "data-piece-id": pieza.id,
+    ...(pieza.marcaColor ? { "data-brand-color": pieza.marcaColor } : {}),
+    draggable,
+    onDragStart: (e: DragEvent<HTMLElement>) => {
+      if (draggable) {
+        e.dataTransfer.setData("text/plain", pieza.id);
+        e.dataTransfer.effectAllowed = "move";
+      }
+    },
+    style: { backgroundColor: bgToken },
+  };
+
+  if (!onSelect) {
+    return (
+      <div
+        {...sharedDataProps}
+        className={`flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
+      >
+        {content}
+      </div>
+    );
+  }
+
+  return (
+    <button
+      type="button"
+      {...sharedDataProps}
+      {...(selected !== undefined ? { "aria-pressed": selected } : {})}
+      aria-label={accessibleName}
+      onClick={() => onSelect(pieza.id)}
+      className={`group flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) transition-colors hover:border-(--border-control) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
+    >
+      {content}
     </button>
   );
 }

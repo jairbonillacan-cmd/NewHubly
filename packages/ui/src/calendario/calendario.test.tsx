@@ -17,7 +17,7 @@ import {
 const TODAY = "2026-11-06";
 
 const PIEZAS: CalendarioPiezaItem[] = [
-  { id: "p1", titulo: "Reel de proceso", marcaId: "m1", marcaNombre: "Café Aurora", marcaColor: "arena", canal: "instagram", estado: "publicada", fecha: TODAY, hora: "09:00" },
+  { id: "p1", titulo: "Reel de proceso", marcaId: "m1", marcaNombre: "Café Aurora", marcaColor: "arena", canal: "instagram", estado: "publicada", fecha: TODAY, hora: "09:00", campana: "Otoño", responsableNombre: "Ana" },
   { id: "p2", titulo: "Hilo técnico", marcaId: "m2", marcaNombre: "Lumen", marcaColor: "azul", canal: "x", estado: "aprobada", fecha: TODAY, hora: "11:00" },
   { id: "p3", titulo: "Post de cultura", marcaId: "m3", marcaNombre: "Pulso", marcaColor: "verde", canal: "linkedin", estado: "revision", fecha: TODAY, hora: "13:00" },
   { id: "p4", titulo: "Boletín mensual", marcaId: "m4", marcaNombre: "Nube", marcaColor: "lila", canal: "email", estado: "borrador", fecha: TODAY, hora: "16:00" },
@@ -104,18 +104,25 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     chipEl.props.onClick();
     expect(onSelect).toHaveBeenCalledWith("p1");
 
-    const chipHtml = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[0]!, draggable: true, selected: true }));
+    const chipHtml = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[0]!, draggable: true, selected: true, onSelect }));
+    expect(chipHtml).toContain("<button");
     expect(chipHtml).toContain('data-piece-id="p1"');
     expect(chipHtml).toContain('data-brand-color="arena"');
     expect(chipHtml).toContain("var(--tint-sand)");
     expect(chipHtml).toContain('aria-pressed="true"');
+    expect(chipHtml).toContain("Campaña Otoño");
+    expect(chipHtml).toContain("Responsable Ana");
     expect(chipHtml).toContain("Publicada");
     expect(chipHtml).toContain(">IG<");
     expect(chipHtml).not.toMatch(/<button[^>]*>\s*<\/button>/);
 
-    const sinMarcaHtml = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[4]! }));
-    expect(sinMarcaHtml).toContain("Sin marca");
-    expect(sinMarcaHtml).toContain("var(--surface-raised)");
-    expect(sinMarcaHtml).not.toContain("data-brand-color=");
+    // Sin `onSelect`, la ficha se renderiza como contenido no interactivo (sin botón inerte).
+    const readOnlyHtml = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[4]! }));
+    expect(readOnlyHtml).toContain("<div");
+    expect(readOnlyHtml).not.toContain("<button");
+    expect(readOnlyHtml).not.toContain("aria-label=");
+    expect(readOnlyHtml).toContain("Sin marca");
+    expect(readOnlyHtml).toContain("var(--surface-raised)");
+    expect(readOnlyHtml).not.toContain("data-brand-color=");
   });
 });
