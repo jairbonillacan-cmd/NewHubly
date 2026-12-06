@@ -37,13 +37,18 @@ describe("CSP con nonce y cabeceras estrictas para Cloudflare Workers + Turnstil
     expect(atob(a)).toHaveLength(16);
   });
 
-  it("aplica HSTS solo en HTTPS de producción fuera de localhost/*.workers.dev y X-Robots-Tag en previews", () => {
-    const prodHubly = staticSecurityHeaders({ isProduction: true, isHttps: true, hostname: "hubly.mx" });
-    expect(prodHubly["Strict-Transport-Security"]).toBe("max-age=31536000; includeSubDomains");
-    expect(prodHubly["X-Robots-Tag"]).toBeUndefined();
-    expect(prodHubly["X-Frame-Options"]).toBe("DENY");
-    expect(prodHubly["X-Content-Type-Options"]).toBe("nosniff");
-    expect(prodHubly["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+  it("aplica HSTS progresivo (fase inicial 24 h sin includeSubDomains y endurecido con opt-in) y X-Robots-Tag en previews", () => {
+    const prodRollout = staticSecurityHeaders({ isProduction: true, isHttps: true, hostname: "hubly.mx" });
+    expect(prodRollout["Strict-Transport-Security"]).toBe("max-age=86400");
+    expect(prodRollout["Strict-Transport-Security"]).not.toContain("includeSubDomains");
+    expect(prodRollout["X-Robots-Tag"]).toBeUndefined();
+    expect(prodRollout["X-Frame-Options"]).toBe("DENY");
+    expect(prodRollout["X-Content-Type-Options"]).toBe("nosniff");
+    expect(prodRollout["Cross-Origin-Opener-Policy"]).toBe("same-origin");
+
+    const prodHardened = staticSecurityHeaders({ isProduction: true, isHttps: true, hostname: "hubly.mx", hstsHardened: true });
+    expect(prodHardened["Strict-Transport-Security"]).toBe("max-age=31536000; includeSubDomains");
+    expect(prodHardened["Strict-Transport-Security"]).not.toContain("preload");
 
     const prodPreview = staticSecurityHeaders({ isProduction: true, isHttps: true, hostname: "abc-hubly-web.example.workers.dev" });
     expect(prodPreview["Strict-Transport-Security"]).toBeUndefined();

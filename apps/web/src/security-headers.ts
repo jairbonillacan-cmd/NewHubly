@@ -13,6 +13,8 @@ export interface StaticSecurityHeadersOptions {
   isProduction: boolean;
   isHttps?: boolean;
   hostname?: string;
+  /** Endurecimiento permanente tras cerrar la ventana de rollback de 7 días (borde-cloudflare.md §2). */
+  hstsHardened?: boolean;
 }
 
 export function createNonce(): string {
@@ -63,7 +65,7 @@ function isLocalOrPreviewHost(hostname: string | undefined): boolean {
 
 /** Cabeceras fijas que acompañan a la CSP en todas las respuestas. */
 export function staticSecurityHeaders(options: StaticSecurityHeadersOptions): Record<string, string> {
-  const { isProduction, isHttps = true, hostname } = options;
+  const { isProduction, isHttps = true, hostname, hstsHardened = false } = options;
   const headers: Record<string, string> = {
     "X-Content-Type-Options": "nosniff",
     "X-Frame-Options": "DENY",
@@ -72,9 +74,13 @@ export function staticSecurityHeaders(options: StaticSecurityHeadersOptions): Re
     "Cross-Origin-Opener-Policy": "same-origin",
   };
 
-  // HSTS solo sobre HTTPS en producción y fuera de localhost/*.workers.dev (sin `preload`: decisión exclusiva del dueño).
+  // HSTS progresivo sobre HTTPS en producción fuera de localhost/*.workers.dev (borde-cloudflare.md §2):
+  // - Fase inicial (cutover / 72 h–7 d): `max-age=86400` sin `includeSubDomains` para no bloquear subdominios no verificados.
+  // - Fase endurecida (`HUBLY_HSTS_HARDENED=true`): `max-age=31536000; includeSubDomains` (sin `preload`).
   if (isProduction && isHttps && !isLocalOrPreviewHost(hostname)) {
-    headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains";
+    headers["Strict-Transport-Security"] = hstsHardened
+      ? "max-age=31536000; includeSubDomains"
+      : "max-age=86400";
   }
 
   // Anti-indexación en previews de producción sobre subdominios distintos del dominio canónico `hubly.mx` (borde-cloudflare.md §5.4).

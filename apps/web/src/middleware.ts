@@ -10,9 +10,10 @@ function withSecurityHeaders(response: NextResponse, csp: string, request: NextR
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   const isHttps = forwardedProto ? forwardedProto === "https" : request.nextUrl.protocol === "https:";
   const hostname = request.nextUrl.hostname;
+  const hstsHardened = process.env.HUBLY_HSTS_HARDENED === "true";
 
   response.headers.set("Content-Security-Policy", csp);
-  for (const [name, value] of Object.entries(staticSecurityHeaders({ isProduction, isHttps, hostname }))) {
+  for (const [name, value] of Object.entries(staticSecurityHeaders({ isProduction, isHttps, hostname, hstsHardened }))) {
     response.headers.set(name, value);
   }
   // El enlace de invitación lleva el token en el fragmento: en esa página no se envía Referer a nadie (#64).
