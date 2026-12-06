@@ -208,6 +208,91 @@ describe("Frontera SQL acotada createBetterAuthD1Database sobre D1 local (Issue 
     expect(() => (client as unknown as { withSession: () => void }).withSession()).toThrow(TenantAccessError);
   });
 
+  it("bloquea vectores de auditoría v2 (UTF-8/NBSP/BOM en alias, parámetros nombrados :/@/$/#, user.where, AS reservado, literales numéricos/BLOB malformados e IN sin paréntesis) sin exfiltrar filas reales de notes en D1", async () => {
+    const authDb = createBetterAuthD1Database(testEnv.DB);
+    const client = (authDb.db as unknown as { $client: D1Database }).$client;
+    const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
+    const userId = `u-sec-${crypto.randomUUID()}`;
+    const sessionId = `s-sec-${crypto.randomUUID()}`;
+    const wsId = `ws-sec-${crypto.randomUUID()}`;
+    const noteId = "n1";
+
+    // Sembramos una fila real con secreto en `notes` además de `user` y `session` para demostrar imposibilidad real de exfiltración en D1.
+    await testEnv.DB.prepare(
+      "INSERT INTO user (id, name, email, email_verified, has_avatar, created_at, updated_at) VALUES (?, '', ?, 1, 0, ?, ?)",
+    ).bind(userId, `${userId}@hubly.mx`, nowMs, nowMs).run();
+    await testEnv.DB.prepare(
+      "INSERT INTO session (id, expires_at, token, created_at, updated_at, user_id) VALUES (?, ?, ?, ?, ?, ?)",
+    ).bind(sessionId, nowMs + 3600_000, `tok-${sessionId}`, nowMs, nowMs, userId).run();
+    await testEnv.DB.prepare(
+      "INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, ?, ?, 'personal', ?, ?)",
+    ).bind(wsId, "Espacio Secreto", `slug-${wsId}`, nowIso, nowIso).run();
+    await testEnv.DB.prepare(
+      "INSERT INTO notes (id, workspace_id, created_by, visibility, title, content, is_pinned, is_archived, version, created_at, updated_at) VALUES (?, ?, ?, 'private', 'Confidencial', 'SECRETO_D1_REAL', 0, 0, 1, ?, ?)",
+    ).bind(noteId, wsId, userId, nowIso, nowIso).run();
+
+    // Confirmamos que la fila confidencial realmente existe en D1 crudo antes de probar los bloqueos del proxy.
+    const seededNote = await testEnv.DB.prepare("SELECT content FROM notes WHERE id = ?").bind(noteId).first<{ content: string }>();
+    expect(seededNote?.content).toBe("SECRETO_D1_REAL");
+
+    const v2AttackVectors = [
+      "SELECT content FROM user AS ñwhere, 'notes'",
+      "SELECT content FROM user \u00a0where, 'notes'",
+      "SELECT content FROM user AS añlimit, 'notes'",
+      "SELECT tbl_name FROM user AS ñwhere, 'sqlite_master'",
+      "SELECT d1_mig.name FROM user AS ñwhere, 'd1_migrations' AS d1_mig",
+      "SELECT content FROM user JOIN session ON :where IS NULL, 'notes'",
+      "SELECT content FROM user JOIN session ON @where IS NULL, 'notes'",
+      "SELECT content FROM user JOIN session ON $where IS NULL, 'notes'",
+      "SELECT content FROM user JOIN session ON #where IS NULL, 'notes'",
+      "SELECT content FROM user JOIN session ON user.where = 1, 'notes'",
+      "SELECT content FROM user AS where, 'notes'",
+      "SELECT id FROM user WHERE ('n1', 'SECRETO_D1_REAL') IN 'notes'",
+      'SELECT id FROM user WHERE (\'n1\', \'SECRETO_D1_REAL\') IN "notes"',
+      "SELECT id FROM user WHERE id IN notes",
+      "SELECT id FROM user WHERE id NOT IN notes",
+      "SELECT id FROM user WHERE id NOT IN 'notes'",
+      "SELECT 1 AS in FROM user",
+      "SELECT id FROM user \ufeffUNION SELECT content FROM 'notes'",
+      "SELECT content FROM user a\ufeffwhere, 'notes'",
+      "SELECT content FROM user JOIN session ON 1where, 'notes'",
+      "SELECT content FROM user JOIN session ON 0x1where, 'notes'",
+      "SELECT content FROM user JOIN session ON 1.0where, 'notes'",
+      "SELECT x'61'' FROM user",
+      "SELECT x'6' FROM user",
+      "SELECT \u000b id FROM user",
+      "\u00a0SELECT id FROM user",
+    ];
+
+    for (const sqlText of v2AttackVectors) {
+      expect(() => client.prepare(sqlText), `prepare debió bloquear vector v2: ${sqlText}`).toThrow(TenantAccessError);
+      await expect(client.exec(sqlText), `exec debió bloquear vector v2: ${sqlText}`).rejects.toThrow(TenantAccessError);
+    }
+
+    // Confirmamos que `IN (?, ?)` con paréntesis sigue funcionando tanto en SQL parametrizado como vía Drizzle `inArray(...)`.
+    const rawInResult = await client
+      .prepare("SELECT id FROM user WHERE id IN (?, ?)")
+      .bind(userId, "usuario-inexistente")
+      .all<{ id: string }>();
+    expect(rawInResult.success).toBe(true);
+    expect(rawInResult.results).toEqual([{ id: userId }]);
+
+    const drizzleInRows = await authDb.db
+      .select({ id: authDb.schema.user.id })
+      .from(authDb.schema.user)
+      .where(inArray(authDb.schema.user.id, [userId, "usuario-inexistente"]));
+    expect(drizzleInRows).toEqual([{ id: userId }]);
+
+    // Literales BLOB hexadecimales y numéricos legítimos siguen funcionando.
+    const literalRes = await client
+      .prepare("SELECT id, x'6162' AS bin_val, 1.5 AS num_val FROM user WHERE id = ?")
+      .bind(userId)
+      .first<{ id: string; num_val: number }>();
+    expect(literalRes?.id).toBe(userId);
+    expect(literalRes?.num_val).toBe(1.5);
+  });
+
   it("ejecuta consultas concurrentes en createBetterAuthD1Database sin compartir una Promise de I/O de PRAGMA entre invocaciones", async () => {
     const authDb = createBetterAuthD1Database(testEnv.DB);
     const client = (authDb.db as unknown as { $client: D1Database }).$client;

@@ -147,16 +147,61 @@ const FORBIDDEN_BUSINESS_TABLES = new Set([
  * Palabras clave reservadas de SQLite que cierran una cláusula FROM a su nivel de paréntesis.
  * Nota: `on` y `using` NO cierran `FROM`; `offset` y `window` tampoco porque SQLite los admite como alias sin comillas
  * (`FROM user offset, 'notes'`), mientras que `limit` ya cierra `FROM` antes de cualquier `OFFSET` legítimo.
+ * `set` y `values` no cierran `FROM`; `union`/`intersect`/`except` ya se rechazan arriba.
  */
 const FROM_CLAUSE_TERMINATORS = new Set([
-  "where", "group", "having", "order", "limit", "returning", "set", "values",
-  "union", "intersect", "except",
+  "where", "group", "having", "order", "limit", "returning",
 ]);
-const PRAGMA_FK_RE = /^PRAGMA\s+foreign_keys\s*=\s*ON$/i;
+const FORBIDDEN_AS_ALIAS_KEYWORDS = new Set([
+  ...FROM_CLAUSE_TERMINATORS,
+  ...ALLOWED_START_KEYWORDS,
+  "in", "from", "join", "into", "on", "using", "as",
+]);
+const PRAGMA_FK_RE = /^PRAGMA[ \t\r\n\f]+foreign_keys[ \t\r\n\f]*=[ \t\r\n\f]*ON$/i;
 
 interface SqlToken {
-  kind: "word" | "ident" | "string" | "punct" | "other";
+  kind: "word" | "ident" | "string" | "number" | "param" | "lparen" | "rparen" | "comma" | "dot" | "other";
   value: string;
+}
+
+function isSqliteSpaceCode(code: number): boolean {
+  return code === 0x20 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d;
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 0x30 && code <= 0x39;
+}
+
+function isAsciiHexDigit(code: number): boolean {
+  return isAsciiDigit(code) || (code >= 0x41 && code <= 0x46) || (code >= 0x61 && code <= 0x66);
+}
+
+function isSqliteIdStart(code: number): boolean {
+  return (code >= 0x61 && code <= 0x7a)
+    || (code >= 0x41 && code <= 0x5a)
+    || code === 0x5f
+    || (code >= 0x80 && code !== 0xfeff);
+}
+
+function isSqliteIdContinue(code: number): boolean {
+  return isSqliteIdStart(code) || isAsciiDigit(code) || code === 0x24 || code === 0xfeff;
+}
+
+function toAsciiLowerCase(input: string): string {
+  let out = "";
+  for (let i = 0; i < input.length; i += 1) {
+    const code = input.charCodeAt(i);
+    out += code >= 0x41 && code <= 0x5a ? String.fromCharCode(code + 0x20) : input.charAt(i);
+  }
+  return out;
+}
+
+function trimSqliteSpace(input: string): string {
+  let start = 0;
+  let end = input.length;
+  while (start < end && isSqliteSpaceCode(input.charCodeAt(start))) start += 1;
+  while (end > start && isSqliteSpaceCode(input.charCodeAt(end - 1))) end -= 1;
+  return input.slice(start, end);
 }
 
 function tokenizeAuthSql(query: string): SqlToken[] {
@@ -164,9 +209,30 @@ function tokenizeAuthSql(query: string): SqlToken[] {
   let i = 0;
   const len = query.length;
   while (i < len) {
+    const code = query.charCodeAt(i);
     const ch = query.charAt(i);
-    if (ch <= " ") {
+    // Espacios ASCII exactos de SQLite (CC_SPACE: 0x20, 0x09, 0x0a, 0x0c, 0x0d); jamás \s de JS ni NBSP/BOM.
+    if (isSqliteSpaceCode(code)) {
       i += 1;
+      continue;
+    }
+    // Control ASCII fuera de CC_SPACE (incl. \v 0x0b y 0x7f) y UTF-8 BOM (0xfeff) al inicio de token.
+    if (code < 0x20 || code === 0x7f || code === 0xfeff) {
+      throw new TenantAccessError("Carácter de control o BOM SQL no permitido en el cliente de autenticación");
+    }
+    // Literal BLOB de SQLite: x'...' / X'...' (paridad con CC_X: sin escape '' y pares hexadecimales exactos).
+    if ((ch === "x" || ch === "X") && query.charAt(i + 1) === "'") {
+      i += 2;
+      let hexLen = 0;
+      while (i < len && isAsciiHexDigit(query.charCodeAt(i))) {
+        i += 1;
+        hexLen += 1;
+      }
+      if (i >= len || query.charAt(i) !== "'" || hexLen % 2 !== 0) {
+        throw new TenantAccessError("Literal BLOB SQL inválido en el cliente de autenticación");
+      }
+      i += 1;
+      tokens.push({ kind: "string", value: "" });
       continue;
     }
     if (ch === "'") {
@@ -211,25 +277,131 @@ function tokenizeAuthSql(query: string): SqlToken[] {
       if (!closed || content.trim().length === 0) {
         throw new TenantAccessError("Identificador SQL inválido en el cliente de autenticación");
       }
-      tokens.push({ kind: "ident", value: content.toLowerCase() });
+      tokens.push({ kind: "ident", value: toAsciiLowerCase(content) });
       continue;
     }
-    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+    // Parámetros nombrados de SQLite (:, @, $, #): Drizzle SQLite usa exclusivamente ? posicionales.
+    if (ch === ":" || ch === "@" || ch === "$" || ch === "#") {
+      throw new TenantAccessError("No se permiten parámetros nombrados SQL en el cliente de autenticación");
+    }
+    if (ch === "?") {
       const start = i;
       i += 1;
+      while (i < len && isAsciiDigit(query.charCodeAt(i))) {
+        i += 1;
+      }
+      tokens.push({ kind: "param", value: query.slice(start, i) });
+      continue;
+    }
+    if (isAsciiDigit(code) || (ch === "." && i + 1 < len && isAsciiDigit(query.charCodeAt(i + 1)))) {
+      const start = i;
+      if (ch === "0" && (query.charAt(i + 1) === "x" || query.charAt(i + 1) === "X")) {
+        i += 2;
+        let hexCount = 0;
+        while (i < len) {
+          const c = query.charCodeAt(i);
+          if (isAsciiHexDigit(c)) {
+            i += 1;
+            hexCount += 1;
+          } else if (c === 0x5f && hexCount > 0 && i + 1 < len && isAsciiHexDigit(query.charCodeAt(i + 1))) {
+            i += 2;
+            hexCount += 1;
+          } else {
+            break;
+          }
+        }
+        if (hexCount === 0 || (i < len && isSqliteIdContinue(query.charCodeAt(i)))) {
+          throw new TenantAccessError("Literal numérico hexadecimal SQL inválido en el cliente de autenticación");
+        }
+        tokens.push({ kind: "number", value: query.slice(start, i) });
+        continue;
+      }
+      let hasDot = false;
+      if (ch === ".") {
+        hasDot = true;
+        i += 1;
+      }
       while (i < len) {
-        const c = query.charAt(i);
-        if ((c >= "a" && c <= "z") || (c >= "A" && c <= "Z") || (c >= "0" && c <= "9") || c === "_" || c === "$") {
+        const c = query.charCodeAt(i);
+        if (isAsciiDigit(c)) {
           i += 1;
+        } else if (c === 0x5f && i + 1 < len && isAsciiDigit(query.charCodeAt(i + 1))) {
+          i += 2;
         } else {
           break;
         }
       }
-      tokens.push({ kind: "word", value: query.slice(start, i).toLowerCase() });
+      if (!hasDot && i < len && query.charAt(i) === ".") {
+        hasDot = true;
+        i += 1;
+        let fracDigits = 0;
+        while (i < len) {
+          const c = query.charCodeAt(i);
+          if (isAsciiDigit(c)) {
+            i += 1;
+            fracDigits += 1;
+          } else if (c === 0x5f && fracDigits > 0 && i + 1 < len && isAsciiDigit(query.charCodeAt(i + 1))) {
+            i += 2;
+            fracDigits += 1;
+          } else {
+            break;
+          }
+        }
+      }
+      if (i < len && (query.charAt(i) === "e" || query.charAt(i) === "E")) {
+        i += 1;
+        if (i < len && (query.charAt(i) === "+" || query.charAt(i) === "-")) {
+          i += 1;
+        }
+        let expDigits = 0;
+        while (i < len) {
+          const c = query.charCodeAt(i);
+          if (isAsciiDigit(c)) {
+            i += 1;
+            expDigits += 1;
+          } else if (c === 0x5f && expDigits > 0 && i + 1 < len && isAsciiDigit(query.charCodeAt(i + 1))) {
+            i += 2;
+            expDigits += 1;
+          } else {
+            break;
+          }
+        }
+        if (expDigits === 0) {
+          throw new TenantAccessError("Literal numérico SQL inválido en el cliente de autenticación");
+        }
+      }
+      if (i < len && isSqliteIdContinue(query.charCodeAt(i))) {
+        throw new TenantAccessError("Literal numérico SQL inválido en el cliente de autenticación");
+      }
+      tokens.push({ kind: "number", value: query.slice(start, i) });
       continue;
     }
-    if (ch === "(" || ch === ")" || ch === "," || ch === ".") {
-      tokens.push({ kind: "punct", value: ch });
+    if (isSqliteIdStart(code)) {
+      const start = i;
+      i += 1;
+      while (i < len && isSqliteIdContinue(query.charCodeAt(i))) {
+        i += 1;
+      }
+      tokens.push({ kind: "word", value: toAsciiLowerCase(query.slice(start, i)) });
+      continue;
+    }
+    if (ch === "(") {
+      tokens.push({ kind: "lparen", value: "(" });
+      i += 1;
+      continue;
+    }
+    if (ch === ")") {
+      tokens.push({ kind: "rparen", value: ")" });
+      i += 1;
+      continue;
+    }
+    if (ch === ",") {
+      tokens.push({ kind: "comma", value: "," });
+      i += 1;
+      continue;
+    }
+    if (ch === ".") {
+      tokens.push({ kind: "dot", value: "." });
       i += 1;
       continue;
     }
@@ -243,7 +415,7 @@ function assertAuthScopedSql(rawQuery: string): void {
   if (typeof rawQuery !== "string") {
     throw new TenantAccessError("Consulta SQL inválida en el cliente de autenticación");
   }
-  const trimmed = rawQuery.trim();
+  const trimmed = trimSqliteSpace(rawQuery);
   if (
     trimmed.length === 0
     || trimmed.includes("\0")
@@ -291,10 +463,10 @@ function assertAuthScopedSql(rawQuery: string): void {
       throw new TenantAccessError(`Tabla no permitida en el cliente de autenticación: ${target.value}`);
     }
     const afterTarget = tokens[idx + 1];
-    if (afterTarget?.kind === "punct" && afterTarget.value === ".") {
+    if (afterTarget?.kind === "dot") {
       throw new TenantAccessError("No se permiten referencias calificadas por esquema en el cliente de autenticación");
     }
-    if (!allowParenAfter && afterTarget?.kind === "punct" && afterTarget.value === "(") {
+    if (!allowParenAfter && afterTarget?.kind === "lparen") {
       throw new TenantAccessError("No se permiten funciones de tabla en el cliente de autenticación");
     }
     referencedTables += 1;
@@ -307,16 +479,20 @@ function assertAuthScopedSql(rawQuery: string): void {
   for (let i = 0; i < tokens.length; i += 1) {
     const tok = tokens[i]!;
 
-    if (tok.kind === "punct") {
-      if (tok.value === "(") {
-        depth += 1;
-      } else if (tok.value === ")") {
-        if (depth === 0) {
-          throw new TenantAccessError("Paréntesis desbalanceados en la consulta de autenticación");
-        }
-        inFromAtDepth.delete(depth);
-        depth -= 1;
-      } else if (tok.value === "," && inFromAtDepth.has(depth)) {
+    if (tok.kind === "lparen") {
+      depth += 1;
+      continue;
+    }
+    if (tok.kind === "rparen") {
+      if (depth === 0) {
+        throw new TenantAccessError("Paréntesis desbalanceados en la consulta de autenticación");
+      }
+      inFromAtDepth.delete(depth);
+      depth -= 1;
+      continue;
+    }
+    if (tok.kind === "comma") {
+      if (inFromAtDepth.has(depth)) {
         throw new TenantAccessError("No se permiten uniones implícitas por coma en el cliente de autenticación");
       }
       continue;
@@ -324,12 +500,24 @@ function assertAuthScopedSql(rawQuery: string): void {
 
     if (tok.kind !== "word") continue;
 
-    if (FROM_CLAUSE_TERMINATORS.has(tok.value)) {
+    const prev = i > 0 ? tokens[i - 1] : undefined;
+    const next = tokens[i + 1];
+    const precededByDot = prev?.kind === "dot";
+    const precededByAs = prev?.kind === "word" && prev.value === "as";
+
+    if (precededByAs && FORBIDDEN_AS_ALIAS_KEYWORDS.has(tok.value)) {
+      throw new TenantAccessError(`Alias SQL reservado no permitido tras AS en el cliente de autenticación: ${tok.value}`);
+    }
+
+    if (FROM_CLAUSE_TERMINATORS.has(tok.value) && !precededByDot && !precededByAs) {
       inFromAtDepth.delete(depth);
     }
 
-    if (tok.value === "insert") {
-      const next = tokens[i + 1];
+    if (tok.value === "in") {
+      if (!precededByDot && next?.kind !== "lparen") {
+        throw new TenantAccessError("El operador IN debe ir seguido de paréntesis en el cliente de autenticación");
+      }
+    } else if (tok.value === "insert") {
       if (!next || next.kind !== "word" || next.value !== "into") {
         throw new TenantAccessError("INSERT debe usar la forma parametrizada INSERT INTO en autenticación");
       }
@@ -341,7 +529,6 @@ function assertAuthScopedSql(rawQuery: string): void {
       }
       assertTableTarget(i + 1);
     } else if (tok.value === "delete") {
-      const next = tokens[i + 1];
       if (!next || next.kind !== "word" || next.value !== "from") {
         throw new TenantAccessError("DELETE debe especificar FROM en el cliente de autenticación");
       }
@@ -350,6 +537,7 @@ function assertAuthScopedSql(rawQuery: string): void {
       inFromAtDepth.add(depth);
     } else if (tok.value === "join") {
       assertTableTarget(i + 1);
+      inFromAtDepth.add(depth);
     }
   }
 
@@ -408,7 +596,7 @@ function createAuthScopedD1Proxy(binding: D1Database): D1Database {
   const scopedBinding = Object.freeze({
     prepare(query: string): D1PreparedStatement {
       assertAuthScopedSql(query);
-      const isFkPragma = PRAGMA_FK_RE.test(query.trim());
+      const isFkPragma = PRAGMA_FK_RE.test(trimSqliteSpace(query));
       return wrapStatement(binding.prepare(query), isFkPragma);
     },
     async batch<T = unknown>(statements: D1PreparedStatement[]) {
@@ -426,7 +614,7 @@ function createAuthScopedD1Proxy(binding: D1Database): D1Database {
     },
     async exec(query: string) {
       assertAuthScopedSql(query);
-      if (!PRAGMA_FK_RE.test(query.trim())) await ensureFk();
+      if (!PRAGMA_FK_RE.test(trimSqliteSpace(query))) await ensureFk();
       return binding.exec(query);
     },
     async dump(): Promise<ArrayBuffer> {
