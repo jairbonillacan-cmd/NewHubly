@@ -18,7 +18,10 @@ Si necesitas probar integraciones locales (p. ej. Resend de prueba, Turnstile de
 # apps/web/.dev.vars (NUNCA versionar ni poner claves de producción)
 BETTER_AUTH_SECRET="clave-solo-desarrollo-local-con-al-menos-32-caracteres"
 # HUBLY_CHAT_PILOT_WORKSPACE_IDS="uuid-agencia-local-1"
+# HUBLY_CONTENT_PILOT_WORKSPACE_IDS="uuid-espacio-local-1"
 ```
+
+Si levantas el servidor en otro puerto (por ejemplo, en un worktree aparte), pon `SITE_URL` y `NEXT_PUBLIC_SITE_URL` con ese puerto: Better Auth solo confía en el origen de `SITE_URL` y rechaza el inicio de sesión desde otro.
 
 ### 2. Migraciones D1 locales y servidor de desarrollo (puerto `3100`)
 
@@ -29,6 +32,22 @@ pnpm --filter @hubly/web exec wrangler d1 migrations apply DB --local --config w
 # Levantar Hubly en http://127.0.0.1:3100 (Vite + vinext + Miniflare; nunca puerto 3000):
 pnpm dev
 ```
+
+### 3. Cuenta local y pilotos
+
+En local el correo va a `InMemoryEmailAdapter`, así que el enlace de confirmación no llega a ningún buzón. Para una cuenta sintética de desarrollo:
+
+```sh
+# 1) Regístrate en http://127.0.0.1:3100/registro con un correo de prueba (p. ej. algo@hubly.test).
+# 2) Marca el correo como confirmado SOLO en la base local:
+pnpm --filter @hubly/web exec wrangler d1 execute DB --local --config wrangler.jsonc \
+  --command "UPDATE user SET email_verified = 1 WHERE email = 'algo@hubly.test'"
+# 3) Entra una vez para que se cree tu espacio personal y consulta su id:
+pnpm --filter @hubly/web exec wrangler d1 execute DB --local --config wrangler.jsonc \
+  --command "SELECT w.id, w.kind, w.name FROM workspaces w JOIN workspace_members m ON m.workspace_id = w.id JOIN user u ON u.id = m.user_id WHERE u.email = 'algo@hubly.test'"
+```
+
+Pon ese id en `HUBLY_CONTENT_PILOT_WORKSPACE_IDS` (o `HUBLY_CHAT_PILOT_WORKSPACE_IDS` si es una agencia) y reinicia `pnpm dev`: Wrangler lee `.dev.vars` solo al arrancar.
 
 Para inspeccionar o reiniciar la base local de Miniflare, borra el directorio temporal `apps/web/.wrangler/state` (ignorado por Git) y vuelve a aplicar `wrangler d1 migrations apply DB --local --config wrangler.jsonc`.
 
