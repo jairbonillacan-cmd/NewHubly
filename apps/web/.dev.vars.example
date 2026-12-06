@@ -1,0 +1,40 @@
+# Plantilla local para Cloudflare Workers / Wrangler (`pnpm --filter @hubly/web dev:cf`).
+# Copia este archivo a `apps/web/.dev.vars` (ignorado por Git).
+# NUNCA escribas secretos reales en este archivo ni en `apps/web/wrangler.jsonc`.
+# En entornos remotos (preview y producción), carga los secretos con `wrangler secret put`.
+
+# --- Entorno local (valores seguros por defecto) ---
+SITE_URL=http://127.0.0.1:3100
+NEXT_PUBLIC_SITE_URL=http://127.0.0.1:3100
+EMAIL_PROVIDER=memory
+EMAIL_FROM=Hubly <no-responder@hubly.mx>
+HUBLY_DEFAULT_TIMEZONE=America/Mexico_City
+
+# --- Autenticación (Better Auth sobre D1) ---
+# En local `resolveBetterAuthSecret()` usa un fallback determinista si se omite.
+# En preview/producción es obligatorio (>= 32 caracteres aleatorios, p. ej. `openssl rand -base64 48`).
+# BETTER_AUTH_SECRET=
+
+# --- Piloto de chat (lista separada por comas de UUIDs de agencias autorizadas) ---
+# Falla cerrado (chat deshabilitado) si está vacío.
+# HUBLY_CHAT_PILOT_WORKSPACE_IDS=
+
+# --- Correo saliente en producción (opcional en local si usas `EMAIL_PROVIDER=memory`) ---
+# EMAIL_PROVIDER=resend
+# RESEND_API_KEY=
+
+# --- Cloudflare Turnstile (opcional en local; obligatorio y fail-closed fuera de dev/test) ---
+# Para pruebas locales puedes usar las claves oficiales de prueba de Cloudflare Turnstile.
+# NEXT_PUBLIC_TURNSTILE_SITE_KEY=
+# TURNSTILE_SECRET_KEY=
+# TURNSTILE_ALLOWED_HOSTNAMES=127.0.0.1,localhost
+
+# --- Subida directa prefirmada a Cloudflare R2 (opcional; sin esto los adjuntos pasan por el Worker) ---
+# R2_BUCKET_NAME=hubly-media-dev
+# R2_ACCOUNT_ID=
+# R2_ACCESS_KEY_ID=
+# R2_SECRET_ACCESS_KEY=
+# R2_REGION=auto
+
+# --- Endurecimiento progresivo de HSTS (activar solo tras verificar subdominios HTTPS en producción) ---
+# HUBLY_HSTS_HARDENED=false
