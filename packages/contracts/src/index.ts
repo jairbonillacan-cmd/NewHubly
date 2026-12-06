@@ -1,9 +1,17 @@
 // Esquemas Zod compartidos para validar cada frontera (ADR 0002, ADR 0007).
+import {
+  DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE, MAX_EXPORT_ITEMS,
+  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NOTE_CONTENT_MAX,
+} from '@hubly/domain';
 import { z } from 'zod';
+
+export {
+  DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE, MAX_EXPORT_ITEMS,
+  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NOTE_CONTENT_MAX,
+};
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TITLE_MSG = 'El título no puede superar los 200 caracteres';
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-export const NOTE_CONTENT_MAX = 100_000;
 const CONTENT_MSG = 'El contenido no puede superar los 100 000 caracteres';
 
 function isValidCalendarDate(v: string): boolean {
@@ -34,6 +42,12 @@ export const noteFilterSchema = z.object({
   isArchived: z.boolean().optional(),
   visibility: itemVisibilitySchema.optional(),
   query: z.string().max(200, 'La búsqueda no puede superar los 200 caracteres').optional(),
+  limit: z.number().int('El límite debe ser un número entero').min(1, 'El límite mínimo es 1').max(MAX_NOTES_PAGE_LIMIT, `El límite máximo es ${MAX_NOTES_PAGE_LIMIT}`).optional(),
+  offset: z.number().int('El desplazamiento debe ser un número entero').min(0, 'El desplazamiento no puede ser negativo').optional(),
+}).optional();
+export const todoPaginationSchema = z.object({
+  limit: z.number().int('El límite debe ser un número entero').min(1, 'El límite mínimo es 1').max(MAX_TODOS_PAGE_LIMIT, `El límite máximo es ${MAX_TODOS_PAGE_LIMIT}`).optional(),
+  offset: z.number().int('El desplazamiento debe ser un número entero').min(0, 'El desplazamiento no puede ser negativo').optional(),
 }).optional();
 
 export const createNoteSchema = z.object({
@@ -81,12 +95,14 @@ export const exportDataSchema = z.object({
   version: z.literal(1), exportedAt: z.string(), workspaceId: z.string(),
   notes: z.array(z.object({ id: z.string(), title: z.string(), content: z.string(), isPinned: z.boolean(), isArchived: z.boolean(), visibility: itemVisibilitySchema.optional(), version: z.number(), createdAt: z.string(), updatedAt: z.string() })),
   todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
+  truncated: z.object({ notes: z.boolean(), todos: z.boolean() }).optional(),
 });
 const emailField = z.string().trim().email('Correo electrónico inválido');
 const passField = z.string().min(8, 'La contraseña debe tener al menos 8 caracteres').max(128);
-export const signInWithPasswordSchema = z.object({ email: emailField, password: passField });
-export const signUpWithPasswordSchema = z.object({ email: emailField, password: passField, workspaceName: z.string().trim().min(1).max(80).optional() });
-export const signInWithMagicLinkSchema = z.object({ email: emailField });
+const turnstileTokenField = z.string().max(2048, 'No pudimos verificar que eres una persona. Inténtalo de nuevo.').optional();
+export const signInWithPasswordSchema = z.object({ email: emailField, password: passField, turnstileToken: turnstileTokenField });
+export const signUpWithPasswordSchema = z.object({ email: emailField, password: passField, workspaceName: z.string().trim().min(1).max(80).optional(), turnstileToken: turnstileTokenField });
+export const signInWithMagicLinkSchema = z.object({ email: emailField, turnstileToken: turnstileTokenField });
 
 export const createAgencyInputSchema = z.object({
   name: z.string().trim().min(1, 'El nombre de la agencia es obligatorio').max(80, 'El nombre no puede superar los 80 caracteres'),
@@ -101,7 +117,7 @@ export const changeItemVisibilityInputSchema = z.object({ workspaceId: safeId('E
 
 export const inviteMemberActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), email: emailField, role: invitationRoleSchema });
 export const revokeInvitationActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), invitationId: safeIdentifierSchema });
-export const acceptInvitationActionSchema = z.object({ token: z.string() });
+export const acceptInvitationActionSchema = z.object({ token: z.string(), turnstileToken: turnstileTokenField });
 export const changeMemberRoleActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), targetUserId: safeIdentifierSchema, role: workspaceRoleSchema });
 export const removeMemberActionSchema = z.object({ workspaceId: safeIdentifierSchema.optional(), targetUserId: safeIdentifierSchema });
 export const changeNoteVisibilityActionSchema = z.object({ noteId: safeIdentifierSchema, visibility: itemVisibilitySchema });
@@ -138,3 +154,4 @@ export type ChangeItemVisibilityInput = z.input<typeof changeItemVisibilityInput
 export type UserPreferences = z.infer<typeof userPreferencesSchema>; export type UpdateUserPreferencesInput = z.input<typeof updateUserPreferencesSchema>;
 
 export * from "./chat";
+export * from "./content";

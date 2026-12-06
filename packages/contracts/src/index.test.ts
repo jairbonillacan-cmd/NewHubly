@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
-  NOTE_CONTENT_MAX, booleanFlagSchema, createNoteSchema, noteFilterSchema, safeIdentifierSchema, todoViewSchema,
-  updateNoteSchema, createTodoSchema, updateTodoSchema, exportDataSchema,
+  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NOTE_CONTENT_MAX, booleanFlagSchema, createNoteSchema, noteFilterSchema,
+  safeIdentifierSchema, todoPaginationSchema, todoViewSchema, updateNoteSchema, createTodoSchema, updateTodoSchema, exportDataSchema,
   workspaceRoleSchema, invitationRoleSchema, workspaceKindSchema, itemVisibilitySchema,
   createAgencyInputSchema, inviteMemberInputSchema, acceptInvitationInputSchema,
   changeMemberRoleInputSchema, removeMemberInputSchema, changeItemVisibilityInputSchema,
@@ -22,7 +22,13 @@ describe('Contracts: Zod schemas', () => {
     expect(todoViewSchema.safeParse('invalid').success).toBe(false);
     expect(booleanFlagSchema.safeParse(true).success).toBe(true);
     expect(booleanFlagSchema.safeParse('true').success).toBe(false);
-    expect(noteFilterSchema.safeParse({ query: 'hola', isPinned: true }).success).toBe(true);
+    expect(noteFilterSchema.safeParse({ query: 'hola', isPinned: true, limit: 50, offset: 0 }).success).toBe(true);
+    expect(noteFilterSchema.safeParse({ limit: 0 }).success).toBe(false);
+    expect(noteFilterSchema.safeParse({ limit: MAX_NOTES_PAGE_LIMIT + 1 }).success).toBe(false);
+    expect(noteFilterSchema.safeParse({ offset: -1 }).success).toBe(false);
+    expect(noteFilterSchema.safeParse({ limit: 10.5 }).success).toBe(false);
+    expect(todoPaginationSchema.safeParse({ limit: MAX_TODOS_PAGE_LIMIT, offset: 10 }).success).toBe(true);
+    expect(todoPaginationSchema.safeParse({ limit: MAX_TODOS_PAGE_LIMIT + 1 }).success).toBe(false);
     expect(noteFilterSchema.safeParse({ query: 'x'.repeat(201) }).success).toBe(false);
     expect(updateNoteSchema.safeParse({ id: 'nota-1\nINJECTED', expectedVersion: 1 }).success).toBe(false);
     expect(updateTodoSchema.safeParse({ id: 'todo-1\nINJECTED' }).success).toBe(false);

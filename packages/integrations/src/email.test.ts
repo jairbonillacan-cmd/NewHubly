@@ -285,7 +285,7 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
     const adapter = new CloudflareEmailAdapter({ binding: { async send(m) { captured.push(m); return { messageId: "cf-msg-42" }; } } });
     const msg = buildMagicLinkEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/entrar" });
     expect(await adapter.send({ ...msg, replyTo: "hola@hubly.mx" })).toEqual({ id: "cf-msg-42", provider: "cloudflare" });
-    expect(captured[0]).toEqual({ from: { email: "no-responder@hubly.mx", name: "Hubly" }, to: "equipo@agencia.mx", subject: msg.subject, html: msg.html, text: msg.text, replyTo: "hola@hubly.mx" });
+    expect(captured[0]).toEqual({ from: { email: "no-responder@send.hubly.mx", name: "Hubly" }, to: "equipo@agencia.mx", subject: msg.subject, html: msg.html, text: msg.text, replyTo: "hola@hubly.mx" });
     const quotedAdapter = new CloudflareEmailAdapter({ from: '"Hubly, Equipo" <no-responder@hubly.mx>', binding: { async send(m) { captured.push(m); } } });
     await quotedAdapter.send(msg);
     expect(captured[1]?.from).toEqual({ email: "no-responder@hubly.mx", name: "Hubly, Equipo" });

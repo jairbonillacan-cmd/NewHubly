@@ -1,8 +1,11 @@
 import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
-import { and, asc, desc, eq, isNull, lte, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
 import type { ItemVisibility, Note as DomainNote, Todo as DomainTodo, WorkspaceKind, WorkspaceRole } from "@hubly/domain";
-import { ConcurrencyError, sortTodosForView } from "@hubly/domain";
+import {
+  ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT,
+  NOTE_CONTENT_MAX, sortTodosForView,
+} from "@hubly/domain";
 import type { NoteFilter, NoteRepository, TodoFilter, TodoRepository, UserPreferencesRepository } from "@hubly/application";
 import { notes, todos, userPreferences, userPresence, workspaceInvitations, workspaceMembers, workspaces } from "../schema-d1";
 import { getTenantExecutor, TenantAccessError, TenantDb } from "../tenant-db";
@@ -47,8 +50,16 @@ const nowIso = () => new Date().toISOString();
 const toIso = (d: Date | string) => (d instanceof Date ? d.toISOString() : new Date(d).toISOString());
 const canWriteShared = (role: WorkspaceRole) => role === "owner" || role === "admin" || role === "editor";
 const isAdminManagedRole = (role: string) => role === "editor" || role === "viewer";
+const clampLimit = (limit: number | undefined, fallback: number, max: number) =>
+  typeof limit === "number" && Number.isFinite(limit) ? Math.min(max, Math.max(1, Math.trunc(limit))) : fallback;
+const clampOffset = (offset: number | undefined) =>
+  typeof offset === "number" && Number.isFinite(offset) ? Math.max(0, Math.trunc(offset)) : 0;
 
 // Guarda SQL viva de permiso de remoción y protección del último owner (elimina TOCTOU en binding.batch).
+// UUID v4 generado en SQL para filas creadas con INSERT … SELECT (mismo formato que crypto.randomUUID()).
+const SQL_UUID_V4 = `lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+  substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6)))`;
+
 const CAN_REMOVE_MEMBER_SQL = `EXISTS (
   SELECT 1 FROM workspace_members tm
   JOIN workspaces w ON w.id = tm.workspace_id
@@ -104,7 +115,12 @@ export class D1NoteRepository implements NoteRepository {
 
   async findByWorkspace(workspaceId: string, _userId: string, filter?: NoteSearchFilter): Promise<DomainNote[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
-      const conds = [eq(notes.workspaceId, scope.workspaceId), or(eq(notes.visibility, "workspace"), eq(notes.createdBy, scope.userId))];
+      const limit = clampLimit(filter?.limit, DEFAULT_NOTES_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT);
+      const offset = clampOffset(filter?.offset);
+      const conds = [
+        eq(notes.workspaceId, scope.workspaceId),
+        filter?.onlyOwn ? eq(notes.createdBy, scope.userId) : or(eq(notes.visibility, "workspace"), eq(notes.createdBy, scope.userId)),
+      ];
       if (filter?.isPinned !== undefined) conds.push(eq(notes.isPinned, filter.isPinned));
       if (filter?.isArchived !== undefined) conds.push(eq(notes.isArchived, filter.isArchived));
       if (filter?.visibility !== undefined) conds.push(eq(notes.visibility, filter.visibility));
@@ -112,7 +128,13 @@ export class D1NoteRepository implements NoteRepository {
         const pattern = `%${escapeLikePattern(filter.query.trim()).toLowerCase()}%`;
         conds.push(sql`(lower(${notes.title}) LIKE ${pattern} ESCAPE '\\' OR lower(${notes.content}) LIKE ${pattern} ESCAPE '\\')`);
       }
-      const rows = await db.select().from(notes).where(and(...conds)).orderBy(desc(notes.isPinned), desc(notes.updatedAt));
+      const rows = await db
+        .select()
+        .from(notes)
+        .where(and(...conds))
+        .orderBy(desc(notes.isPinned), desc(notes.updatedAt), asc(notes.id))
+        .limit(limit)
+        .offset(offset);
       return rows.map((r) => this.mapRow(r));
     });
   }
@@ -122,6 +144,9 @@ export class D1NoteRepository implements NoteRepository {
   }
 
   async save(note: DomainNote): Promise<void> {
+    if (note.content.length > NOTE_CONTENT_MAX) {
+      throw new RangeError(`El contenido no puede superar los ${NOTE_CONTENT_MAX} caracteres`);
+    }
     await getTenantExecutor(this.tenant).forWorkspace(note.workspaceId, async (db, scope, binding) => {
       const [existing] = await db.select().from(notes).where(and(eq(notes.id, note.id), eq(notes.workspaceId, scope.workspaceId))).limit(1);
       const visibility: ItemVisibility = note.visibility ?? existing?.visibility ?? "private";
@@ -246,11 +271,33 @@ export class D1TodoRepository implements TodoRepository {
 
   async findByWorkspace(workspaceId: string, _userId: string, filter?: TodoFilter): Promise<DomainTodo[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (db, scope) => {
-      const conds = [eq(todos.workspaceId, scope.workspaceId), or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId))];
+      const limit = clampLimit(filter?.limit, DEFAULT_TODOS_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT);
+      const offset = clampOffset(filter?.offset);
+      const conds = [
+        eq(todos.workspaceId, scope.workspaceId),
+        filter?.onlyOwn ? eq(todos.createdBy, scope.userId) : or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId)),
+      ];
       if (filter?.noteId !== undefined) conds.push(filter.noteId === null ? isNull(todos.noteId) : eq(todos.noteId, filter.noteId));
       if (filter?.isDone !== undefined) conds.push(eq(todos.isDone, filter.isDone));
       if (filter?.visibility !== undefined) conds.push(eq(todos.visibility, filter.visibility));
-      const rows = await db.select().from(todos).where(and(...conds)).orderBy(asc(todos.dueDate), asc(todos.createdAt));
+      if (filter?.hasDueDate !== undefined) conds.push(filter.hasDueDate ? isNotNull(todos.dueDate) : isNull(todos.dueDate));
+      if (filter?.dueDateLte !== undefined) conds.push(and(isNotNull(todos.dueDate), lte(todos.dueDate, filter.dueDateLte))!);
+      if (filter?.dueDateGt !== undefined) conds.push(and(isNotNull(todos.dueDate), gt(todos.dueDate, filter.dueDateGt))!);
+      // En SQLite `NULL` ordena primero en `ASC`: colocar los pendientes activos con fecha antes que `NULL` y completados
+      // evita que tareas sin fecha desplacen a los pendientes vencidos o de «Hoy» al aplicar `LIMIT`.
+      const rows = await db
+        .select()
+        .from(todos)
+        .where(and(...conds))
+        .orderBy(
+          asc(todos.isDone),
+          sql`CASE WHEN ${todos.dueDate} IS NULL THEN 1 ELSE 0 END ASC`,
+          asc(todos.dueDate),
+          asc(todos.createdAt),
+          asc(todos.id),
+        )
+        .limit(limit)
+        .offset(offset);
       return rows.map((r) => this.mapRow(r));
     });
   }
@@ -266,7 +313,7 @@ export class D1TodoRepository implements TodoRepository {
         or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId)),
         eq(todos.isDone, false),
         lte(todos.dueDate, refDate),
-      ));
+      )).orderBy(asc(todos.dueDate), asc(todos.createdAt), asc(todos.id)).limit(DEFAULT_TODOS_PAGE_LIMIT);
       return res.map((r) => this.mapRow(r));
     });
     return sortTodosForView(rows, "today", refDate);
@@ -484,21 +531,25 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       if (!allowed) throw new TenantAccessError("No autorizado para cambiar el rol de este miembro");
 
       // Revalida en SQL vivo rol del actor, rol actual del objetivo, tipo 'agency' y último owner (sin TOCTOU).
-      const res = await binding.prepare(
-        `UPDATE workspace_members SET role = ?
-         WHERE workspace_id = ? AND user_id = ?
-           AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_members.workspace_id AND w.kind = 'agency')
-           AND (
-             (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'owner')
-               AND (workspace_members.user_id <> ? OR workspace_members.role = 'owner'))
-             OR (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'admin')
-               AND workspace_members.user_id <> ? AND workspace_members.role IN ('editor', 'viewer') AND ? IN ('editor', 'viewer'))
-           )
-           AND (workspace_members.role <> 'owner' OR ? = 'owner'
-             OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
-         RETURNING user_id`,
-      ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role).all<{ user_id: string }>();
-      if (!res.results.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
+      // Las invitaciones pendientes que el nuevo rol ya no autoriza las revoca el trigger
+      // trg_workspace_members_revoke_invitations_on_role (0006, #353).
+      const [res] = await binding.batch([
+        binding.prepare(
+          `UPDATE workspace_members SET role = ?
+           WHERE workspace_id = ? AND user_id = ?
+             AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_members.workspace_id AND w.kind = 'agency')
+             AND (
+               (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'owner')
+                 AND (workspace_members.user_id <> ? OR workspace_members.role = 'owner'))
+               OR (EXISTS (SELECT 1 FROM workspace_members am WHERE am.workspace_id = workspace_members.workspace_id AND am.user_id = ? AND am.role = 'admin')
+                 AND workspace_members.user_id <> ? AND workspace_members.role IN ('editor', 'viewer') AND ? IN ('editor', 'viewer'))
+             )
+             AND (workspace_members.role <> 'owner' OR ? = 'owner'
+               OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
+           RETURNING user_id`,
+        ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role),
+      ]);
+      if (!res?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
@@ -524,7 +575,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       const candidatePersonalId = crypto.randomUUID(), ts = nowIso();
       const personalWsSubquery = "(SELECT w.id FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ? ORDER BY w.created_at ASC LIMIT 1)";
       const hasPersonalSubquery = `EXISTS (SELECT 1 FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ?)`;
-      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
+      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
 
       const stmts: D1PreparedStatement[] = [
         binding.prepare(
@@ -536,7 +587,8 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND ${hasPrivateSubquery}`,
         ).bind(
           candidatePersonalId, `workspace-${candidatePersonalId.replaceAll("-", "").slice(0, 12)}`, ts, ts,
-          ...guardBinds, targetUserId, targetUserId, wsId, wsId, targetUserId, wsId, targetUserId,
+          ...guardBinds, targetUserId, targetUserId, wsId,
+          wsId, targetUserId, wsId, targetUserId, wsId, targetUserId, wsId, targetUserId,
         ),
         binding.prepare(
           "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) SELECT id, ?, 'owner', ? FROM workspaces WHERE id = ?",
@@ -548,12 +600,35 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
+          `UPDATE content_pieces
+           SET brand_id = CASE
+                 WHEN brand_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM brands b
+                   WHERE b.workspace_id = content_pieces.workspace_id AND b.id = content_pieces.brand_id
+                     AND b.created_by = ? AND b.visibility = 'private'
+                 ) THEN NULL ELSE brand_id END,
+               assignee_id = CASE WHEN assignee_id IS NOT NULL AND assignee_id <> ? THEN NULL ELSE assignee_id END
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, targetUserId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
           `UPDATE notes SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `UPDATE todos SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // Mover marcas privadas cascada piezas privadas ligadas y sus eventos vía ON UPDATE CASCADE.
+        binding.prepare(
+          `UPDATE brands SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
@@ -566,11 +641,30 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
+          `DELETE FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `DELETE FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        // Desasigna las piezas del miembro saliente dejando el evento a nombre de quien ejecuta la remoción (#354).
+        // El trigger trg_workspace_members_clear_content_assignee (0005) solo cubre bajas fuera del repositorio.
+        binding.prepare(
+          `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+           SELECT ${SQL_UUID_V4}, workspace_id, id, 'assigned', assignee_id, NULL, ?, ?
+           FROM content_pieces WHERE workspace_id = ? AND assignee_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(scope.userId, ts, wsId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces SET assignee_id = NULL WHERE workspace_id = ? AND assignee_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, ...guardBinds),
+        // Sus invitaciones pendientes las revoca el trigger trg_workspace_members_revoke_invitations_on_delete (0006).
+        binding.prepare(
           `DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND ${CAN_REMOVE_MEMBER_SQL} RETURNING user_id`,
         ).bind(wsId, targetUserId, ...guardBinds),
       ];
       const results = await binding.batch(stmts);
-      if (!results.at(-1)?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
+      if (!results[stmts.length - 1]?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
@@ -607,23 +701,32 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       const email = input.email.trim().toLowerCase();
       const tokenHash = input.tokenHash.trim().toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(tokenHash)) throw new Error("Hash de token de invitación inválido");
-      const id = crypto.randomUUID(), ts = nowIso();
-      const expIso = input.expiresAt ? toIso(input.expiresAt) : new Date(Date.now() + 7 * 86400_000).toISOString();
+      const id = crypto.randomUUID(), nowMs = Date.now(), ts = new Date(nowMs).toISOString();
+      const maxInvitationTtlMs = 7 * 86_400_000;
+      const expDate = input.expiresAt !== undefined ? new Date(input.expiresAt) : new Date(nowMs + maxInvitationTtlMs);
+      if (Number.isNaN(expDate.getTime())) throw new Error("Fecha de caducidad de invitación inválida");
+      if (expDate.getTime() > nowMs + maxInvitationTtlMs) {
+        throw new Error("La caducidad de la invitación no puede superar los 7 días");
+      }
+      const expIso = expDate.toISOString();
 
+      // NV-6: cualquier emisor autorizado puede limpiar invitaciones YA vencidas (expires_at <= ts) del mismo correo
+      // antes de emitir una nueva invitación válida para su rol, sin tocar jamás invitaciones activas de mayor privilegio.
       const actorAuthSql = `EXISTS (SELECT 1 FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id WHERE m.workspace_id = ? AND m.user_id = ? AND w.kind = 'agency' AND (m.role = 'owner' OR (m.role = 'admin' AND ? IN ('editor', 'viewer'))))`;
       const [, insertRes] = await binding.batch([
         binding.prepare(
           `UPDATE workspace_invitations SET revoked_at = ?
            WHERE workspace_id = ? AND email = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at <= ?
-             AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ? AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer'))))`,
-        ).bind(ts, wsId, email, ts, scope.userId),
+             AND ${actorAuthSql}`,
+        ).bind(ts, wsId, email, ts, wsId, scope.userId, input.role),
         binding.prepare(
           `INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at)
            SELECT ?, ?, ?, ?, ?, ?, ?, ?
            WHERE ${actorAuthSql}
+             AND ? <= strftime('%Y-%m-%dT%H:%M:%fZ', ?, '+7 days', '+1 second')
              AND (SELECT count(*) FROM workspace_invitations WHERE workspace_id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?) < 20
            RETURNING id, workspace_id AS workspaceId, email, role, invited_by AS invitedBy, expires_at AS expiresAt, accepted_at AS acceptedAt, accepted_by AS acceptedBy, revoked_at AS revokedAt, created_at AS createdAt`,
-        ).bind(id, wsId, email, input.role, tokenHash, scope.userId, expIso, ts, wsId, scope.userId, input.role, wsId, ts),
+        ).bind(id, wsId, email, input.role, tokenHash, scope.userId, expIso, ts, wsId, scope.userId, input.role, expIso, ts, wsId, ts),
       ]);
       const row = (insertRes?.results?.[0] ?? null) as Parameters<typeof mapInv>[0] | null;
       if (!row) throw new Error("Se alcanzó el límite máximo de 20 invitaciones pendientes activas por agencia");
@@ -675,7 +778,14 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         binding.prepare(
           `UPDATE workspace_invitations SET accepted_at = ?, accepted_by = ?
            WHERE id = ? AND accepted_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+             AND expires_at <= strftime('%Y-%m-%dT%H:%M:%fZ', created_at, '+7 days', '+1 second')
              AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = workspace_invitations.workspace_id AND w.kind = 'agency')
+             AND EXISTS (
+               SELECT 1 FROM workspace_members inviter
+               WHERE inviter.workspace_id = workspace_invitations.workspace_id
+                 AND inviter.user_id = workspace_invitations.invited_by
+                 AND (inviter.role = 'owner' OR (inviter.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer')))
+             )
              AND EXISTS (SELECT 1 FROM user u WHERE u.id = ? AND u.email_verified = 1 AND lower(trim(u.email)) = workspace_invitations.email)
              AND NOT EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = workspace_invitations.workspace_id AND m.user_id = ?)
            RETURNING id`,

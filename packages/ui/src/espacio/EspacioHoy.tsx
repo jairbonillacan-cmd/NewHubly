@@ -72,6 +72,9 @@ export interface EspacioHoyProps {
   timezone?: string | undefined;
   todos: EspacioTodo[];
   notes: EspacioNote[];
+  hasMoreNotes?: boolean | undefined;
+  loadingMoreNotes?: boolean | undefined;
+  onLoadMoreNotes?: (() => void) | undefined;
   noteSaveStates: Record<string, NoteSaveState>;
   actionError?: { message: string; onRetry: () => void } | null;
   captureError?: string | null;
@@ -462,6 +465,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
       openNoteId={openNoteId}
       onOpen={openNote}
       onCreateNote={() => void createNote()}
+      hasMoreNotes={props.hasMoreNotes}
+      loadingMoreNotes={props.loadingMoreNotes}
+      onLoadMoreNotes={props.onLoadMoreNotes}
       onClose={() => setPrefs({ paneles: { notas: false } })}
       className={className}
     />

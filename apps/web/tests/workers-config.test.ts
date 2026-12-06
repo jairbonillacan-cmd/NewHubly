@@ -65,6 +65,12 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     };
 
     expect(parsed.name).toBe("hubly-web");
+    // Fase 6: `main` en preview.hubly.mx y cada PR en su URL de versión (ambos detrás de Access); el workers.dev
+    // base apagado. `preview_urls: false` dejaría a los PR sin URL alcanzable (hallazgo P1 de Codex en #358).
+    const rootRouting = parsed as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(rootRouting.workers_dev).toBe(false);
+    expect(rootRouting.preview_urls).toBe(true);
+    expect(rootRouting.routes).toEqual([{ pattern: "preview.hubly.mx", custom_domain: true }]);
     expect(parsed.compatibility_flags).toContain("nodejs_compat");
     expect(parsed.main).toBe("vinext/server/fetch-handler");
     expect(parsed.assets.binding).toBe("ASSETS");
@@ -79,7 +85,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       traces: { enabled: true },
     });
     expect(parsed.vars).toEqual({
-      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+      EMAIL_FROM: "Hubly <no-responder@send.hubly.mx>",
     });
     expect(parsed.vars.SITE_URL).toBeUndefined();
     expect(parsed.vars.NEXT_PUBLIC_SITE_URL).toBeUndefined();
@@ -87,6 +93,11 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
 
     const prod = parsed.env.production;
     expect(prod.name).toBe("hubly-web-prod");
+    // Fase 6: producción solo en el dominio canónico, nunca expuesta en *.workers.dev ni en URLs de preview.
+    const prodRouting = prod as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(prodRouting.workers_dev).toBe(false);
+    expect(prodRouting.preview_urls).toBe(false);
+    expect(prodRouting.routes).toEqual([{ pattern: "hubly.mx", custom_domain: true }]);
     expect(prod.d1_databases).toEqual([
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
@@ -95,7 +106,9 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       SITE_URL: "https://hubly.mx",
       NEXT_PUBLIC_SITE_URL: "https://hubly.mx",
       EMAIL_PROVIDER: "resend",
-      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+      EMAIL_FROM: "Hubly <no-responder@send.hubly.mx>",
+      NEXT_PUBLIC_TURNSTILE_SITE_KEY: expect.stringMatching(/^0x4[A-Za-z0-9_-]{18,}$/),
+      TURNSTILE_ALLOWED_HOSTNAMES: "hubly.mx",
     });
     expect(prod.observability).toEqual({
       enabled: true,
@@ -103,6 +116,26 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       logs: { enabled: true, invocation_logs: true },
       traces: { enabled: true },
     });
+
+    // Fase 6: los UUID de D1 deben ser reales y distintos entre dev y prod (nunca el placeholder nulo
+    // ni la misma base para previews y producción).
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    const devId = (parsed.d1_databases[0] as { database_id?: string }).database_id;
+    const prodId = (prod.d1_databases[0] as { database_id?: string }).database_id;
+    expect(devId).toMatch(uuid);
+    expect(prodId).toMatch(uuid);
+    expect(devId).not.toBe("00000000-0000-0000-0000-000000000000");
+    expect(prodId).not.toBe("00000000-0000-0000-0000-000000000000");
+    expect(devId).not.toBe(prodId);
+    // La raíz (previews/local) nunca hereda la Site Key ni los hostnames de producción.
+    expect(parsed.vars.NEXT_PUBLIC_TURNSTILE_SITE_KEY).toBeUndefined();
+    expect(parsed.vars.TURNSTILE_ALLOWED_HOSTNAMES).toBeUndefined();
+
+    // El remitente debe pertenecer al dominio verificado en Resend (`send.hubly.mx`); con `@hubly.mx`
+    // Resend rechaza todos los envíos (hallazgo de Fase 6).
+    for (const from of [parsed.vars.EMAIL_FROM, prod.vars.EMAIL_FROM]) {
+      expect(from).toMatch(/<[^@\s>]+@send\.hubly\.mx>$/);
+    }
 
     for (const secretKey of ["BETTER_AUTH_SECRET", "RESEND_API_KEY", "R2_SECRET_ACCESS_KEY", "TURNSTILE_SECRET_KEY"]) {
       expect(parsed.vars[secretKey]).toBeUndefined();

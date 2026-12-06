@@ -4,6 +4,13 @@
   // en local van en `.dev.vars` (ignorado por Git) y en Cloudflare vía `wrangler secret put`.
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "hubly-web",
+  // Previews: la versión activa (`main`) vive en `preview.hubly.mx`; cada PR (`wrangler versions upload`) tiene su
+  // URL de versión `<id>-hubly-web.<subdominio>.workers.dev`. Todas están detrás de Cloudflare Access (app
+  // `hubly-preview`, solo el dueño, que cubre también `*-hubly-web.*.workers.dev`). El `workers.dev` base sigue
+  // apagado. No afecta a `pnpm dev`.
+  "workers_dev": false,
+  "preview_urls": true,
+  "routes": [{ "pattern": "preview.hubly.mx", "custom_domain": true }],
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
   "main": "vinext/server/fetch-handler",
@@ -18,8 +25,8 @@
     {
       "binding": "DB",
       "database_name": "hubly-dev",
-      // Placeholder local/dry-run: el dueño sustituirá este UUID al aprovisionar D1 en Fase 6.
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // UUID real de `hubly-dev` (Fase 6). No es secreto: identifica la base, no da acceso.
+      "database_id": "98b2bc32-2dcd-42c2-83ed-37956f8ea316",
       "migrations_dir": "../../packages/db/migrations"
     }
   ],
@@ -43,18 +50,23 @@
   "vars": {
     // Raíz aislada para desarrollo local y previews (`hubly-dev`): omite SITE_URL, NEXT_PUBLIC_SITE_URL y EMAIL_PROVIDER
     // para conservar los fallbacks locales (`http://127.0.0.1:3100` e `InMemoryEmailAdapter`) y evitar apuntar a `https://hubly.mx`.
-    "EMAIL_FROM": "Hubly <no-responder@hubly.mx>"
+    "EMAIL_FROM": "Hubly <no-responder@send.hubly.mx>"
   },
   "env": {
     // El build de producción con `@cloudflare/vite-plugin` requiere `CLOUDFLARE_ENV=production` antes de `wrangler deploy`.
     "production": {
       "name": "hubly-web-prod",
+      // Producción solo se sirve en el dominio canónico: sin `*.workers.dev` ni URLs de preview públicas
+      // (Turnstile y Better Auth rechazan esos hostnames). `wrangler deploy --env production` crea el dominio.
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [{ "pattern": "hubly.mx", "custom_domain": true }],
       "d1_databases": [
         {
           "binding": "DB",
           "database_name": "hubly-prod",
-          // Placeholder antes del cutover de Fase 6: el dueño sustituirá este UUID al crear `hubly-prod`.
-          "database_id": "00000000-0000-0000-0000-000000000000",
+          // UUID real de `hubly-prod` (Fase 6). No es secreto: identifica la base, no da acceso.
+          "database_id": "00412c93-b808-40df-9415-493c0b7b4f4d",
           "migrations_dir": "../../packages/db/migrations"
         }
       ],
@@ -79,7 +91,10 @@
         "SITE_URL": "https://hubly.mx",
         "NEXT_PUBLIC_SITE_URL": "https://hubly.mx",
         "EMAIL_PROVIDER": "resend",
-        "EMAIL_FROM": "Hubly <no-responder@hubly.mx>"
+        "EMAIL_FROM": "Hubly <no-responder@send.hubly.mx>",
+        // Site Key pública del widget Turnstile `hubly-prod` (solo hostname `hubly.mx`). La Secret Key va con `wrangler secret put`.
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGizP39Spmo3e1Ae",
+        "TURNSTILE_ALLOWED_HOSTNAMES": "hubly.mx"
       }
     }
   }
