@@ -107,6 +107,9 @@ describe("Seguridad de invitaciones D1 (#307 Pista 3 y NV-6)", () => {
     await insert("ttl-ok@hubly.mx", "2026-12-08T00:00:01.000Z");
     await expect(insert("ttl-late@hubly.mx", "2026-12-08T00:00:01.001Z")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
     await expect(insert("ttl-bad@hubly.mx", "no-es-fecha")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+    // Formatos que julianday() acepta pero que el repositorio compara mal como texto (revisión independiente de #361).
+    await expect(insert("ttl-julian@hubly.mx", "2461380.5")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+    await expect(insert("ttl-space@hubly.mx", "2026-12-02 00:00:00")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
     // Tampoco se puede alargar una invitación existente ni retrasar su creación para ganar margen.
     await expect(
       testEnv.DB.prepare("UPDATE workspace_invitations SET expires_at = '2099-01-01T00:00:00.000Z' WHERE workspace_id = ? AND email = 'ttl-ok@hubly.mx'").bind(agencyId).run(),
@@ -155,6 +158,14 @@ describe("Seguridad de invitaciones D1 (#307 Pista 3 y NV-6)", () => {
     const pending = await wsOf(U_OWNER_1).listPendingInvitations(agencyId);
     expect(pending.map((i) => i.id)).toEqual([reinvite.id]);
     expect(byOwner2.id).not.toBe(reinvite.id);
+
+    // 3b. Reasignar la membresía del emisor a otro usuario con SQL directo también revoca sus invitaciones.
+    const byOwner1 = await wsOf(U_OWNER_1).createInvitationWithTokenHash({
+      workspaceId: agencyId, email: "invitee2@hubly.mx", role: "viewer", tokenHash: await sha256Hex("tok-orphan-rekey"),
+    });
+    await testEnv.DB.prepare("UPDATE workspace_members SET user_id = ? WHERE workspace_id = ? AND user_id = ?").bind(U_INVITEE_3, agencyId, U_OWNER_1).run();
+    expect((await wsOf(U_INVITEE_3).listPendingInvitations(agencyId)).map((i) => i.id)).not.toContain(byOwner1.id);
+    await expect(wsOf(U_INVITEE_2, "invitee2@hubly.mx").acceptInvitation("tok-orphan-rekey")).rejects.toThrow(/inválida|vencida/i);
 
     // 4. Borrar el espacio completo sigue cayendo en cascada sin errores.
     await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(agencyId).run();
