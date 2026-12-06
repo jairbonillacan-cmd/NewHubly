@@ -708,4 +708,168 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     expect(await peerAtt.findAccessibleAttachment(dmAtt.id)).toBeNull();
     await expect(peerAtt.listMessageAttachments(dm, dmMsg.id)).rejects.toBeInstanceOf(ChatAccessError);
   });
+
+  it("ejecuta sync() e history() en un único batch atómico y bloquea lecturas tras revocación TOCTOU", async () => {
+    const ws = await createSeededAgency("Agencia TOCTOU");
+    const general = await chatOf(U_OWNER, ws).ensureGeneral();
+    await chatOf(U_EDITOR, ws).command({
+      kind: "send",
+      workspaceId: ws,
+      conversationId: general,
+      retryKey: crypto.randomUUID(),
+      body: "Anuncio general",
+      mentionedUserIds: [U_PEER],
+    });
+    const dm = (await chatOf(U_EDITOR, ws).command({ kind: "openDirect", workspaceId: ws, recipientId: U_PEER })).conversationId;
+    await chatOf(U_EDITOR, ws).command({
+      kind: "send",
+      workspaceId: ws,
+      conversationId: dm,
+      retryKey: crypto.randomUUID(),
+      body: "Secreto en DM",
+      mentionedUserIds: [U_PEER],
+    });
+    await chatOf(U_EDITOR, ws).command({ kind: "typing", workspaceId: ws, conversationId: dm });
+    await chatOf(U_EDITOR, ws).command({ kind: "typing", workspaceId: ws, conversationId: general });
+
+    const wrapWithHook = (
+      beforeBatch: (count: number) => Promise<void> | void,
+      afterBatch?: (results: Array<{ results?: unknown[] }>) => void,
+    ): D1Database =>
+      ({
+        prepare: (query: string) => testEnv.DB.prepare(query),
+        exec: (query: string) => testEnv.DB.exec(query),
+        dump: () => testEnv.DB.dump(),
+        batch: async <T = unknown>(statements: D1PreparedStatement[]) => {
+          await beforeBatch(statements.length);
+          const results = await testEnv.DB.batch<T>(statements);
+          afterBatch?.(results);
+          return results;
+        },
+      }) as unknown as D1Database;
+
+    // 1) sync(undefined, 0) usa 1 batch de 2 sentencias (summaries + unreadMentions)
+    const noIdCounts: number[] = [];
+    const peerNoIdSync = await new D1ChatRepository(
+      new TenantDb(wrapWithHook((n) => { noIdCounts.push(n); }), { userId: U_PEER, emailVerified: true }),
+      ws,
+    ).sync(undefined, 0);
+    expect(noIdCounts).toEqual([2]);
+    expect(peerNoIdSync.conversationAvailable).toBe(true);
+    expect(peerNoIdSync.conversations.some((c) => c.id === dm)).toBe(true);
+
+    // 2) Degradación TOCTOU justo después de resolveScope y antes del batch de sync(dm, 0):
+    //    changes y typing deben devolver 0 filas directamente en SQL y general pasa a writable=false
+    const syncBatchSizes: number[] = [];
+    let syncRawResults: Array<{ results?: unknown[] }> = [];
+    let demotedOnSync = false;
+    const peerSyncRes = await new D1ChatRepository(
+      new TenantDb(
+        wrapWithHook(
+          async (n) => {
+            syncBatchSizes.push(n);
+            if (!demotedOnSync) {
+              demotedOnSync = true;
+              await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+            }
+          },
+          (results) => {
+            syncRawResults = results;
+          },
+        ),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).sync(dm, 0);
+    expect(syncBatchSizes).toEqual([4]);
+    expect(syncRawResults[2]?.results).toEqual([]);
+    expect(syncRawResults[3]?.results).toEqual([]);
+    expect(peerSyncRes).toEqual({
+      conversations: [expect.objectContaining({ id: general, writable: false })],
+      conversationAvailable: false,
+      changes: [],
+      after: 0,
+      hasMore: false,
+      reactions: {},
+      typingUserIds: [],
+      unreadMentions: [expect.objectContaining({ conversationId: general })],
+    });
+
+    // 3) Restaurar a editor y simular degradación TOCTOU antes del batch de history(dm)
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "editor");
+    const historyBatchSizes: number[] = [];
+    let historyRawResults: Array<{ results?: unknown[] }> = [];
+    const peerHistoryRes = await new D1ChatRepository(
+      new TenantDb(
+        wrapWithHook(
+          async (n) => {
+            historyBatchSizes.push(n);
+            await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_PEER, "viewer");
+          },
+          (results) => {
+            historyRawResults = results;
+          },
+        ),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).history(dm);
+    expect(historyBatchSizes).toEqual([2]);
+    expect(historyRawResults[0]?.results).toEqual([]);
+    expect(historyRawResults[1]?.results).toEqual([]);
+    expect(peerHistoryRes).toBeNull();
+
+    // 4) Remoción total TOCTOU antes del batch de sync(general, 0) e history(general)
+    const removedSyncRaw: Array<{ results?: unknown[] }>[] = [];
+    const removedSync = await new D1ChatRepository(
+      new TenantDb(
+        wrapWithHook(
+          async () => {
+            await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_PEER);
+          },
+          (results) => {
+            removedSyncRaw.push(results);
+          },
+        ),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).sync(general, 0);
+    expect(removedSyncRaw[0]?.[2]?.results).toEqual([]);
+    expect(removedSyncRaw[0]?.[3]?.results).toEqual([]);
+    expect(removedSync).toEqual({
+      conversations: [],
+      conversationAvailable: false,
+      changes: [],
+      after: 0,
+      hasMore: false,
+      reactions: {},
+      typingUserIds: [],
+      unreadMentions: [],
+    });
+
+    // Re-insertar como viewer y remover justo antes del batch de history(general)
+    await testEnv.DB
+      .prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'viewer', ?)")
+      .bind(ws, U_PEER, new Date().toISOString())
+      .run();
+    const removedHistoryRaw: Array<{ results?: unknown[] }>[] = [];
+    const removedHistory = await new D1ChatRepository(
+      new TenantDb(
+        wrapWithHook(
+          async () => {
+            await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_PEER);
+          },
+          (results) => {
+            removedHistoryRaw.push(results);
+          },
+        ),
+        { userId: U_PEER, emailVerified: true },
+      ),
+      ws,
+    ).history(general);
+    expect(removedHistoryRaw[0]?.[0]?.results).toEqual([]);
+    expect(removedHistoryRaw[0]?.[1]?.results).toEqual([]);
+    expect(removedHistory).toBeNull();
+  });
 });

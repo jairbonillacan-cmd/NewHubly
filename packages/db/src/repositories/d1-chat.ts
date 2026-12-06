@@ -76,7 +76,7 @@ function utf8ByteLength(value: string): number {
 
 /** Misma validación O(n) libre de ReDoS que `packages/contracts/src/chat.ts` y compatible con el CHECK de D1. */
 function isValidReactionEmoji(value: string): boolean {
-  if (!value) return false;
+  if (!value || value.length > REACTION_EMOJI_MAX_BYTES) return false;
   const byteLength = utf8ByteLength(value);
   if (byteLength < 1 || byteLength > REACTION_EMOJI_MAX_BYTES) return false;
   let graphemeCount = 0;
@@ -176,6 +176,7 @@ type RawMessageRow = {
   threadRootId?: string | null; threadReplyCount?: number; threadLastReplyAt?: string | null;
 };
 type RawReactionRow = { messageId: string; emoji: string; userId: string; createdAt: string };
+type RawUnreadMentionRow = { messageId: string; conversationId: string; createdAt: string };
 type RawAttachmentItemRow = {
   messageId: string; id: string; fileName: string; mimeType: D1ChatAttachmentMimeType;
   byteSize: number; width: number | null; height: number | null;
@@ -216,13 +217,35 @@ function mapExportMessage(row: RawMessageRow): ChatMessage {
   };
 }
 
-async function hydrateMessages(binding: D1Database, wsId: string, convId: string, rows: readonly RawMessageRow[]): Promise<ChatMessage[]> {
+async function hydrateMessages(
+  binding: D1Database,
+  wsId: string,
+  convId: string,
+  actorId: string,
+  rows: readonly RawMessageRow[],
+): Promise<ChatMessage[]> {
   if (rows.length === 0) return [];
   const ids = rows.map((r) => r.id);
   const ph = ids.map(() => "?").join(", ");
   const [reactionsRes, attachmentsRes] = await binding.batch([
-    binding.prepare(`SELECT message_id AS messageId, emoji, user_id AS userId, created_at AS createdAt FROM chat_reactions WHERE workspace_id = ? AND conversation_id = ? AND message_id IN (${ph}) ORDER BY created_at ASC, user_id ASC`).bind(wsId, convId, ...ids),
-    binding.prepare(`SELECT message_id AS messageId, id, file_name AS fileName, mime_type AS mimeType, byte_size AS byteSize, width, height FROM chat_attachments WHERE workspace_id = ? AND conversation_id = ? AND message_id IN (${ph}) ORDER BY created_at ASC, id ASC`).bind(wsId, convId, ...ids),
+    binding
+      .prepare(
+        `SELECT r.message_id AS messageId, r.emoji, r.user_id AS userId, r.created_at AS createdAt
+         FROM chat_reactions r
+         JOIN chat_conversations c ON c.workspace_id = r.workspace_id AND c.id = r.conversation_id
+         WHERE r.workspace_id = ? AND r.conversation_id = ? AND r.message_id IN (${ph}) AND ${visibleConvGuard("c")}
+         ORDER BY r.created_at ASC, r.user_id ASC`,
+      )
+      .bind(wsId, convId, ...ids, actorId),
+    binding
+      .prepare(
+        `SELECT a.message_id AS messageId, a.id, a.file_name AS fileName, a.mime_type AS mimeType, a.byte_size AS byteSize, a.width, a.height
+         FROM chat_attachments a
+         JOIN chat_conversations c ON c.workspace_id = a.workspace_id AND c.id = a.conversation_id
+         WHERE a.workspace_id = ? AND a.conversation_id = ? AND a.message_id IN (${ph}) AND ${visibleConvGuard("c")}
+         ORDER BY a.created_at ASC, a.id ASC`,
+      )
+      .bind(wsId, convId, ...ids, actorId),
   ]);
 
   const reactionsByMessage = new Map<string, Map<string, { firstAt: string; userIds: string[] }>>();
@@ -263,36 +286,42 @@ async function hydrateMessages(binding: D1Database, wsId: string, convId: string
 export class D1ChatRepository implements ChatRepository {
   constructor(private readonly tenant: TenantDb, private readonly workspaceId: string) {}
 
-  private async summaries(binding: D1Database, scope: TenantScope, conversationId?: string): Promise<ChatConversation[]> {
-    const binds: unknown[] = [scope.userId, scope.role, scope.userId, scope.userId, scope.userId, scope.workspaceId, scope.userId];
+  private summariesStmt(binding: D1Database, scope: TenantScope, conversationId?: string): D1PreparedStatement {
+    const binds: unknown[] = [scope.userId, scope.userId, scope.userId, scope.userId, scope.workspaceId, scope.userId];
     if (conversationId) binds.push(conversationId);
-    const res = await binding
+    return binding
       .prepare(
         `SELECT c.id, c.kind, c.slug,
                 CASE WHEN c.kind = 'direct' THEN (CASE WHEN c.member_low = ? THEN c.member_high ELSE c.member_low END) ELSE NULL END AS peerId,
                 CASE WHEN c.archived_at IS NOT NULL THEN 1 ELSE 0 END AS archived,
-                CASE WHEN c.archived_at IS NULL AND ? IN ('owner', 'admin', 'editor') AND (c.kind = 'channel' OR pm.role IN ('owner', 'admin', 'editor')) THEN 1 ELSE 0 END AS writable,
+                CASE WHEN ${writableConvGuard("c")} THEN 1 ELSE 0 END AS writable,
                 CASE WHEN EXISTS (
                   SELECT 1 FROM chat_messages m WHERE m.workspace_id = c.workspace_id AND m.conversation_id = c.id
                     AND m.author_id <> ? AND m.deleted_at IS NULL AND m.thread_root_id IS NULL AND m.message_number > COALESCE(r.message_number, 0)
                 ) THEN 1 ELSE 0 END AS unread,
                 c.last_change_number AS changeCursor
          FROM chat_conversations c
-         LEFT JOIN workspace_members pm ON pm.workspace_id = c.workspace_id AND pm.user_id = (CASE WHEN c.member_low = ? THEN c.member_high ELSE c.member_low END)
          LEFT JOIN chat_reads r ON r.workspace_id = c.workspace_id AND r.conversation_id = c.id AND r.user_id = ?
          WHERE c.workspace_id = ? AND ${visibleConvGuard("c")} ${conversationId ? "AND c.id = ?" : ""}
          ORDER BY (c.archived_at IS NOT NULL) ASC, (COALESCE(c.slug, '') <> 'general') ASC, (c.slug IS NULL) ASC, c.slug ASC, c.created_at DESC, c.id ASC`,
       )
-      .bind(...binds).all<RawConversationRow>();
+      .bind(...binds);
+  }
 
-    return res.results.map((r) => ({
+  private mapConversations(rows: readonly RawConversationRow[]): ChatConversation[] {
+    return rows.map((r) => ({
       id: r.id, kind: r.kind, slug: r.slug ?? null, peerId: r.peerId ?? null,
       archived: Boolean(r.archived), writable: Boolean(r.writable), unread: Boolean(r.unread), changeCursor: r.changeCursor,
     }));
   }
 
-  private async unreadMentions(binding: D1Database, scope: TenantScope): Promise<ChatUnreadMentionItem[]> {
-    const res = await binding
+  private async summaries(binding: D1Database, scope: TenantScope, conversationId?: string): Promise<ChatConversation[]> {
+    const res = await this.summariesStmt(binding, scope, conversationId).all<RawConversationRow>();
+    return this.mapConversations(res.results);
+  }
+
+  private unreadMentionsStmt(binding: D1Database, scope: TenantScope): D1PreparedStatement {
+    return binding
       .prepare(
         `SELECT n.message_id AS messageId, n.conversation_id AS conversationId, n.created_at AS createdAt
          FROM chat_mentions n
@@ -301,9 +330,11 @@ export class D1ChatRepository implements ChatRepository {
          WHERE n.workspace_id = ? AND n.mentioned_user_id = ? AND n.read_at IS NULL AND ${visibleConvGuard("c")}
          ORDER BY n.created_at ASC, n.message_id ASC LIMIT ?`,
       )
-      .bind(scope.workspaceId, scope.userId, scope.userId, MENTION_LIMIT)
-      .all<{ messageId: string; conversationId: string; createdAt: string }>();
-    return res.results.map((r) => ({ messageId: r.messageId, conversationId: r.conversationId, createdAt: toIso(r.createdAt) }));
+      .bind(scope.workspaceId, scope.userId, scope.userId, MENTION_LIMIT);
+  }
+
+  private mapUnreadMentions(rows: readonly RawUnreadMentionRow[]): ChatUnreadMentionItem[] {
+    return rows.map((r) => ({ messageId: r.messageId, conversationId: r.conversationId, createdAt: toIso(r.createdAt) }));
   }
 
   conversations(): Promise<ChatConversation[]> {
@@ -337,36 +368,64 @@ export class D1ChatRepository implements ChatRepository {
 
   history(id: string, before?: number, threadRootId?: string): Promise<ChatHistory | null> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
-      const [conversation] = await this.summaries(binding, scope, id);
-      if (!conversation) return null;
-      const binds: unknown[] = [scope.workspaceId, id];
+      const msgBinds: unknown[] = [scope.workspaceId, id, scope.userId];
       let filterSql = threadRootId ? "AND m.thread_root_id = ?" : "AND m.thread_root_id IS NULL";
-      if (threadRootId) binds.push(threadRootId);
-      if (before !== undefined) { filterSql += " AND m.message_number < ?"; binds.push(before); }
-      binds.push(PAGE_SIZE + 1);
-      const res = await binding
-        .prepare(`${MESSAGE_SELECT_SQL} FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? ${filterSql} ORDER BY m.message_number DESC LIMIT ?`)
-        .bind(...binds).all<RawMessageRow>();
-      const messages = await hydrateMessages(binding, scope.workspaceId, id, res.results.slice(0, PAGE_SIZE).reverse());
-      return { conversation, messages, before: res.results.length > PAGE_SIZE ? (messages[0]?.number ?? null) : null };
+      if (threadRootId) msgBinds.push(threadRootId);
+      if (before !== undefined) { filterSql += " AND m.message_number < ?"; msgBinds.push(before); }
+      msgBinds.push(PAGE_SIZE + 1);
+      const [convRes, msgRes] = await binding.batch([
+        this.summariesStmt(binding, scope, id),
+        binding
+          .prepare(
+            `${MESSAGE_SELECT_SQL} FROM chat_messages m
+             JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+             WHERE m.workspace_id = ? AND m.conversation_id = ? AND ${visibleConvGuard("c")} ${filterSql}
+             ORDER BY m.message_number DESC LIMIT ?`,
+          )
+          .bind(...msgBinds),
+      ]);
+      const [conversation] = this.mapConversations((convRes?.results ?? []) as RawConversationRow[]);
+      if (!conversation) return null;
+      const rawRows = (msgRes?.results ?? []) as RawMessageRow[];
+      const messages = await hydrateMessages(binding, scope.workspaceId, id, scope.userId, rawRows.slice(0, PAGE_SIZE).reverse());
+      return { conversation, messages, before: rawRows.length > PAGE_SIZE ? (messages[0]?.number ?? null) : null };
     });
   }
 
   sync(id: string | undefined, after: number): Promise<ChatSync> {
     return runForAgency(this.tenant, this.workspaceId, async (_db, scope, binding) => {
-      const conversations = await this.summaries(binding, scope);
-      const unreadMentions = await this.unreadMentions(binding, scope);
+      const stmts: D1PreparedStatement[] = [
+        this.summariesStmt(binding, scope),
+        this.unreadMentionsStmt(binding, scope),
+      ];
+      if (id) {
+        stmts.push(
+          binding
+            .prepare(
+              `${MESSAGE_SELECT_SQL} FROM chat_messages m
+               JOIN chat_conversations c ON c.workspace_id = m.workspace_id AND c.id = m.conversation_id
+               WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.change_number > ? AND ${visibleConvGuard("c")}
+               ORDER BY m.change_number ASC LIMIT ?`,
+            )
+            .bind(scope.workspaceId, id, after, scope.userId, PAGE_SIZE + 1),
+          binding
+            .prepare(
+              `SELECT t.user_id AS userId FROM chat_typing t
+               JOIN chat_conversations c ON c.workspace_id = t.workspace_id AND c.id = t.conversation_id
+               WHERE t.workspace_id = ? AND t.conversation_id = ? AND t.user_id <> ? AND t.expires_at > ? AND ${visibleConvGuard("c")}
+               ORDER BY t.updated_at ASC, t.user_id ASC`,
+            )
+            .bind(scope.workspaceId, id, scope.userId, isoNow(), scope.userId),
+        );
+      }
+      const [convRes, mentionsRes, msgRes, typingRes] = await binding.batch(stmts);
+      const conversations = this.mapConversations((convRes?.results ?? []) as RawConversationRow[]);
+      const unreadMentions = this.mapUnreadMentions((mentionsRes?.results ?? []) as RawUnreadMentionRow[]);
       if (!id || !conversations.some((entry) => entry.id === id)) {
         return { conversations, conversationAvailable: !id, changes: [], after, hasMore: false, reactions: {}, typingUserIds: [], unreadMentions };
       }
-      const [msgRes, typingRes] = await binding.batch([
-        binding.prepare(`${MESSAGE_SELECT_SQL} FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.change_number > ? ORDER BY m.change_number ASC LIMIT ?`)
-          .bind(scope.workspaceId, id, after, PAGE_SIZE + 1),
-        binding.prepare("SELECT user_id AS userId FROM chat_typing WHERE workspace_id = ? AND conversation_id = ? AND user_id <> ? AND expires_at > ? ORDER BY updated_at ASC, user_id ASC")
-          .bind(scope.workspaceId, id, scope.userId, isoNow()),
-      ]);
       const rawRows = (msgRes?.results ?? []) as RawMessageRow[];
-      const changes = await hydrateMessages(binding, scope.workspaceId, id, rawRows.slice(0, PAGE_SIZE));
+      const changes = await hydrateMessages(binding, scope.workspaceId, id, scope.userId, rawRows.slice(0, PAGE_SIZE));
       return {
         conversations, conversationAvailable: true, changes, after: changes.at(-1)?.change ?? after, hasMore: rawRows.length > PAGE_SIZE,
         reactions: Object.fromEntries(changes.map((entry) => [entry.id, entry.reactions ?? []])),
@@ -571,7 +630,7 @@ export class D1ChatRepository implements ChatRepository {
     const row = await binding.prepare(`${MESSAGE_SELECT_SQL} FROM chat_messages m WHERE m.workspace_id = ? AND m.conversation_id = ? AND m.id = ? LIMIT 1`)
       .bind(scope.workspaceId, input.conversationId, resolvedId).first<RawMessageRow>();
     if (!row) throw new ChatAccessError();
-    const [hydrated] = await hydrateMessages(binding, scope.workspaceId, input.conversationId, [row]);
+    const [hydrated] = await hydrateMessages(binding, scope.workspaceId, input.conversationId, scope.userId, [row]);
     return { conversationId: input.conversationId, message: hydrated! };
   }
 

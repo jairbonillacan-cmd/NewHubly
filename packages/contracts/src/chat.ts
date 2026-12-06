@@ -27,7 +27,7 @@ function utf8ByteLength(value: string): number {
  * (o una bandera de 2 indicadores regionales) de hasta 16 bytes UTF-8, compatible con el CHECK de D1.
  */
 export function isValidReactionEmoji(value: string): boolean {
-  if (!value) return false;
+  if (!value || value.length > REACTION_EMOJI_MAX_BYTES) return false;
   const byteLength = utf8ByteLength(value);
   if (byteLength < 1 || byteLength > REACTION_EMOJI_MAX_BYTES) return false;
 
