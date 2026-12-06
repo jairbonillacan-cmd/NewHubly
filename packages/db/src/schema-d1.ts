@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { foreignKey, index, integer, primaryKey, sqliteTable, text, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
-// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015). 20 tablas: 4 Better Auth + 7 Core + 9 Chat.
+// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015). 23 tablas: 4 Better Auth + 7 Core + 9 Chat + 3 Contenido.
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull().default(""),
@@ -275,9 +275,66 @@ export const chatAttachmentReservations = sqliteTable("chat_attachment_reservati
   index("chat_attachment_reservations_ws_msg_idx").on(t.workspaceId, t.conversationId, t.messageId, t.authorId, t.expiresAt),
 ]);
 
+export const brands = sqliteTable("brands", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  createdBy: text("created_by").notNull(),
+  visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("workspace"),
+  name: text("name").notNull(),
+  color: text("color", { enum: ["azul", "arena", "verde", "lila"] }).notNull().default("azul"),
+  archivedAt: text("archived_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [
+  unique("brands_workspace_id_id_unique").on(t.workspaceId, t.id),
+  index("brands_workspace_visibility_archived_idx").on(t.workspaceId, t.visibility, t.archivedAt),
+  index("brands_workspace_created_idx").on(t.workspaceId, t.createdBy),
+]);
+
+export const contentPieces = sqliteTable("content_pieces", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  brandId: text("brand_id"),
+  createdBy: text("created_by").notNull(),
+  visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("private"),
+  title: text("title").notNull(),
+  brief: text("brief").notNull().default(""),
+  campaign: text("campaign").notNull().default(""),
+  channel: text("channel", { enum: ["instagram", "facebook", "tiktok", "linkedin", "x", "youtube", "blog", "email", "otro"] }).notNull().default("instagram"),
+  plannedDate: text("planned_date").notNull(),
+  plannedTime: text("planned_time"),
+  assigneeId: text("assignee_id"),
+  status: text("status", { enum: ["idea", "borrador", "revision", "aprobacion_cliente", "programada", "aprobada", "publicada", "medida"] }).notNull().default("idea"),
+  publishedDate: text("published_date"),
+  archivedAt: text("archived_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [
+  unique("content_pieces_workspace_id_id_unique").on(t.workspaceId, t.id),
+  foreignKey({ columns: [t.workspaceId, t.brandId], foreignColumns: [brands.workspaceId, brands.id], name: "content_pieces_workspace_brand_fk" }).onUpdate("cascade"),
+  index("content_pieces_workspace_planned_date_idx").on(t.workspaceId, t.plannedDate),
+  index("content_pieces_workspace_brand_idx").on(t.workspaceId, t.brandId),
+  index("content_pieces_workspace_visibility_archived_idx").on(t.workspaceId, t.visibility, t.archivedAt),
+]);
+
+export const contentPieceEvents = sqliteTable("content_piece_events", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  pieceId: text("piece_id").notNull(),
+  kind: text("kind", { enum: ["created", "status", "rescheduled", "assigned"] }).notNull(),
+  fromValue: text("from_value"),
+  toValue: text("to_value"),
+  actorId: text("actor_id").notNull(),
+  at: text("at").notNull(),
+}, (t) => [
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "content_piece_events_workspace_piece_fk" }).onUpdate("cascade").onDelete("cascade"),
+  index("content_piece_events_workspace_piece_at_idx").on(t.workspaceId, t.pieceId, t.at),
+]);
+
 export const d1Schema = {
   user, session, account, verification,
   workspaces, workspaceMembers, workspaceInvitations, notes, todos, userPreferences, userPresence,
   chatConversations, chatMessages, chatReads, chatReactions, chatMentions, chatTyping, chatQuotas, chatAttachments, chatAttachmentReservations,
+  brands, contentPieces, contentPieceEvents,
 };
 export type D1Schema = typeof d1Schema;

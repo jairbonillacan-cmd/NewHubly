@@ -38,3 +38,4 @@ export {
   type D1ChatAttachmentReservation,
   type ReserveChatAttachmentInput,
 } from "./repositories/d1-chat";
+export { D1ContentRepository } from "./repositories/d1-content";
