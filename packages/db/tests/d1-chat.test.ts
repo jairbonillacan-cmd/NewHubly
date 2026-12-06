@@ -38,11 +38,12 @@ async function createSeededAgency(name: string): Promise<string> {
 
 /**
  * Las cuotas de reacciones y menciones cuentan en cubetas fijas de minuto (`Math.floor(Date.now() / 60_000)`). Una
- * ráfaga de 60 operaciones puede cruzar el cambio de minuto en un CI lento y reiniciar el contador; fijar el reloj
- * durante la ráfaga hace la prueba determinista sin tocar la lógica real.
+ * ráfaga de 60 operaciones puede cruzar el cambio de minuto en un CI lento y reiniciar el contador. El reloj se fija en
+ * el inicio del minuto siguiente: ninguna operación anterior de la prueba pudo caer en esa cubeta, así que la ráfaga
+ * cuenta desde cero y llena la cuota completa sin depender de lo que pasó antes (revisión de Codex en #370).
  */
 async function withFrozenClock(run: () => Promise<void>): Promise<void> {
-  const frozen = Date.now();
+  const frozen = (Math.floor(Date.now() / 60_000) + 1) * 60_000;
   const spy = vi.spyOn(Date, "now").mockReturnValue(frozen);
   try {
     await run();
@@ -512,7 +513,7 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
 
     // Cuota de 60 reacciones/minuto
     await withFrozenClock(async () => {
-      for (let i = 0; i < 59; i += 1) {
+      for (let i = 0; i < 60; i += 1) {
         await chatOf(U_EDITOR, ws).command({ kind: "toggleReaction", workspaceId: ws, conversationId: general, messageId: m1.id, emoji: "🔥" });
       }
       await expect(
@@ -530,7 +531,7 @@ describe("Repositorios D1 de Chat y Adjuntos: aislamiento, roles y paridad (ADR 
     await chatOf(U_PEER, ws).command({ kind: "remove", workspaceId: ws, conversationId: general, messageId: m2.id });
     expect((await chatOf(U_VIEWER, ws).sync(undefined, 0)).unreadMentions).toEqual([]);
     await withFrozenClock(async () => {
-      for (let i = 0; i < 59; i += 1) {
+      for (let i = 0; i < 60; i += 1) {
         await chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general });
       }
       await expect(chatOf(U_VIEWER, ws).command({ kind: "markMentionsRead", workspaceId: ws, conversationId: general })).rejects.toMatchObject({
