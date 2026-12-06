@@ -207,3 +207,5 @@ export function parseQuickCapture(text: string, todayDate: string): QuickCapture
   const dueDate = dueKeyword === 'hoy' ? todayDate : dueKeyword === 'mañana' ? addDaysToDateString(todayDate, 1) : null;
   return { title: kept.join(' '), dueDate, dueKeyword, priority, noteQuery };
 }
+
+export * from './content';

@@ -154,3 +154,4 @@ export type ChangeItemVisibilityInput = z.input<typeof changeItemVisibilityInput
 export type UserPreferences = z.infer<typeof userPreferencesSchema>; export type UpdateUserPreferencesInput = z.input<typeof updateUserPreferencesSchema>;
 
 export * from "./chat";
+export * from "./content";
