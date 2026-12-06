@@ -530,9 +530,9 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         || (scope.role === "admin" && !isSelf && isAdminManagedRole(target.role) && isAdminManagedRole(role));
       if (!allowed) throw new TenantAccessError("No autorizado para cambiar el rol de este miembro");
 
-      // Revalida en SQL vivo rol del actor, rol actual del objetivo, tipo 'agency' y último owner (sin TOCTOU),
-      // y revoca atómicamente las invitaciones pendientes que el nuevo rol del objetivo ya no autoriza (#307).
-      const ts = nowIso();
+      // Revalida en SQL vivo rol del actor, rol actual del objetivo, tipo 'agency' y último owner (sin TOCTOU).
+      // Las invitaciones pendientes que el nuevo rol ya no autoriza las revoca el trigger
+      // trg_workspace_members_revoke_invitations_on_role (0006, #353).
       const [res] = await binding.batch([
         binding.prepare(
           `UPDATE workspace_members SET role = ?
@@ -548,16 +548,6 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
                OR EXISTS (SELECT 1 FROM workspace_members o WHERE o.workspace_id = workspace_members.workspace_id AND o.role = 'owner' AND o.user_id <> workspace_members.user_id))
            RETURNING user_id`,
         ).bind(role, wsId, targetUserId, scope.userId, scope.userId, scope.userId, scope.userId, role, role),
-        binding.prepare(
-          `UPDATE workspace_invitations SET revoked_at = ?
-           WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
-             AND NOT EXISTS (
-               SELECT 1 FROM workspace_members m
-               WHERE m.workspace_id = workspace_invitations.workspace_id
-                 AND m.user_id = workspace_invitations.invited_by
-                 AND (m.role = 'owner' OR (m.role = 'admin' AND workspace_invitations.role IN ('editor', 'viewer')))
-             )`,
-        ).bind(ts, wsId, targetUserId),
       ]);
       if (!res?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
@@ -668,21 +658,13 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         binding.prepare(
           `UPDATE content_pieces SET assignee_id = NULL WHERE workspace_id = ? AND assignee_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, ...guardBinds),
+        // Sus invitaciones pendientes las revoca el trigger trg_workspace_members_revoke_invitations_on_delete (0006).
         binding.prepare(
           `DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ? AND ${CAN_REMOVE_MEMBER_SQL} RETURNING user_id`,
         ).bind(wsId, targetUserId, ...guardBinds),
-        binding.prepare(
-          `UPDATE workspace_invitations SET revoked_at = ?
-           WHERE workspace_id = ? AND invited_by = ? AND accepted_at IS NULL AND revoked_at IS NULL
-             AND NOT EXISTS (
-               SELECT 1 FROM workspace_members m
-               WHERE m.workspace_id = workspace_invitations.workspace_id
-                 AND m.user_id = workspace_invitations.invited_by
-             )`,
-        ).bind(ts, wsId, targetUserId),
       ];
       const results = await binding.batch(stmts);
-      if (!results[stmts.length - 2]?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
+      if (!results[stmts.length - 1]?.results?.length) throw new Error("El espacio de trabajo debe conservar al menos un propietario (owner)");
     });
   }
 
