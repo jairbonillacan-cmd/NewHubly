@@ -7,7 +7,7 @@ vi.mock("server-only", () => ({}));
 
 import {
   CloudflareEmailAdapter, InMemoryEmailAdapter, ResendEmailAdapter,
-  createEmailAdapter, parseMailbox, type CloudflareSendEmailMessage,
+  createEmailAdapter, formatMailbox, parseMailbox, type CloudflareSendEmailMessage,
 } from "./index.js";
 
 const servers: Array<ReturnType<typeof createServer>> = [];
@@ -62,9 +62,17 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
     await expect(adapter.send(msg)).rejects.toThrow(/identificador/i);
   });
 
-  it("parseMailbox parsea en O(n), normaliza formatos y rechaza delimitadores desbalanceados o correos inválidos", () => {
+  it("parseMailbox y formatMailbox cumplen RFC 5322 en O(n), rechazan inyección de mailbox-list y conservan quoted-string", () => {
     expect(parseMailbox("Hubly <no-responder@hubly.mx>")).toEqual({ email: "no-responder@hubly.mx", name: "Hubly" });
+    expect(formatMailbox(parseMailbox("Hubly <no-responder@hubly.mx>"))).toBe("Hubly <no-responder@hubly.mx>");
     expect(parseMailbox('  "Hubly"  < no-responder@hubly.mx >  ')).toEqual({ email: "no-responder@hubly.mx", name: "Hubly" });
+    expect(formatMailbox(parseMailbox('  "Hubly"  < no-responder@hubly.mx >  '))).toBe("Hubly <no-responder@hubly.mx>");
+    expect(parseMailbox('"Hubly, Equipo" <no-responder@hubly.mx>')).toEqual({ email: "no-responder@hubly.mx", name: "Hubly, Equipo" });
+    expect(formatMailbox(parseMailbox('"Hubly, Equipo" <no-responder@hubly.mx>'))).toBe('"Hubly, Equipo" <no-responder@hubly.mx>');
+    expect(parseMailbox('"Hubly.mx" <no-responder@hubly.mx>')).toEqual({ email: "no-responder@hubly.mx", name: "Hubly.mx" });
+    expect(formatMailbox(parseMailbox('"Hubly.mx" <no-responder@hubly.mx>'))).toBe('"Hubly.mx" <no-responder@hubly.mx>');
+    expect(parseMailbox('"Hubly \\"Pro\\" \\\\" <no-responder@hubly.mx>')).toEqual({ email: "no-responder@hubly.mx", name: 'Hubly "Pro" \\' });
+    expect(formatMailbox(parseMailbox('"Hubly \\"Pro\\" \\\\" <no-responder@hubly.mx>'))).toBe('"Hubly \\"Pro\\" \\\\" <no-responder@hubly.mx>');
     expect(parseMailbox("<no-responder@hubly.mx>")).toEqual({ email: "no-responder@hubly.mx" });
     expect(parseMailbox('"" <no-responder@hubly.mx>')).toEqual({ email: "no-responder@hubly.mx" });
     expect(parseMailbox("no-responder@hubly.mx")).toEqual({ email: "no-responder@hubly.mx" });
@@ -73,15 +81,26 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
     for (const bad of [
       "", "<a@b.mx", "a@b.mx>", "><a@b.mx>", "<a@b.mx><c@d.mx>", "Hubly <<a@b.mx>", "Hubly <a@b.mx>>",
       "Hubly <a@b.mx> extra", ">a@b.mx<", "Hubly <ana@agencia.mx,extra>", "Hubly <a@...>",
-      `!@${"!.".repeat(20000)}`, `${" ".repeat(20000)}>`, "Hubly\u0000 <no-responder@hubly.mx>",
+      "attacker@evil.com, Hubly <no-responder@hubly.mx>", "Hubly, Equipo <no-responder@hubly.mx>",
+      "Hubly.mx <no-responder@hubly.mx>", "Hubly: Admin <no-responder@hubly.mx>", "Hubly; Admin <no-responder@hubly.mx>",
+      "Hubly (Soporte) <no-responder@hubly.mx>", "Hubly [MX] <no-responder@hubly.mx>", "Hubly\\Admin <no-responder@hubly.mx>",
+      '"A" "B" <no-responder@hubly.mx>', '"A <no-responder@hubly.mx>', 'A" <no-responder@hubly.mx>',
+      '" <no-responder@hubly.mx>', '"A" extra <no-responder@hubly.mx>', 'extra "A" <no-responder@hubly.mx>',
+      '"Hubly\\" <no-responder@hubly.mx>', '"Hubly\\x" <no-responder@hubly.mx>',
+      `!@${"!.".repeat(20000)}`, `${" ".repeat(20000)}>`, `"${"a".repeat(20000)} <no-responder@hubly.mx>`,
+      "Hubly\u0000 <no-responder@hubly.mx>", "Hubly\u0080 <no-responder@hubly.mx>",
+      "Hubly\u0085 <no-responder@hubly.mx>", "Hubly\u009f <no-responder@hubly.mx>",
+      '"Hubly\u0085" <no-responder@hubly.mx>',
       "Hubly\r\nBcc:x@y.mx <no-responder@hubly.mx>", "no-responder@hubly.mx\r\n",
     ]) {
       expect(() => parseMailbox(bad)).toThrow();
     }
+    const longEscaped = `"${"\\\\".repeat(20000)}" <no-responder@hubly.mx>`;
+    expect(parseMailbox(longEscaped).name?.length).toBe(20000);
     expect(Date.now() - start).toBeLessThan(200);
   });
 
-  it("ResendEmailAdapter normaliza from, valida apiBaseUrl y bloquea redirecciones HTTP para no filtrar Bearer", async () => {
+  it("ResendEmailAdapter normaliza from (con quoted-string), valida apiBaseUrl/timeoutMs, redacta errores de red y bloquea redirecciones HTTP", async () => {
     const apiKey = "clave-prueba-redirect-hubly";
     const capturedFrom: string[] = [];
     const baseUrl = await startFakeServer((_req, raw, res) => {
@@ -93,17 +112,45 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
     const msg = buildMagicLinkEmail({ to: "ana@agencia.mx", actionUrl: "https://hubly.mx/entrar" });
     await adapter.send(msg);
     await adapter.send({ ...msg, from: " <no-responder@hubly.mx> " });
-    expect(capturedFrom).toEqual(["Hubly <no-responder@hubly.mx>", "no-responder@hubly.mx"]);
+    await adapter.send({ ...msg, from: '"Hubly, Equipo" <no-responder@hubly.mx>' });
+    await adapter.send({ ...msg, from: '"Hubly.mx" <no-responder@hubly.mx>' });
+    expect(capturedFrom).toEqual([
+      "Hubly <no-responder@hubly.mx>",
+      "no-responder@hubly.mx",
+      '"Hubly, Equipo" <no-responder@hubly.mx>',
+      '"Hubly.mx" <no-responder@hubly.mx>',
+    ]);
     await expect(adapter.send({ ...msg, from: "<mal@agencia.mx" })).rejects.toThrow(/remitente/i);
+    await expect(adapter.send({ ...msg, from: "attacker@evil.com, Hubly <no-responder@hubly.mx>" })).rejects.toThrow(/remitente/i);
+    await expect(adapter.send({ ...msg, from: '"A" "B" <no-responder@hubly.mx>' })).rejects.toThrow(/remitente/i);
     await expect(adapter.send({ ...msg, to: "ana@agencia.mx,extra" })).rejects.toThrow(/destinatario/i);
     await expect(adapter.send({ ...msg, replyTo: "a@..." })).rejects.toThrow(/replyTo/i);
 
     for (const badUrl of [
-      "https://api.resend.com\r\n", "https://api.resend.com\t", "https://api.resend.com\u0000",
+      "https://api.resend.com\r\n", "https://api.resend.com\t", "https://api.resend.com\u0000", "https://api.resend.com\u0085",
+      "https://api.resend.com\\@evil.com", "https://-.-", "https://-api.resend.com", "https://api-.resend.com",
       "https://api.resend.com?foo=1", "https://api.resend.com?", "https://api.resend.com#frag", "https://api.resend.com#",
       "https://user:pass@api.resend.com", "http://api.resend.com",
     ]) {
       expect(() => new ResendEmailAdapter({ apiKey, apiBaseUrl: badUrl })).toThrow();
+    }
+
+    for (const badTimeout of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 60_001, 2_147_483_648]) {
+      expect(() => new ResendEmailAdapter({ apiKey, timeoutMs: badTimeout })).toThrow(/timeoutMs/i);
+    }
+    expect(new ResendEmailAdapter({ apiKey, timeoutMs: 1 })).toBeInstanceOf(ResendEmailAdapter);
+    expect(new ResendEmailAdapter({ apiKey, timeoutMs: 60_000 })).toBeInstanceOf(ResendEmailAdapter);
+
+    const failingFetch: typeof fetch = async () => {
+      throw new Error(`Fallo de conexión usando ${apiKey}`);
+    };
+    const netErrAdapter = new ResendEmailAdapter({ apiKey, apiBaseUrl: baseUrl, fetchImpl: failingFetch });
+    try {
+      await netErrAdapter.send(msg);
+      expect.unreachable("Debió fallar el envío");
+    } catch (err) {
+      expect((err as Error).message).toContain("[REDACTED]");
+      expect((err as Error).message).not.toContain(apiKey);
     }
 
     let leakedAuth: string | undefined;
@@ -129,10 +176,13 @@ describe("Integrations: adaptadores de correo (Resend, Cloudflare, InMemory)", (
     const msg = buildMagicLinkEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/entrar" });
     expect(await adapter.send({ ...msg, replyTo: "hola@hubly.mx" })).toEqual({ id: "cf-msg-42", provider: "cloudflare" });
     expect(captured[0]).toEqual({ from: { email: "no-responder@hubly.mx", name: "Hubly" }, to: "equipo@agencia.mx", subject: msg.subject, html: msg.html, text: msg.text, replyTo: "hola@hubly.mx" });
+    const quotedAdapter = new CloudflareEmailAdapter({ from: '"Hubly, Equipo" <no-responder@hubly.mx>', binding: { async send(m) { captured.push(m); } } });
+    await quotedAdapter.send(msg);
+    expect(captured[1]?.from).toEqual({ email: "no-responder@hubly.mx", name: "Hubly, Equipo" });
     const bareRes = await new CloudflareEmailAdapter({ from: "no-responder@hubly.mx", binding: { async send(m) { captured.push(m); } } }).send(msg);
     expect(bareRes.provider).toBe("cloudflare");
     expect(bareRes.id.length).toBeGreaterThan(0);
-    expect(captured[1]?.from).toBe("no-responder@hubly.mx");
+    expect(captured[2]?.from).toBe("no-responder@hubly.mx");
     expect(() => new CloudflareEmailAdapter({ binding: undefined as unknown as never })).toThrow(/binding/i);
   });
 

@@ -337,11 +337,15 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "packages/application/src/bad-suffix-hyphen.ts", content: 'const MSG2 = "vip@cliente.com-algo";' },
         { path: "packages/application/src/bad-escaped-quote.ts", content: 'const MSG3 = "El cliente \\"vip@cliente.com";' },
         { path: "packages/application/src/bad-escaped-quotes.ts", content: 'const MSG4 = "El cliente \\"vip@cliente.com\\"";' },
+        { path: "packages/application/src/bad-regex-quote.ts", content: 'const re = /"/; const bad = "vip@cliente.com";' },
+        { path: "packages/application/src/bad-regex-escaped-quote.ts", content: 'const re = /\\"/; const bad = "vip@cliente.com";' },
+        { path: "packages/application/src/bad-jsx-apostrophe.tsx", content: "const x = <p>It's fine</p>; const bad = 'vip@cliente.com';" },
+        { path: "packages/application/src/bad-regex-backtick.ts", content: 'const re = /`/;\nconst bad = `vip3@cliente.com`;' },
         { path: "packages/application/src/bad-branch.ts", content: 'if (workspaceId === "agencia-especial") { return true; }' },
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(8);
+    expect(violations).toHaveLength(12);
     expect(violations[0]).toContain("UUID literal");
     expect(violations[1]).toContain('correo electrónico literal "vip@cliente.com"');
     expect(violations[2]).toContain('correo electrónico literal "vip-uno@cliente.com"');
@@ -349,7 +353,23 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[4]).toContain('correo electrónico literal "vip@cliente.com"');
     expect(violations[5]).toContain('correo electrónico literal "vip@cliente.com"');
     expect(violations[6]).toContain('correo electrónico literal "vip@cliente.com"');
-    expect(violations[7]).toContain("condicional por identificador o nombre de cliente/agencia fijo");
+    expect(violations[7]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[8]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[9]).toContain('correo electrónico literal "vip@cliente.com"');
+    expect(violations[10]).toContain('correo electrónico literal "vip3@cliente.com"');
+    expect(violations[11]).toContain("condicional por identificador o nombre de cliente/agencia fijo");
+
+    const perfStart = Date.now();
+    expect(
+      findHardcodedTenantViolations(
+        [
+          { path: "packages/application/src/perf-backtick.ts", content: "\\`".repeat(20_000) },
+          { path: "packages/application/src/perf-quote.ts", content: '\\"'.repeat(20_000) },
+        ],
+        { repoRoot: "" },
+      ),
+    ).toEqual([]);
+    expect(Date.now() - perfStart).toBeLessThan(150);
   });
 
   it("Regla 5 (Sin HTML sin sanitizar): prohíbe dangerouslySetInnerHTML sin justificación e innerHTML en código y en ESLint", () => {

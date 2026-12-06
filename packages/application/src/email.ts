@@ -18,13 +18,13 @@ export interface EmailPort { send(message: EmailMessage): Promise<EmailSendResul
 
 export const DEFAULT_EMAIL_FROM = "Hubly <no-responder@hubly.mx>";
 
-const CONTROL_RE = /[\u0000-\u001F\u007F]/;
-const CONTROL_GLOBAL_RE = /[\u0000-\u001F\u007F]+/g;
+const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
+const CONTROL_GLOBAL_RE = /[\u0000-\u001F\u007F-\u009F]+/g;
 const EMAIL_LOCAL_RE = /^[a-zA-Z0-9._%+-]+$/;
 const DOMAIN_LABEL_RE = /^[a-zA-Z0-9-]+$/;
 const EMAIL_TLD_RE = /^[a-zA-Z]{2,63}$/;
 const ACTION_URL_RE = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s<>"\\]+)([/?#][^\s<>"\\]*)?$/i;
-const HOST_PORT_RE = /^([a-z0-9-]+(?:\.[a-z0-9-]+)*)(?::(\d{1,5}))?$/i;
+const PORT_RE = /^\d{1,5}$/;
 
 const ROLE_LABELS: Record<InvitationRole, string> = {
   admin: "Administrador",
@@ -36,6 +36,23 @@ const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "
 
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch] ?? ch);
+}
+
+export function isValidHostname(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return false;
+  const labels = host.split(".");
+  for (const label of labels) {
+    if (
+      label.length === 0 ||
+      label.length > 63 ||
+      label.startsWith("-") ||
+      label.endsWith("-") ||
+      !DOMAIN_LABEL_RE.test(label)
+    ) {
+      return false;
+    }
+  }
+  return true;
 }
 
 export function isValidEmailAddress(email: string): boolean {
@@ -53,22 +70,10 @@ export function isValidEmailAddress(email: string): boolean {
     return false;
   }
   const domain = email.slice(at + 1);
-  if (domain.length < 3 || domain.length > 253) return false;
-  const labels = domain.split(".");
-  if (labels.length < 2) return false;
-  for (const label of labels) {
-    if (
-      label.length === 0 ||
-      label.length > 63 ||
-      label.startsWith("-") ||
-      label.endsWith("-") ||
-      !DOMAIN_LABEL_RE.test(label)
-    ) {
-      return false;
-    }
-  }
-  const tld = labels[labels.length - 1] ?? "";
-  return EMAIL_TLD_RE.test(tld);
+  if (domain.length < 3 || !isValidHostname(domain)) return false;
+  const lastDot = domain.lastIndexOf(".");
+  if (lastDot <= 0) return false;
+  return EMAIL_TLD_RE.test(domain.slice(lastDot + 1));
 }
 
 export function assertSafeEmailActionUrl(rawUrl: string): string {
@@ -78,11 +83,22 @@ export function assertSafeEmailActionUrl(rawUrl: string): string {
   const match = ACTION_URL_RE.exec(trimmed);
   if (!match?.[1] || !match[2] || match[2].includes("@")) throw new Error("La URL de acción del correo no es válida");
   const scheme = match[1].toLowerCase();
-  const hostPort = HOST_PORT_RE.exec(match[2]);
-  if (!hostPort?.[1]) throw new Error("La URL de acción del correo no es válida");
-  const host = hostPort[1].toLowerCase();
-  const port = hostPort[2];
-  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) throw new Error("La URL de acción del correo no es válida");
+  const authority = match[2];
+  const colon = authority.indexOf(":");
+  let rawHost: string;
+  let port: string | undefined;
+  if (colon === -1) {
+    rawHost = authority;
+  } else {
+    if (authority.indexOf(":", colon + 1) !== -1) throw new Error("La URL de acción del correo no es válida");
+    rawHost = authority.slice(0, colon);
+    port = authority.slice(colon + 1);
+    if (!PORT_RE.test(port) || Number(port) < 1 || Number(port) > 65535) {
+      throw new Error("La URL de acción del correo no es válida");
+    }
+  }
+  const host = rawHost.toLowerCase();
+  if (!isValidHostname(host)) throw new Error("La URL de acción del correo no es válida");
   const isHttps = scheme === "https" && (host.includes(".") || host === "localhost");
   const isLocalHttp = scheme === "http" && (host === "localhost" || host === "127.0.0.1");
   if (!isHttps && !isLocalHttp) throw new Error("La URL de acción del correo debe usar HTTPS o localhost");

@@ -248,38 +248,6 @@ const isEmailLocalChar = (code) =>
   isAsciiLetter(code) || isAsciiDigit(code) || code === 46 || code === 95 || code === 37 || code === 43 || code === 45;
 const isEmailDomainChar = (code) => isAsciiLetter(code) || isAsciiDigit(code) || code === 46 || code === 45;
 
-function extractQuotedStrings(source) {
-  const literals = [];
-  let i = 0;
-  while (i < source.length) {
-    const quote = source[i];
-    if (quote !== '"' && quote !== "'" && quote !== "`") {
-      i += 1;
-      continue;
-    }
-    const start = i + 1;
-    i += 1;
-    let closed = false;
-    while (i < source.length) {
-      const ch = source[i];
-      if (ch === "\\") {
-        i += 2;
-        continue;
-      }
-      if (ch === quote) {
-        literals.push(source.slice(start, i));
-        i += 1;
-        closed = true;
-        break;
-      }
-      if (ch === "\n" && quote !== "`") break;
-      i += 1;
-    }
-    if (!closed) i = start;
-  }
-  return literals;
-}
-
 function extractEmailsFromLiteral(text) {
   const emails = [];
   let minStart = 0;
@@ -331,11 +299,9 @@ export function findHardcodedTenantViolations(files, options = {}) {
       violations.push(`${rel}: UUID literal "${uuidMatch[0]}" prohibido en código de producción (#69)`);
     }
 
-    for (const literal of extractQuotedStrings(stripped)) {
-      for (const email of extractEmailsFromLiteral(literal)) {
-        if (!allowedPlaceholders.has(email)) {
-          violations.push(`${rel}: correo electrónico literal "${email}" prohibido en código de producción (#69)`);
-        }
+    for (const email of extractEmailsFromLiteral(stripped)) {
+      if (!allowedPlaceholders.has(email)) {
+        violations.push(`${rel}: correo electrónico literal "${email}" prohibido en código de producción (#69)`);
       }
     }
 

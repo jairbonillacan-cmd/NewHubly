@@ -19,7 +19,7 @@ describe("Application: EmailPort y plantillas en español para hubly.mx", () => 
       "", "ana@agencia.mx,extra", "ana@agencia.mx;extra", "ana @agencia.mx", "a@...",
       redosPayload, ".ana@agencia.mx", "ana.@agencia.mx", "a..b@agencia.mx",
       "ana@-agencia.mx", "ana@agencia-.mx", "ana@agencia.m", "ana@agencia.12",
-      "ana@localhost", "a@b@c.mx", "ana@agencia.mx\u0000", "ana@agencia.mx\r\n",
+      "ana@localhost", "a@b@c.mx", "ana@agencia.mx\u0000", "ana@agencia.mx\r\n", "ana@agencia.mx\u0085", "ana\u009f@agencia.mx",
       `${"a".repeat(65)}@agencia.mx`, `a@${"b".repeat(64)}.mx`, `a@${"b.".repeat(127)}mx`,
     ];
     const start = Date.now();
@@ -40,7 +40,9 @@ describe("Application: EmailPort y plantillas en español para hubly.mx", () => 
       "javascript:alert(1)", "JAVASCRIPT:alert(1)", "data:text/html,<script>alert(1)</script>",
       "http://hubly.mx/inseguro", "http://localhost.atacante.mx/phish", "https://user:pass@hubly.mx/auth",
       "https://hubly.mx\\@evil.com", "https://hubly.mx/ok\r\nBcc:otra@persona.mx", "https://hubly.mx/ok\r\n",
-      "https://hubly.mx/ok\u0000", "https://hubly.mx:99999/ok", "no-es-url",
+      "https://hubly.mx/ok\u0000", "https://hubly.mx/ok\u0085", "https://hubly.mx/ok\u009f",
+      "https://-.-/ok", "https://-hubly.mx/ok", "https://hubly-.mx/ok", "https://hubly..mx/ok",
+      "https://hubly.mx:99999/ok", "https://hubly.mx:0/ok", "no-es-url",
     ]) {
       expect(() => assertSafeEmailActionUrl(bad)).toThrow();
     }
@@ -69,12 +71,12 @@ describe("Application: EmailPort y plantillas en español para hubly.mx", () => 
     const inv = buildWorkspaceInvitationEmail({
       to: "equipo@agencia.mx",
       actionUrl: "https://hubly.mx/invitacion#codigo",
-      workspaceName: `<img src=x onerror="alert('xss')">\u0000\u0007\u001b\r\nBcc:victima@ejemplo.mx\u007f`,
+      workspaceName: `<img src=x onerror="alert('xss')">\u0000\u0007\u001b\r\nBcc:victima@ejemplo.mx\u007f\u0080\u0085\u009f`,
       role: "editor",
     });
-    expect(inv.subject).not.toMatch(/[\u0000-\u001f\u007f]/);
-    expect(inv.html).not.toMatch(/[\u0000-\u001f\u007f]/);
-    expect(inv.text.replace(/\n/g, "")).not.toMatch(/[\u0000-\u001f\u007f]/);
+    expect(inv.subject).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(inv.html).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(inv.text.replace(/\n/g, "")).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
     expect(inv.html).not.toContain("<img");
     expect(inv.html).toContain("&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;");
     expect(inv.html).toContain("Editor");
@@ -83,7 +85,7 @@ describe("Application: EmailPort y plantillas en español para hubly.mx", () => 
     expect(buildWorkspaceInvitationEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/invitacion#1", workspaceName: "Agencia", role: "admin" }).html).toContain("Administrador");
     expect(buildWorkspaceInvitationEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/invitacion#2", workspaceName: "Agencia", role: "viewer" }).html).toContain("Lector");
 
-    expect(() => buildWorkspaceInvitationEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/invitacion#3", workspaceName: "\u0000\u001f\u007f", role: "editor" })).toThrow();
+    expect(() => buildWorkspaceInvitationEmail({ to: "equipo@agencia.mx", actionUrl: "https://hubly.mx/invitacion#3", workspaceName: "\u0000\u001f\u007f\u0085\u009f", role: "editor" })).toThrow();
     for (const badRole of ["owner", "toString", "constructor", "__proto__", "superadmin", ""]) {
       expect(() =>
         buildWorkspaceInvitationEmail({
