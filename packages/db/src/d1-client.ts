@@ -1,4 +1,5 @@
 import "server-only";
+import type { D1Database } from "@cloudflare/workers-types";
 import { drizzle, type DrizzleD1Database } from "drizzle-orm/d1";
 import { d1Schema, type D1Schema } from "./schema-d1";
 
@@ -13,7 +14,7 @@ export function createRawD1Database(binding: D1Database): HublyD1Database {
   if (!binding || typeof binding.prepare !== "function" || typeof binding.batch !== "function") {
     throw new Error("Binding de Cloudflare D1 inválido");
   }
-  return drizzle(binding, { schema: d1Schema });
+  return drizzle(binding as Parameters<typeof drizzle>[0], { schema: d1Schema }) as unknown as HublyD1Database;
 }
 
 export async function ensureD1ForeignKeys(binding: D1Database): Promise<void> {
