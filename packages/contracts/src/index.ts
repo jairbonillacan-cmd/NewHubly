@@ -1,9 +1,17 @@
 // Esquemas Zod compartidos para validar cada frontera (ADR 0002, ADR 0007).
+import {
+  DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE, MAX_EXPORT_ITEMS,
+  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NOTE_CONTENT_MAX,
+} from '@hubly/domain';
 import { z } from 'zod';
+
+export {
+  DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE, MAX_EXPORT_ITEMS,
+  MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NOTE_CONTENT_MAX,
+};
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/, TITLE_MSG = 'El título no puede superar los 200 caracteres';
 const SAFE_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
-export const NOTE_CONTENT_MAX = 100_000;
 const CONTENT_MSG = 'El contenido no puede superar los 100 000 caracteres';
 
 function isValidCalendarDate(v: string): boolean {
@@ -34,6 +42,12 @@ export const noteFilterSchema = z.object({
   isArchived: z.boolean().optional(),
   visibility: itemVisibilitySchema.optional(),
   query: z.string().max(200, 'La búsqueda no puede superar los 200 caracteres').optional(),
+  limit: z.number().int('El límite debe ser un número entero').min(1, 'El límite mínimo es 1').max(MAX_NOTES_PAGE_LIMIT, `El límite máximo es ${MAX_NOTES_PAGE_LIMIT}`).optional(),
+  offset: z.number().int('El desplazamiento debe ser un número entero').min(0, 'El desplazamiento no puede ser negativo').optional(),
+}).optional();
+export const todoPaginationSchema = z.object({
+  limit: z.number().int('El límite debe ser un número entero').min(1, 'El límite mínimo es 1').max(MAX_TODOS_PAGE_LIMIT, `El límite máximo es ${MAX_TODOS_PAGE_LIMIT}`).optional(),
+  offset: z.number().int('El desplazamiento debe ser un número entero').min(0, 'El desplazamiento no puede ser negativo').optional(),
 }).optional();
 
 export const createNoteSchema = z.object({

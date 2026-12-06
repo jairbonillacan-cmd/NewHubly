@@ -106,6 +106,8 @@ export async function listNotesAction(filter?: NoteFilter, workspaceId?: string)
         ...(parsed.isArchived !== undefined ? { isArchived: parsed.isArchived } : {}),
         ...(parsed.visibility !== undefined ? { visibility: parsed.visibility } : {}),
         ...(parsed.query !== undefined ? { query: parsed.query } : {}),
+        ...(parsed.limit !== undefined ? { limit: parsed.limit } : {}),
+        ...(parsed.offset !== undefined ? { offset: parsed.offset } : {}),
       }
     : undefined;
   return listNotesUseCase(await ensureAuthenticatedWorkspace(workspaceId))(cleanFilter);

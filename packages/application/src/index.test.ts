@@ -180,3 +180,48 @@ describe('Preferencias por persona (#83)', () => {
   });
 });
 
+describe('Paginación acotada y exportación por lotes (NV-7)', () => {
+  it('acota lecturas de notas/dashboard por defecto y pagina exportación propia completa más allá de 1 lote', async () => {
+    const { EXPORT_PAGE_SIZE, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT } = await import('@hubly/domain');
+    const noteRepo = new InMemoryNoteRepository(), todoRepo = new InMemoryTodoRepository();
+    const testClock = { now: () => new Date('2026-11-03T12:00:00Z'), todayString: () => '2026-11-03' };
+    const ctxOwn = { workspaceId: 'w-pag', userId: 'u-1', role: 'owner' as const };
+    const ctxOther = { workspaceId: 'w-pag', userId: 'u-2', role: 'editor' as const };
+
+    // Crear 230 notas propias + 5 compartidas de otra persona, y 230 pendientes propios
+    const totalOwn = EXPORT_PAGE_SIZE + 30;
+    for (let i = 0; i < totalOwn; i += 1) {
+      const ts = new Date(Date.UTC(2026, 10, 3, 12, 0, i)).toISOString();
+      await noteRepo.save({
+        id: `n-${String(i).padStart(3, '0')}`, workspaceId: 'w-pag', createdBy: 'u-1',
+        title: `Nota ${i}`, content: `Cuerpo ${i}`, isPinned: false, isArchived: false,
+        visibility: 'private', version: 1, createdAt: ts, updatedAt: ts,
+      });
+      await todoRepo.save({
+        id: `t-${String(i).padStart(3, '0')}`, workspaceId: 'w-pag', createdBy: 'u-1', noteId: null,
+        title: `Pendiente ${i}`, detail: '', dueDate: null, priority: 'medium',
+        visibility: 'private', isDone: false, doneAt: null, createdAt: ts, updatedAt: ts,
+      });
+    }
+    for (let i = 0; i < 5; i += 1) {
+      await createNote(noteRepo, testClock, { generate: () => `other-n-${i}` }, { title: `Ajena ${i}`, visibility: 'workspace' }, ctxOther);
+    }
+
+    // Lecturas por defecto están acotadas para proteger D1 y latencia
+    const defaultNotes = await listNotes(noteRepo, ctxOwn);
+    expect(defaultNotes).toHaveLength(DEFAULT_NOTES_PAGE_LIMIT);
+    const secondPageNotes = await listNotes(noteRepo, ctxOwn, { limit: 50, offset: DEFAULT_NOTES_PAGE_LIMIT });
+    expect(secondPageNotes).toHaveLength(50);
+    expect(new Set([...defaultNotes, ...secondPageNotes].map((n) => n.id)).size).toBe(DEFAULT_NOTES_PAGE_LIMIT + 50);
+
+    const dashboardTodos = await listTodosForDashboard(todoRepo, testClock, ctxOwn);
+    expect(dashboardTodos).toHaveLength(DEFAULT_TODOS_PAGE_LIMIT);
+
+    // La exportación recorre todos los lotes propios sin incluir notas ajenas
+    const exported = await exportWorkspaceData(noteRepo, todoRepo, testClock, ctxOwn);
+    expect(exported.json.notes).toHaveLength(totalOwn);
+    expect(exported.json.todos).toHaveLength(totalOwn);
+    expect(exported.json.notes.every((n) => !n.id.startsWith('other-n-'))).toBe(true);
+  });
+});
+

@@ -306,9 +306,21 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
       displayName: null,
     }));
 
-    await expect(listNotesAction(undefined, wsUserB)).rejects.toThrow(`No autorizado en el espacio de trabajo: ${wsUserB}`);
-    await expect(listNotesAction(undefined, "ws-1\nINJECTED")).rejects.toThrow(/Identificador inválido/);
-    await expect(exportWorkspaceAction(wsUserB)).rejects.toThrow(`No autorizado en el espacio de trabajo: ${wsUserB}`);
+    const unauthNotesErr = await listNotesAction(undefined, wsUserB).catch((e: unknown) => e as Error);
+    expect(unauthNotesErr).toBeInstanceOf(Error);
+    expect((unauthNotesErr as Error).message).toBe("No autorizado en el espacio de trabajo");
+    expect((unauthNotesErr as Error).message).not.toContain(wsUserB);
+
+    const injectedWsErr = await listNotesAction(undefined, "ws-1\nINJECTED\r\nFAKE").catch((e: unknown) => e as Error);
+    expect(injectedWsErr).toBeInstanceOf(Error);
+    expect((injectedWsErr as Error).message).toBe("Identificador inválido");
+    expect((injectedWsErr as Error).message).not.toContain("INJECTED");
+    expect((injectedWsErr as Error).message).not.toContain("\n");
+
+    const unauthExportErr = await exportWorkspaceAction(wsUserB).catch((e: unknown) => e as Error);
+    expect(unauthExportErr).toBeInstanceOf(Error);
+    expect((unauthExportErr as Error).message).toBe("No autorizado en el espacio de trabajo");
+    expect((unauthExportErr as Error).message).not.toContain(wsUserB);
 
     const literalNote = await createNoteAction({ title: "Reporte 100%_test", content: "exacto" });
     await createNoteAction({ title: "Reporte 1000Xtest", content: "señuelo" });
