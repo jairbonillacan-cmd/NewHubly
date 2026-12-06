@@ -11,7 +11,7 @@ import {
 } from "../src/server/composition";
 import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
-describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visibilidad sobre D1 (#63, ADR 0015)", { timeout: 30000 }, () => {
+describe("Server Actions Fase 1B · Agencia activa, equipo, invitaciones y visibilidad sobre D1 (#63, ADR 0015)", () => {
   const runId = Math.random().toString(36).slice(2, 10);
   const owner = { id: crypto.randomUUID(), email: `owner-${runId}@hubly.local` }, admin = { id: crypto.randomUUID(), email: `admin-${runId}@hubly.local` };
   const editor = { id: crypto.randomUUID(), email: `editor-${runId}@hubly.local` }, viewer = { id: crypto.randomUUID(), email: `viewer-${runId}@hubly.local` }, outsider = { id: crypto.randomUUID(), email: `outsider-${runId}@hubly.local` };
