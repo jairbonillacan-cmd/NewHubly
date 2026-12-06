@@ -482,8 +482,16 @@ describe("Calendario editorial D1: aislamiento multi-tenant, roles, visibilidad 
     await new D1WorkspaceRepository(tenantOf(U_OWNER)).removeMember(ws, U_EDITOR);
     expect((await repoOf(U_OWNER).findPieceById(ws, assignedToEditor.id))?.assigneeId).toBeNull();
     const assignedEvents = (await repoOf(U_OWNER).listPieceEvents(ws, assignedToEditor.id)).filter((e) => e.kind === "assigned");
-    expect(assignedEvents.at(-1)).toMatchObject({ from: U_EDITOR, to: null, actorId: U_EDITOR });
+    // Expulsado por el owner: el evento se atribuye a quien expulsa (Codex P2 en #360), y no se duplica con el trigger.
+    expect(assignedEvents.at(-1)).toMatchObject({ from: U_EDITOR, to: null, actorId: U_OWNER });
+    expect(assignedEvents.filter((e) => e.to === null)).toHaveLength(1);
     expect(assignedEvents.at(-1)?.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+
+    // Una baja fuera del repositorio (p. ej. cuenta borrada) la registra el trigger a nombre del miembro saliente.
+    const assignedToViewer = await owner.createPiece({ title: "Asignada al viewer", plannedDate: "2026-12-26", visibility: "workspace", assigneeId: U_VIEWER });
+    await testEnv.DB.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").bind(ws, U_VIEWER).run();
+    const viewerEvents = (await repoOf(U_OWNER).listPieceEvents(ws, assignedToViewer.id)).filter((e) => e.kind === "assigned");
+    expect(viewerEvents.at(-1)).toMatchObject({ from: U_VIEWER, to: null, actorId: U_VIEWER });
 
     // Borrar el espacio completo sigue cayendo en cascada sin que el nuevo trigger lo impida.
     await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(ws).run();
