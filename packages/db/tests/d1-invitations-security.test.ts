@@ -78,17 +78,88 @@ describe("Seguridad de invitaciones D1 (#307 Pista 3 y NV-6)", () => {
       }),
     ).rejects.toThrow(/caducidad/i);
 
-    // Defensa en profundidad: incluso una fila heredada o manipulada en BD con expires_at en 2099 no puede aceptarse.
+    // Defensa en profundidad (#353): el esquema rechaza una fila manipulada en BD con expires_at en 2099.
     const rawTampered = "tok-2099-direct-sql";
     const ts = new Date().toISOString();
-    await testEnv.DB
-      .prepare(
-        "INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at) VALUES (?, ?, ?, 'admin', ?, ?, '2099-01-01T00:00:00.000Z', ?)",
-      )
-      .bind(crypto.randomUUID(), agencyId, "invitee1@hubly.mx", await sha256Hex(rawTampered), U_OWNER_1, ts)
-      .run();
-
+    await expect(
+      testEnv.DB
+        .prepare(
+          "INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at) VALUES (?, ?, ?, 'admin', ?, ?, '2099-01-01T00:00:00.000Z', ?)",
+        )
+        .bind(crypto.randomUUID(), agencyId, "invitee1@hubly.mx", await sha256Hex(rawTampered), U_OWNER_1, ts)
+        .run(),
+    ).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
     await expect(wsOf(U_INVITEE_1, "invitee1@hubly.mx").acceptInvitation(rawTampered)).rejects.toThrow(/inválida|vencida/i);
+  });
+
+  it("el esquema impone el tope de 7 días en INSERT y UPDATE directos (#353)", async () => {
+    const agencyId = await createSeededAgency("Agencia Tope Esquema");
+    const created = "2026-12-01T00:00:00.000Z";
+    const insert = async (email: string, expiresAt: string) =>
+      testEnv.DB
+        .prepare(
+          "INSERT INTO workspace_invitations (id, workspace_id, email, role, token_hash, invited_by, expires_at, created_at) VALUES (?, ?, ?, 'viewer', ?, ?, ?, ?)",
+        )
+        .bind(crypto.randomUUID(), agencyId, email, await sha256Hex(`tok-ttl-${email}-${expiresAt}`), U_OWNER_1, expiresAt, created)
+        .run();
+
+    // Exactamente 7 días (con la holgura de 1 s) es válido; un milisegundo más allá de la holgura, no.
+    await insert("ttl-ok@hubly.mx", "2026-12-08T00:00:01.000Z");
+    await expect(insert("ttl-late@hubly.mx", "2026-12-08T00:00:01.001Z")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+    await expect(insert("ttl-bad@hubly.mx", "no-es-fecha")).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+    // Tampoco se puede alargar una invitación existente ni retrasar su creación para ganar margen.
+    await expect(
+      testEnv.DB.prepare("UPDATE workspace_invitations SET expires_at = '2099-01-01T00:00:00.000Z' WHERE workspace_id = ? AND email = 'ttl-ok@hubly.mx'").bind(agencyId).run(),
+    ).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+    await expect(
+      testEnv.DB.prepare("UPDATE workspace_invitations SET created_at = '2020-01-01T00:00:00.000Z' WHERE workspace_id = ? AND email = 'ttl-ok@hubly.mx'").bind(agencyId).run(),
+    ).rejects.toThrow(/invitation_ttl_exceeds_7_days/);
+  });
+
+  it("las invitaciones de un emisor que desaparece o pierde autoridad por cualquier vía quedan revocadas y liberan el correo (#353)", async () => {
+    const agencyId = await createSeededAgency("Agencia Emisor Huérfano");
+    const U_TEMP = "30000000-0000-4000-8000-000000000007";
+    const ts = new Date().toISOString();
+    await testEnv.DB.batch([
+      testEnv.DB.prepare("INSERT INTO user (id, name, email, email_verified, created_at, updated_at) VALUES (?, 'Temporal', 'temp-admin@hubly.mx', 1, ?, ?)").bind(U_TEMP, ts, ts),
+      testEnv.DB.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)").bind(agencyId, U_TEMP, ts),
+    ]);
+    const tok = "tok-orphan-issuer";
+    const orphan = await wsOf(U_TEMP).createInvitationWithTokenHash({
+      workspaceId: agencyId, email: "invitee1@hubly.mx", role: "viewer", tokenHash: await sha256Hex(tok),
+    });
+    expect((await wsOf(U_OWNER_1).listPendingInvitations(agencyId)).map((i) => i.id)).toContain(orphan.id);
+
+    // 1. Borrar la cuenta del emisor (cascada en workspace_members, fuera del repositorio).
+    await testEnv.DB.prepare("DELETE FROM user WHERE id = ?").bind(U_TEMP).run();
+    expect((await wsOf(U_OWNER_1).listPendingInvitations(agencyId)).map((i) => i.id)).not.toContain(orphan.id);
+    await expect(wsOf(U_INVITEE_1, "invitee1@hubly.mx").acceptInvitation(tok)).rejects.toThrow(/inválida|vencida/i);
+    // El owner puede reinvitar el mismo correo de inmediato (antes: UNIQUE constraint failed hasta que venciera).
+    const reinvite = await wsOf(U_OWNER_1).createInvitationWithTokenHash({
+      workspaceId: agencyId, email: "invitee1@hubly.mx", role: "viewer", tokenHash: await sha256Hex("tok-orphan-reinvite"),
+    });
+    expect(reinvite.invitedBy).toBe(U_OWNER_1);
+
+    // 2. Degradar al emisor con SQL directo también revoca sus invitaciones pendientes.
+    const byAdmin = await wsOf(U_ADMIN).createInvitationWithTokenHash({
+      workspaceId: agencyId, email: "invitee2@hubly.mx", role: "editor", tokenHash: await sha256Hex("tok-orphan-direct-demote"),
+    });
+    await testEnv.DB.prepare("UPDATE workspace_members SET role = 'viewer' WHERE workspace_id = ? AND user_id = ?").bind(agencyId, U_ADMIN).run();
+    expect((await wsOf(U_OWNER_1).listPendingInvitations(agencyId)).map((i) => i.id)).not.toContain(byAdmin.id);
+
+    // 3. Quitar la membresía con SQL directo (sin removeMember) también las revoca.
+    const byOwner2 = await wsOf(U_OWNER_2).createInvitationWithTokenHash({
+      workspaceId: agencyId, email: "invitee3@hubly.mx", role: "admin", tokenHash: await sha256Hex("tok-orphan-direct-delete"),
+    });
+    await testEnv.DB.prepare("DELETE FROM workspace_members WHERE workspace_id = ? AND user_id = ?").bind(agencyId, U_OWNER_2).run();
+    const pending = await wsOf(U_OWNER_1).listPendingInvitations(agencyId);
+    expect(pending.map((i) => i.id)).toEqual([reinvite.id]);
+    expect(byOwner2.id).not.toBe(reinvite.id);
+
+    // 4. Borrar el espacio completo sigue cayendo en cascada sin errores.
+    await testEnv.DB.prepare("DELETE FROM workspaces WHERE id = ?").bind(agencyId).run();
+    const left = await testEnv.DB.prepare("SELECT count(*) AS n FROM workspace_invitations WHERE workspace_id = ?").bind(agencyId).first<{ n: number }>();
+    expect(left?.n).toBe(0);
   });
 
   it("revoca invitaciones pendientes cuando se remueve al emisor y bloquea su aceptación (#307)", async () => {
