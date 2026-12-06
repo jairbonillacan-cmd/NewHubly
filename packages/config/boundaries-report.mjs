@@ -34,6 +34,7 @@ export const RETIRED_BROWSER_STORAGE_KEYS = new Set(["hubly-espacio"]);
 // Regla 4 (#69, ADR 0016): Dominios oficiales de contacto de Hubly y placeholders neutros permitidos en UI.
 export const ALLOWED_UI_EMAIL_DOMAINS = new Set([
   "hubly.mx",
+  "send.hubly.mx", // Subdominio de envío verificado en Resend (remitente transaccional, Fase 6).
   "hubly.es",
   "agencia.es",
   "example.com",

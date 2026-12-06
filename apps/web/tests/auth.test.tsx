@@ -199,9 +199,9 @@ describe("Autenticación con Better Auth sobre D1, cookies HttpOnly, middleware 
     expect(merged.NODE_ENV).toBeUndefined();
 
     // Con baseEnv por defecto (`process.env`), conserva NODE_ENV incluso cuando cfEnv solo trae EMAIL_FROM (raíz de wrangler.jsonc).
-    const mergedDefault = mergeRuntimeEnv({ EMAIL_FROM: "Hubly <no-responder@hubly.mx>" });
+    const mergedDefault = mergeRuntimeEnv({ EMAIL_FROM: "Hubly <no-responder@send.hubly.mx>" });
     expect(mergedDefault.NODE_ENV).toBe("test");
-    expect(mergedDefault.EMAIL_FROM).toBe("Hubly <no-responder@hubly.mx>");
+    expect(mergedDefault.EMAIL_FROM).toBe("Hubly <no-responder@send.hubly.mx>");
     expect(resolveSiteUrl(mergedDefault)).toBe("http://127.0.0.1:3100");
 
     // 3. getBetterAuth lee cfEnv e invalida AUTH_INSTANCE_CACHE si cambia el secreto o la configuración.

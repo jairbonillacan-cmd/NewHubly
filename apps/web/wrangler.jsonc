@@ -43,7 +43,7 @@
   "vars": {
     // Raíz aislada para desarrollo local y previews (`hubly-dev`): omite SITE_URL, NEXT_PUBLIC_SITE_URL y EMAIL_PROVIDER
     // para conservar los fallbacks locales (`http://127.0.0.1:3100` e `InMemoryEmailAdapter`) y evitar apuntar a `https://hubly.mx`.
-    "EMAIL_FROM": "Hubly <no-responder@hubly.mx>"
+    "EMAIL_FROM": "Hubly <no-responder@send.hubly.mx>"
   },
   "env": {
     // El build de producción con `@cloudflare/vite-plugin` requiere `CLOUDFLARE_ENV=production` antes de `wrangler deploy`.
@@ -79,7 +79,7 @@
         "SITE_URL": "https://hubly.mx",
         "NEXT_PUBLIC_SITE_URL": "https://hubly.mx",
         "EMAIL_PROVIDER": "resend",
-        "EMAIL_FROM": "Hubly <no-responder@hubly.mx>",
+        "EMAIL_FROM": "Hubly <no-responder@send.hubly.mx>",
         // Site Key pública del widget Turnstile `hubly-prod` (solo hostname `hubly.mx`). La Secret Key va con `wrangler secret put`.
         "NEXT_PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAAGizP39Spmo3e1Ae",
         "TURNSTILE_ALLOWED_HOSTNAMES": "hubly.mx"

@@ -165,7 +165,7 @@ pnpm --filter @hubly/web exec wrangler secret put TURNSTILE_SECRET_KEY --config 
 
 > **Nota sobre R2 y correo:**
 > - En Workers, Hubly opera en modo **binding nativo** (`env.MEDIA_BUCKET`) para adjuntos, avatares y fondos; no hace falta configurar `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY`.
-> - Para correo en Workers Free, verifica el dominio `hubly.mx` en Resend (registros SPF/DKIM/DMARC en Cloudflare DNS) para que `Hubly <no-responder@hubly.mx>` entregue correctamente.
+> - **Remitente:** Hubly envía desde `Hubly <no-responder@send.hubly.mx>`. El dominio verificado en Resend es el subdominio `send.hubly.mx` (DKIM/SPF ya publicados en Cloudflare DNS); así la reputación de envío queda aislada del dominio principal. No cambies `EMAIL_FROM` a `@hubly.mx` sin antes verificar ese dominio en Resend: Resend rechazaría todos los envíos.
 
 ### 3.5 Migraciones D1 en dev y producción
 
@@ -204,7 +204,7 @@ Workers Free impone un tope de **10 ms de tiempo de CPU por petición** (si se e
 
 | Flujo crítico a probar en `https://hubly.mx` | Qué validar | Qué observar en CPU / logs |
 |---|---|---|
-| 1. Registro con contraseña (`/registro` + Turnstile + correo verificación) | Llega correo de `no-responder@hubly.mx`, verifica cuenta, aterriza en `/hub?bienvenida=1` | Tiempo de CPU del hashing de contraseña (scrypt) sin error `1102`. Confirmar `redact_query_string: true` en logs de `/api/auth/verify-email`. |
+| 1. Registro con contraseña (`/registro` + Turnstile + correo verificación) | Llega correo de `no-responder@send.hubly.mx`, verifica cuenta, aterriza en `/hub?bienvenida=1` | Tiempo de CPU del hashing de contraseña (scrypt) sin error `1102`. Confirmar `redact_query_string: true` en logs de `/api/auth/verify-email`. |
 | 2. Inicio de sesión con contraseña (`/login`) y con enlace mágico | Sesión `HttpOnly` activa, recarga conserva sesión, cierre limpia cookie | Sin error `1102` al verificar hash de contraseña; sin errores 5xx. |
 | 3. Notas, pendientes y exportación JSON/Markdown | Crear, editar, fijar, archivar, exportar y comprobar en móvil + laptop | Latencia D1 normal; segunda cuenta sintética no ve nada de la primera. |
 | 4. Subida y saneado de imagen **~5 MB** (fondo «Tu imagen» y/o adjunto de chat) | Sube JPEG/PNG real de ~4.5–5 MB, pasa saneado binario y se renderiza desde `/api/media/wallpaper` o `/api/chat/attachments` | Verificar explícitamente si el parseo/saneado binario de ~5 MB excede **10 ms CPU** (`Error 1102`). |
