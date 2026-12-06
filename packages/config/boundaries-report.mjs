@@ -238,9 +238,53 @@ export function findBrowserStorageAndTokenViolations(files, options = {}) {
 
 // Regla 4 (#69): Nada fijo de un cliente en código de producción (UUIDs, correos o condicionales por cliente/agencia).
 const UUID_LITERAL_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
-const EMAIL_LITERAL_RE = /["'`][^"'`\n]*\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b[^"'`\n]*["'`]/g;
 const TENANT_BRANCH_RE =
   /\b(?:workspaceId|workspace_id|tenantId|tenant_id|clientId|client_id|agencyId|agency_id|workspaceName|agencyName|clientName)\s*(?:===|!==|==|!=)\s*["'`][^"'`]+["'`]|["'`][^"'`]+["'`]\s*(?:===|!==|==|!=)\s*\b(?:workspaceId|workspace_id|tenantId|tenant_id|clientId|client_id|agencyId|agency_id|workspaceName|agencyName|clientName)\b/;
+
+const isAsciiLetter = (code) => (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+const isAsciiDigit = (code) => code >= 48 && code <= 57;
+const isWordChar = (code) => isAsciiLetter(code) || isAsciiDigit(code) || code === 95;
+const isEmailLocalChar = (code) =>
+  isAsciiLetter(code) || isAsciiDigit(code) || code === 46 || code === 95 || code === 37 || code === 43 || code === 45;
+const isEmailDomainChar = (code) => isAsciiLetter(code) || isAsciiDigit(code) || code === 46 || code === 45;
+
+function extractEmailsFromLiteral(text) {
+  const emails = [];
+  let minStart = 0;
+  let searchFrom = 0;
+  while (searchFrom < text.length) {
+    const at = text.indexOf("@", searchFrom);
+    if (at === -1) break;
+    let left = at;
+    while (left > minStart && isEmailLocalChar(text.charCodeAt(left - 1))) left -= 1;
+    if (left === at) {
+      searchFrom = at + 1;
+      continue;
+    }
+    let right = at + 1;
+    while (right < text.length && isEmailDomainChar(text.charCodeAt(right))) right += 1;
+    const domain = text.slice(at + 1, right);
+    let matchedEnd = -1;
+    for (let dot = domain.lastIndexOf("."); dot >= 1; dot = domain.lastIndexOf(".", dot - 1)) {
+      let tldEnd = dot + 1;
+      while (tldEnd < domain.length && isAsciiLetter(domain.charCodeAt(tldEnd))) tldEnd += 1;
+      if (tldEnd - (dot + 1) < 2) continue;
+      const absEnd = at + 1 + tldEnd;
+      if (absEnd === text.length || !isWordChar(text.charCodeAt(absEnd))) {
+        matchedEnd = absEnd;
+        break;
+      }
+    }
+    if (matchedEnd !== -1) {
+      emails.push(text.slice(left, matchedEnd));
+      minStart = matchedEnd;
+      searchFrom = matchedEnd;
+    } else {
+      searchFrom = at + 1;
+    }
+  }
+  return emails;
+}
 
 export function findHardcodedTenantViolations(files, options = {}) {
   const allowedPlaceholders = options.allowedPlaceholderEmails ?? ALLOWED_UI_PLACEHOLDER_EMAILS;
@@ -255,9 +299,9 @@ export function findHardcodedTenantViolations(files, options = {}) {
       violations.push(`${rel}: UUID literal "${uuidMatch[0]}" prohibido en código de producción (#69)`);
     }
 
-    for (const emailMatch of stripped.matchAll(EMAIL_LITERAL_RE)) {
-      if (!allowedPlaceholders.has(emailMatch[1])) {
-        violations.push(`${rel}: correo electrónico literal "${emailMatch[1]}" prohibido en código de producción (#69)`);
+    for (const email of extractEmailsFromLiteral(stripped)) {
+      if (!allowedPlaceholders.has(email)) {
+        violations.push(`${rel}: correo electrónico literal "${email}" prohibido en código de producción (#69)`);
       }
     }
 
