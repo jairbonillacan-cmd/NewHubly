@@ -56,8 +56,8 @@ module.exports = {
     {
       name: "d1-client-cerrado",
       severity: "error",
-      comment: "El cliente D1 crudo jamás sale de packages/db; todo acceso pasa por TenantDb (ADR 0015).",
-      from: { pathNot: "^(packages/db/src/(d1-client|tenant-db|internal)\\.ts$|packages/db/tests/.*\\.test\\.ts$)" },
+      comment: "El cliente D1 crudo jamás sale de packages/db (ni por internal.ts); todo acceso pasa por TenantDb (ADR 0015).",
+      from: { pathNot: "^(packages/db/src/(d1-client|tenant-db)\\.ts$|packages/db/tests/.*\\.test\\.ts$)" },
       to: { path: "^packages/db/src/d1-client\\.ts$" },
     },
     {

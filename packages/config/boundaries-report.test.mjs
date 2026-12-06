@@ -367,6 +367,7 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     const eslintSource = readFileSync(resolve(repoRoot, "packages/config/eslint.config.mjs"), "utf8");
     expect(depCruiser).toContain('onlyTo("integrations", "packages/integrations", ["packages/application", "packages/domain", "packages/contracts"])');
     expect(depCruiser).toContain("d1-client-cerrado");
+    expect(depCruiser).toContain('pathNot: "^(packages/db/src/(d1-client|tenant-db)\\\\.ts$|packages/db/tests/.*\\\\.test\\\\.ts$)"');
     expect(depCruiser).toContain("domain-sin-cloudflare");
     expect(depCruiser).toContain('pathNot: "^cloudflare:"');
     for (const dir of ["dist", ".wrangler", ".vinext", ".cloudflare"]) {
