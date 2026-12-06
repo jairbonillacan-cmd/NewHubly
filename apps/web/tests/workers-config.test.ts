@@ -87,6 +87,11 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
 
     const prod = parsed.env.production;
     expect(prod.name).toBe("hubly-web-prod");
+    // Fase 6: producción solo en el dominio canónico, nunca expuesta en *.workers.dev ni en URLs de preview.
+    const prodRouting = prod as unknown as { workers_dev?: boolean; preview_urls?: boolean; routes?: unknown };
+    expect(prodRouting.workers_dev).toBe(false);
+    expect(prodRouting.preview_urls).toBe(false);
+    expect(prodRouting.routes).toEqual([{ pattern: "hubly.mx", custom_domain: true }]);
     expect(prod.d1_databases).toEqual([
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
