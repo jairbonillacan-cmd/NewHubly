@@ -31,13 +31,22 @@ export interface TenantExecutor {
   forAgency<T>(workspaceId: string, fn: (db: HublyD1Database, scope: TenantScope, binding: D1Database) => Promise<T>): Promise<T>;
 }
 
-/** Símbolo interno de @hubly/db (jamás exportado): permite a los repositorios internos usar TenantDb sin exponer D1 crudo. */
-export const TENANT_EXEC = Symbol("hubly.db.tenantExec");
+/**
+ * Registro privado del módulo (`WeakMap`, jamás exportado en `@hubly/db` ni `@hubly/db/internal`).
+ * A diferencia de un Symbol en la instancia, no es descubrible mediante `Object.getOwnPropertySymbols` ni `Reflect.ownKeys`.
+ */
+const EXECUTORS = new WeakMap<TenantDb, TenantExecutor>();
+
+export function getTenantExecutor(tenant: TenantDb): TenantExecutor {
+  const exec = EXECUTORS.get(tenant);
+  if (!exec) throw new TenantAccessError("Instancia de TenantDb inválida");
+  return exec;
+}
 
 /**
  * Frontera cerrada multi-tenant sobre Cloudflare D1 (ADR 0015).
- * Encapsula el binding D1 y el cliente Drizzle en campos privados: ningún código fuera de `packages/db`
- * puede obtener el cliente D1 crudo ni ejecutar consultas sin verificación en vivo de sesión y membresía.
+ * Encapsula el binding D1 y el cliente Drizzle en campos privados y en un `WeakMap` interno del módulo:
+ * ningún código fuera de `packages/db` puede obtener el cliente D1 crudo ni ejecutar consultas sin verificación en vivo.
  */
 export class TenantDb {
   readonly #binding: D1Database;
@@ -55,6 +64,22 @@ export class TenantDb {
       userId: session.userId.trim(),
       email: typeof session.email === "string" ? session.email.trim().toLowerCase() : null,
       emailVerified: Boolean(session.emailVerified),
+    });
+    EXECUTORS.set(this, {
+      forUser: async (fn) => {
+        await this.#ensureForeignKeys();
+        return fn(this.#db, this.#session, this.#binding);
+      },
+      forWorkspace: async (workspaceId, fn) => {
+        const scope = await this.resolveScope(workspaceId);
+        if (!scope) throw new TenantAccessError();
+        return fn(this.#db, scope, this.#binding);
+      },
+      forAgency: async (workspaceId, fn) => {
+        const scope = await this.resolveScope(workspaceId);
+        if (!scope || scope.workspaceKind !== "agency") throw new TenantAccessError("Operación exclusiva de espacios de agencia");
+        return fn(this.#db, scope, this.#binding);
+      },
     });
   }
 
@@ -81,21 +106,4 @@ export class TenantDb {
     if (!row) return null;
     return Object.freeze({ userId: this.#session.userId, workspaceId: wsId, role: row.role, workspaceKind: row.kind });
   }
-
-  readonly [TENANT_EXEC]: TenantExecutor = {
-    forUser: async (fn) => {
-      await this.#ensureForeignKeys();
-      return fn(this.#db, this.#session, this.#binding);
-    },
-    forWorkspace: async (workspaceId, fn) => {
-      const scope = await this.resolveScope(workspaceId);
-      if (!scope) throw new TenantAccessError();
-      return fn(this.#db, scope, this.#binding);
-    },
-    forAgency: async (workspaceId, fn) => {
-      const scope = await this.resolveScope(workspaceId);
-      if (!scope || scope.workspaceKind !== "agency") throw new TenantAccessError("Operación exclusiva de espacios de agencia");
-      return fn(this.#db, scope, this.#binding);
-    },
-  };
 }
