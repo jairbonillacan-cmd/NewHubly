@@ -3,6 +3,8 @@ import {
   ContentRequestError,
   formatContentIcs,
   formatContentMarkdown,
+  type ContentPieceFilter,
+  type ContentWorkspaceSnapshot,
 } from "@hubly/application";
 import { contentExportQuerySchema, safeIdentifierSchema } from "@hubly/contracts";
 import { SessionExpiredError } from "../../../server/composition/auth";
@@ -15,6 +17,70 @@ const PRIVATE_HEADERS = {
   Pragma: "no-cache",
   "X-Content-Type-Options": "nosniff",
 } as const;
+
+const EXPORT_PAGE_SIZE = 500;
+const MAX_EXPORT_PAGES = 20;
+
+async function collectExportSnapshot(
+  service: Awaited<ReturnType<typeof getContentService>>,
+  filter: ContentPieceFilter,
+): Promise<{
+  snapshot: ContentWorkspaceSnapshot;
+  truncated: boolean;
+  nextOffset: number | null;
+}> {
+  if (filter.limit !== undefined) {
+    const startOffset = filter.offset ?? 0;
+    const snapshot = await service.getSnapshot(filter);
+    if (snapshot.pieces.length < filter.limit) {
+      return { snapshot, truncated: false, nextOffset: null };
+    }
+    const probeOffset = startOffset + snapshot.pieces.length;
+    const probe = await service.getSnapshot({ ...filter, limit: 1, offset: probeOffset });
+    const hasMore = probe.pieces.length > 0;
+    return { snapshot, truncated: hasMore, nextOffset: hasMore ? probeOffset : null };
+  }
+
+  const startOffset = filter.offset ?? 0;
+  let offset = startOffset;
+  let firstSnapshot: ContentWorkspaceSnapshot | null = null;
+  const piecesById = new Map<string, ContentWorkspaceSnapshot["pieces"][number]>();
+  let truncated = false;
+  let nextOffset: number | null = null;
+
+  for (let page = 0; page < MAX_EXPORT_PAGES; page += 1) {
+    const chunk = await service.getSnapshot({ ...filter, limit: EXPORT_PAGE_SIZE, offset });
+    if (!firstSnapshot) firstSnapshot = chunk;
+    for (const piece of chunk.pieces) {
+      if (!piecesById.has(piece.id)) piecesById.set(piece.id, piece);
+    }
+    offset += chunk.pieces.length;
+    if (chunk.pieces.length < EXPORT_PAGE_SIZE) break;
+    if (page === MAX_EXPORT_PAGES - 1) {
+      const probe = await service.getSnapshot({ ...filter, limit: 1, offset });
+      if (probe.pieces.length > 0) {
+        truncated = true;
+        nextOffset = offset;
+      }
+    }
+  }
+
+  const pieces = Array.from(piecesById.values());
+  const campaigns = Array.from(new Set(pieces.map((p) => p.campaign.trim()).filter(Boolean))).sort((a, b) =>
+    a.localeCompare(b, "es"),
+  );
+  return {
+    snapshot: {
+      workspaceId: firstSnapshot!.workspaceId,
+      brands: firstSnapshot!.brands,
+      pieces,
+      campaigns,
+      members: firstSnapshot!.members,
+    },
+    truncated,
+    nextOffset,
+  };
+}
 
 const json = (value: unknown, status = 200) => Response.json(value, { status, headers: PRIVATE_HEADERS });
 
@@ -87,13 +153,19 @@ export async function GET(request: Request): Promise<Response> {
     return json({ error: "Los parámetros del calendario editorial no son válidos." }, 400);
   }
 
-  const { format, ...filter } = parsedQuery.data;
+  const { format, ...rawFilter } = parsedQuery.data;
+  const filter = Object.fromEntries(
+    Object.entries(rawFilter).filter(([, value]) => value !== undefined),
+  ) as ContentPieceFilter;
   const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
 
   try {
     const service = await getContentService(scope.data, { readOnly: false, requestHeaders });
-    const snapshot = await service.getSnapshot(filter);
+    const { snapshot, truncated, nextOffset } = await collectExportSnapshot(service, filter);
     const exportedAt = new Date().toISOString();
+    const continuationHeaders: Record<string, string> = truncated && nextOffset !== null
+      ? { "X-Hubly-Truncated": "true", "X-Hubly-Next-Offset": String(nextOffset) }
+      : {};
 
     if (format === "md") {
       const body = formatContentMarkdown({ brands: snapshot.brands, pieces: snapshot.pieces, exportedAt });
@@ -101,6 +173,7 @@ export async function GET(request: Request): Promise<Response> {
         status: 200,
         headers: {
           ...PRIVATE_HEADERS,
+          ...continuationHeaders,
           "Content-Type": "text/markdown; charset=utf-8",
           "Content-Disposition": 'attachment; filename="hubly-calendario.md"',
         },
@@ -113,6 +186,7 @@ export async function GET(request: Request): Promise<Response> {
         status: 200,
         headers: {
           ...PRIVATE_HEADERS,
+          ...continuationHeaders,
           "Content-Type": "text/calendar; charset=utf-8",
           "Content-Disposition": 'attachment; filename="hubly-calendario.ics"',
         },
@@ -127,6 +201,7 @@ export async function GET(request: Request): Promise<Response> {
         brands: snapshot.brands,
         pieces: snapshot.pieces,
         campaigns: snapshot.campaigns,
+        ...(truncated && nextOffset !== null ? { truncated: true, nextOffset } : {}),
       },
       null,
       2,
@@ -135,6 +210,7 @@ export async function GET(request: Request): Promise<Response> {
       status: 200,
       headers: {
         ...PRIVATE_HEADERS,
+        ...continuationHeaders,
         "Content-Type": "application/json; charset=utf-8",
         "Content-Disposition": 'attachment; filename="hubly-calendario.json"',
       },

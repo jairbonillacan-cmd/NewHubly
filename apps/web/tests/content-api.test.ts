@@ -190,4 +190,45 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect(icsText).toContain("STATUS:CONFIRMED\r\n");
     expect(icsText).toContain("END:VCALENDAR\r\n");
   });
+
+  it("pagina automáticamente exportaciones sin limit (>500 piezas) y expone cabeceras de continuación si se corta", async () => {
+    const makePiece = (idx: number) => ({
+      ...sampleSnapshot.pieces[0]!,
+      id: `00000000-0000-4000-8000-${String(idx).padStart(12, "0")}`,
+      title: `Pieza ${idx}`,
+      campaign: idx <= 500 ? "Lanzamiento" : "Seguimiento",
+    });
+    const page1 = Array.from({ length: 500 }, (_, i) => makePiece(i + 1));
+    const page2 = Array.from({ length: 120 }, (_, i) => makePiece(501 + i));
+
+    const getSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page1, campaigns: ["Lanzamiento"] })
+      .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page2, campaigns: ["Seguimiento"] });
+    vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+
+    const fullRes = await GET(makeGet(`workspaceId=${workspaceId}&format=json`));
+    expect(fullRes.status).toBe(200);
+    expect(fullRes.headers.get("x-hubly-truncated")).toBeNull();
+    expect(getSnapshot).toHaveBeenNthCalledWith(1, { limit: 500, offset: 0 });
+    expect(getSnapshot).toHaveBeenNthCalledWith(2, { limit: 500, offset: 500 });
+    const fullBody = (await fullRes.json()) as { pieces: unknown[]; campaigns: string[]; truncated?: boolean };
+    expect(fullBody.pieces).toHaveLength(620);
+    expect(fullBody.campaigns).toEqual(["Lanzamiento", "Seguimiento"]);
+    expect(fullBody.truncated).toBeUndefined();
+
+    // Con limit explícito lleno y más filas disponibles, informa X-Hubly-Truncated y X-Hubly-Next-Offset.
+    const pagedSnapshot = vi
+      .fn()
+      .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(1), makePiece(2)] })
+      .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(3)] });
+    vi.mocked(getContentService).mockResolvedValue({ getSnapshot: pagedSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+
+    const partialRes = await GET(makeGet(`workspaceId=${workspaceId}&format=ics&limit=2&offset=0`));
+    expect(partialRes.status).toBe(200);
+    expect(partialRes.headers.get("x-hubly-truncated")).toBe("true");
+    expect(partialRes.headers.get("x-hubly-next-offset")).toBe("2");
+    expect(pagedSnapshot).toHaveBeenNthCalledWith(1, { limit: 2, offset: 0 });
+    expect(pagedSnapshot).toHaveBeenNthCalledWith(2, { limit: 1, offset: 2 });
+  });
 });
