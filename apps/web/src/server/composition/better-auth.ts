@@ -26,6 +26,12 @@ export function mergeRuntimeEnv(
   baseEnv: RuntimeEnv = process.env,
 ): RuntimeEnv {
   const merged: RuntimeEnv = { ...baseEnv };
+  // En workerd (`@cloudflare/vite-plugin`), `{ ...process.env }` solo enumera `vars`/`.dev.vars`;
+  // preservar `process.env.NODE_ENV` (definido por Vite/Next como "development" en dev y "production" en build)
+  // habilita fallbacks locales en `vite dev` manteniendo fail-closed en builds de producción/previews.
+  if (baseEnv === process.env && merged.NODE_ENV === undefined && process.env.NODE_ENV) {
+    merged.NODE_ENV = process.env.NODE_ENV;
+  }
   if (cfEnv && typeof cfEnv === "object") {
     for (const [key, value] of Object.entries(cfEnv)) {
       if (!FORBIDDEN_ENV_KEYS.has(key) && typeof value === "string" && value.length > 0) {

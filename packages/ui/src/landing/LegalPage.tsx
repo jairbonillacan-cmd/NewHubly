@@ -1,3 +1,5 @@
+"use client";
+
 import { Card } from "@heroui/react";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
 import { buttonLinkClass } from "../heroui-classes";

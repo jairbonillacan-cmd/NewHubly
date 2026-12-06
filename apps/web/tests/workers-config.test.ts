@@ -51,14 +51,14 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       assets: { binding: string; directory: string };
       d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
       r2_buckets: Array<{ binding: string; bucket_name: string }>;
-      observability: { enabled: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
+      observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
       vars: Record<string, string>;
       env: {
         production: {
           name: string;
           d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
           r2_buckets: Array<{ binding: string; bucket_name: string }>;
-          observability: { enabled: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
+          observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
           vars: Record<string, string>;
         };
       };
@@ -74,9 +74,16 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     expect(parsed.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-dev" }]);
     expect(parsed.observability).toEqual({
       enabled: true,
+      redact_query_string: true,
       logs: { enabled: true, invocation_logs: true },
       traces: { enabled: true },
     });
+    expect(parsed.vars).toEqual({
+      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+    });
+    expect(parsed.vars.SITE_URL).toBeUndefined();
+    expect(parsed.vars.NEXT_PUBLIC_SITE_URL).toBeUndefined();
+    expect(parsed.vars.EMAIL_PROVIDER).toBeUndefined();
 
     const prod = parsed.env.production;
     expect(prod.name).toBe("hubly-web-prod");
@@ -84,10 +91,15 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
     expect(prod.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-prod" }]);
-    expect(prod.vars.SITE_URL).toBe("https://hubly.mx");
-    expect(prod.vars.NEXT_PUBLIC_SITE_URL).toBe("https://hubly.mx");
+    expect(prod.vars).toEqual({
+      SITE_URL: "https://hubly.mx",
+      NEXT_PUBLIC_SITE_URL: "https://hubly.mx",
+      EMAIL_PROVIDER: "resend",
+      EMAIL_FROM: "Hubly <no-responder@hubly.mx>",
+    });
     expect(prod.observability).toEqual({
       enabled: true,
+      redact_query_string: true,
       logs: { enabled: true, invocation_logs: true },
       traces: { enabled: true },
     });
