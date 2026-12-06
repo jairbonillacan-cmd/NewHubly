@@ -1,6 +1,6 @@
 "use client";
 
-import { Button } from "@heroui/react";
+import { Button, Input, Label, TextField } from "@heroui/react";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Icon } from "../espacio/icons";
@@ -24,6 +24,8 @@ export interface PiezaDetalleDialogProps {
   onCambiarEstado: (estado: CalendarioEstadoPieza) => void;
   onEditar: () => void;
   onEliminar: () => void;
+  /** Reprogramar sin arrastrar (WCAG 2.5.7): sin él no se ofrece. */
+  onMover?: ((fecha: string) => void) | undefined;
   onCerrar: () => void;
 }
 
@@ -58,11 +60,14 @@ function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
 
 /** Detalle de una pieza: datos, avance en el flujo editorial, historial y acciones según los permisos. */
 export function PiezaDetalleDialog({
-  pieza, historial, siguientesEstados, puedeEditar, puedeEliminar, ocupado, error, onCambiarEstado, onEditar, onEliminar, onCerrar,
+  pieza, historial, siguientesEstados, puedeEditar, puedeEliminar, ocupado, error, onCambiarEstado, onEditar, onEliminar, onMover, onCerrar,
 }: PiezaDetalleDialogProps) {
   const [confirmando, setConfirmando] = useState(false);
   const piezaId = pieza?.id;
+  const piezaFecha = pieza?.fecha ?? "";
+  const [destino, setDestino] = useState(piezaFecha);
   useEffect(() => setConfirmando(false), [piezaId]);
+  useEffect(() => setDestino(piezaFecha), [piezaId, piezaFecha]);
 
   return (
     <ModalOverlay isOpen={pieza !== null} onOpenChange={(open) => { if (!open && !ocupado) onCerrar(); }} isDismissable={!ocupado} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
@@ -96,6 +101,18 @@ export function PiezaDetalleDialog({
                       </Button>
                     ))}
                   </div>
+                )}
+                {puedeEditar && onMover && (
+                  <form
+                    className="flex items-end gap-2"
+                    onSubmit={(event) => { event.preventDefault(); if (destino && destino !== pieza.fecha) onMover(destino); }}
+                  >
+                    <TextField value={destino} onChange={setDestino} className="grow">
+                      <Label>Mover a</Label>
+                      <Input type="date" className="min-h-11" />
+                    </TextField>
+                    <Button type="submit" variant="outline" className="min-h-11" isDisabled={ocupado || !destino || destino === pieza.fecha}>Mover</Button>
+                  </form>
                 )}
                 <section aria-labelledby="pieza-historial" className="flex flex-col gap-2">
                   <h3 id="pieza-historial" className="m-0 text-sm font-semibold">Historial</h3>

@@ -18,6 +18,8 @@ export interface CalendarioPiezaItem {
   campana?: string | null | undefined;
   responsableNombre?: string | null | undefined;
   visibilidad?: "private" | "workspace" | undefined;
+  /** La persona puede reprogramarla; `false` la deja fija aunque la vista permita arrastrar. */
+  movible?: boolean | undefined;
 }
 
 export interface CalendarioMonthCell { date: string; dayNumber: number; inCurrentMonth: boolean; isToday: boolean }
