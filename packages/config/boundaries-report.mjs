@@ -238,7 +238,8 @@ export function findBrowserStorageAndTokenViolations(files, options = {}) {
 
 // Regla 4 (#69): Nada fijo de un cliente en código de producción (UUIDs, correos o condicionales por cliente/agencia).
 const UUID_LITERAL_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/i;
-const EMAIL_LITERAL_RE = /["'`][^"'`\n]*\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b[^"'`\n]*["'`]/g;
+const QUOTED_LITERAL_RE = /(["'`])(?:(?!\1)[^\n])*\1/g;
+const EMAIL_IN_LITERAL_RE = /(?<![a-zA-Z0-9._%+-])([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})(?![a-zA-Z0-9.-])/g;
 const TENANT_BRANCH_RE =
   /\b(?:workspaceId|workspace_id|tenantId|tenant_id|clientId|client_id|agencyId|agency_id|workspaceName|agencyName|clientName)\s*(?:===|!==|==|!=)\s*["'`][^"'`]+["'`]|["'`][^"'`]+["'`]\s*(?:===|!==|==|!=)\s*\b(?:workspaceId|workspace_id|tenantId|tenant_id|clientId|client_id|agencyId|agency_id|workspaceName|agencyName|clientName)\b/;
 
@@ -255,9 +256,11 @@ export function findHardcodedTenantViolations(files, options = {}) {
       violations.push(`${rel}: UUID literal "${uuidMatch[0]}" prohibido en código de producción (#69)`);
     }
 
-    for (const emailMatch of stripped.matchAll(EMAIL_LITERAL_RE)) {
-      if (!allowedPlaceholders.has(emailMatch[1])) {
-        violations.push(`${rel}: correo electrónico literal "${emailMatch[1]}" prohibido en código de producción (#69)`);
+    for (const quoted of stripped.matchAll(QUOTED_LITERAL_RE)) {
+      for (const emailMatch of quoted[0].matchAll(EMAIL_IN_LITERAL_RE)) {
+        if (!allowedPlaceholders.has(emailMatch[1])) {
+          violations.push(`${rel}: correo electrónico literal "${emailMatch[1]}" prohibido en código de producción (#69)`);
+        }
       }
     }
 

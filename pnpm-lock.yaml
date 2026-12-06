@@ -169,6 +169,22 @@ importers:
         specifier: workspace:*
         version: link:../config
 
+  packages/integrations:
+    dependencies:
+      '@hubly/application':
+        specifier: workspace:*
+        version: link:../application
+      server-only:
+        specifier: 0.0.1
+        version: 0.0.1
+    devDependencies:
+      '@hubly/config':
+        specifier: workspace:*
+        version: link:../config
+      '@types/node':
+        specifier: 26.6.6
+        version: 26.6.6
+
   packages/ui:
     dependencies:
       '@heroui/react':
