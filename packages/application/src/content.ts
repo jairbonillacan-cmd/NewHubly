@@ -102,6 +102,12 @@ export interface ContentWorkspaceSnapshot {
   members: WorkspaceMemberSummary[];
 }
 
+export interface ContentBrandsOverview {
+  /** Activas primero y luego archivadas, cada grupo por nombre. */
+  brands: Brand[];
+  canManage: boolean;
+}
+
 export interface ContentRepository {
   listBrands(workspaceId: string, includeArchived?: boolean): Promise<Brand[]>;
   findBrandById(workspaceId: string, brandId: string): Promise<Brand | null>;
@@ -319,6 +325,18 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
         throw new ContentRequestError('VALIDATION');
       }
       return await guarded(() => repo.countPiecesInRange(ctx.workspaceId, from, to));
+    },
+    /**
+     * Marcas del espacio para la pantalla de Clientes: las visibles para la persona (compartidas y sus privadas),
+     * incluidas las archivadas, y si puede gestionarlas (owner/admin). Sin piezas: no depende de rangos ni límites.
+     */
+    async getBrandsOverview(): Promise<ContentBrandsOverview> {
+      const actor = requireAccess();
+      const rawBrands = await guarded(() => repo.listBrands(ctx.workspaceId, true));
+      const brands = rawBrands
+        .filter((b) => canReadItem(b, actor.userId))
+        .sort((a, b) => Number(a.archivedAt !== null) - Number(b.archivedAt !== null) || a.name.localeCompare(b.name, 'es'));
+      return { brands, canManage: canManageBrands(actor.role) };
     },
     async createBrand(raw: unknown): Promise<Brand> {
       const actor = requireManageBrands();

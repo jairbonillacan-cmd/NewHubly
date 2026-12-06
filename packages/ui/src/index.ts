@@ -39,3 +39,4 @@ export * from "./chat/EmojiPicker";
 
 // Calendario editorial: fichas de pieza y vistas de mes, semana y lista (ADR 0011, #195)
 export * from "./calendario";
+export * from "./clientes";

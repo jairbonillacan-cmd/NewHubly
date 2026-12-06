@@ -231,3 +231,23 @@ describe('Permisos de pieza que la interfaz ofrece (issue 196)', () => {
     expect(await ok(svc.deletePiece({ pieceId }))).toBe(permisos.canDelete);
   });
 });
+
+describe('Resumen de marcas para Clientes', () => {
+  const archived: Brand = { ...baseBrand, id: '22222222-2222-4222-8222-222222222223', name: 'Aurora', archivedAt: '2026-11-20T10:00:00Z' };
+  const otherPrivate: Brand = { ...privateBrand, id: '22222222-2222-4222-8222-222222222224', name: 'Ajena', createdBy: otherUserId };
+  const active: Brand = { ...baseBrand, name: 'Zeta' };
+
+  it('incluye archivadas al final, oculta privadas ajenas y ordena por nombre', async () => {
+    const listBrands = vi.fn().mockResolvedValue([active, otherPrivate, archived, privateBrand]);
+    const overview = await createContentService(baseCtx, makeRepo({ listBrands })).getBrandsOverview();
+    expect(listBrands).toHaveBeenCalledWith(workspaceId, true);
+    expect(overview.brands.map((b) => b.name)).toEqual(['Borrador Privado', 'Zeta', 'Aurora']);
+    expect(overview.canManage).toBe(true);
+  });
+
+  it('indica que editor y viewer no gestionan marcas y respeta el piloto', async () => {
+    expect((await createContentService({ ...baseCtx, role: 'editor' }, makeRepo()).getBrandsOverview()).canManage).toBe(false);
+    expect((await createContentService({ ...baseCtx, role: 'viewer' }, makeRepo()).getBrandsOverview()).canManage).toBe(false);
+    await expect(createContentService({ ...baseCtx, enabled: false }, makeRepo()).getBrandsOverview()).rejects.toMatchObject({ code: 'PILOT_DISABLED' });
+  });
+});
