@@ -72,7 +72,11 @@ export function CalendarioMes({
                         setDragOverDate(cell.date);
                       }
                     }}
-                    onDragLeave={() => setDragOverDate((cur) => (cur === cell.date ? null : cur))}
+                    onDragLeave={(e) => {
+                      // Pasar sobre una ficha del mismo día no es salir del día: sin esto el resaltado parpadea.
+                      if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                      setDragOverDate((cur) => (cur === cell.date ? null : cur));
+                    }}
                     onDrop={(e) => {
                       if (!canEdit || !onDropPieceOnDate) return;
                       e.preventDefault();
@@ -117,7 +121,7 @@ export function CalendarioMes({
                           key={pieza.id}
                           pieza={pieza}
                           compact
-                          draggable={canEdit && Boolean(onDropPieceOnDate)}
+                          draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
                           selected={selectedPiezaId === pieza.id}
                           onSelect={onSelectPieza}
                         />

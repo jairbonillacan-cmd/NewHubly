@@ -2,9 +2,9 @@
 import { contentPiecePermissions, getNextContentStatuses, type Brand, type ContentPiece, type ContentPieceEvent, type ContentWorkspaceSnapshot } from "@hubly/application";
 import { contentChannelSchema, contentV1StatusSchema } from "@hubly/contracts";
 import {
-  CANAL_INFO, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, moverAnclaCalendario,
+  CANAL_INFO, CalendarioAviso, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, formatCalendarioDateLong, moverAnclaCalendario,
   tituloPeriodoCalendario, vistaCalendarioPorDefecto,
-  type CalendarioEstadoPieza, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
+  type CalendarioAvisoProps, type CalendarioEstadoPieza, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -71,6 +71,10 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const [ocupado, setOcupado] = useState(false);
   const [accionError, setAccionError] = useState<string | null>(null);
   const detalleLatest = useRef(createLatestWins());
+  const [aviso, setAviso] = useState<Omit<CalendarioAvisoProps, "onCerrar"> | null>(null);
+  // Deshacer y Reintentar se pulsan renders después: leen la foto vigente, no la del momento en que se creó el aviso.
+  const snapshotRef = useRef<ContentWorkspaceSnapshot | null>(null);
+  useEffect(() => { snapshotRef.current = snapshot; }, [snapshot]);
 
   const ancla = url.fecha ?? todayDate;
   const rango = useMemo(() => calendarioRango(url.vista, ancla), [url.vista, ancla]);
@@ -104,7 +108,13 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
 
   const brands = useMemo(() => new Map((snapshot?.brands ?? []).map((brand) => [brand.id, brand])), [snapshot]);
   const nombres = useMemo(() => new Map((snapshot?.members ?? []).map((member) => [member.userId, memberName(member, currentUserId)])), [snapshot, currentUserId]);
-  const piezas = useMemo(() => (snapshot?.pieces ?? []).map((piece) => toPiezaItem(piece, brands, nombres)), [snapshot, brands, nombres]);
+  const piezas = useMemo(() => {
+    const role = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
+    return (snapshot?.pieces ?? []).map((piece) => ({
+      ...toPiezaItem(piece, brands, nombres),
+      movible: contentPiecePermissions(piece, { userId: currentUserId, role }).canEdit,
+    }));
+  }, [snapshot, brands, nombres, currentUserId]);
 
   const opciones = useMemo<Record<CalendarioFiltroClave, CalendarioFiltroOpcion[]>>(() => ({
     marca: (snapshot?.brands ?? []).filter((brand) => !brand.archivedAt).map((brand) => ({ id: brand.id, nombre: brand.name })),
@@ -190,6 +200,45 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     return null;
   });
 
+  /**
+   * Reprograma al instante (movimiento.md, regla 1): la ficha cambia de día antes de que responda el servidor; si falla,
+   * vuelve a su fecha y el aviso ofrece reintentar. Mantiene la hora. `desdeDetalle` deja el error al diálogo.
+   */
+  const moverPieza = async (pieceId: string, fecha: string, opciones: { deshaciendo?: boolean; desdeDetalle?: boolean } = {}): Promise<ContentActionResult<ContentPiece> | null> => {
+    const actual = snapshotRef.current;
+    const original = actual?.pieces.find((piece) => piece.id === pieceId);
+    const role = actual?.members.find((member) => member.userId === currentUserId)?.role ?? null;
+    if (!original || original.plannedDate === fecha || !contentPiecePermissions(original, { userId: currentUserId, role }).canEdit) return null;
+    const reemplazar = (pieza: ContentPiece) => setSnapshot((prev) => prev && { ...prev, pieces: prev.pieces.map((p) => (p.id === pieza.id ? pieza : p)) });
+    reemplazar({ ...original, plannedDate: fecha });
+    setAviso(null);
+    const result = await intentar(rescheduleContentPieceAction(workspaceId, { pieceId, plannedDate: fecha }));
+    if (!result.ok) {
+      reemplazar(original);
+      if (!opciones.desdeDetalle) {
+        setAviso({ tono: "error", mensaje: `No se pudo mover «${original.title}»; volvió a su fecha.`, accion: { etiqueta: "Reintentar", onPress: () => void moverPieza(pieceId, fecha) } });
+      }
+      return result;
+    }
+    reemplazar(result.data);
+    setAviso({
+      tono: "info",
+      mensaje: `«${original.title}» ${opciones.deshaciendo ? "volvió al" : "pasó al"} ${formatCalendarioDateLong(fecha).toLowerCase()}.`,
+      ...(opciones.deshaciendo ? {} : { accion: { etiqueta: "Deshacer", onPress: () => void moverPieza(pieceId, original.plannedDate, { deshaciendo: true }) } }),
+    });
+    recargar();
+    return result;
+  };
+
+  const moverDesdeDetalle = (fecha: string) => void ejecutar(async () => {
+    if (!piezaDetalle) return null;
+    const result = await moverPieza(piezaDetalle.id, fecha, { desdeDetalle: true });
+    if (!result) return null;
+    if (!result.ok) return result.message;
+    abrirDetalle(result.data.id, result.data);
+    return null;
+  });
+
   const eliminar = () => void ejecutar(async () => {
     if (!piezaDetalle) return null;
     const result = await intentar(deleteContentPieceAction(workspaceId, { pieceId: piezaDetalle.id }));
@@ -251,9 +300,9 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
           emptyMessage={hayFiltros ? "Prueba con otros filtros o quítalos para ver todo el periodo." : "Las piezas que planees para este periodo aparecerán aquí."}
         />
       ) : url.vista === "semana" ? (
-        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} />
+        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       ) : (
-        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} />
+        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       )}
       {vacio && url.vista !== "lista" && (
         <p role="status" className="m-0 text-center text-sm text-(--text-secondary)">
@@ -271,6 +320,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         onCambiarEstado={cambiarEstado}
         onEditar={() => piezaDetalle && abrirEditar(piezaDetalle)}
         onEliminar={eliminar}
+        onMover={moverDesdeDetalle}
         onCerrar={cerrarDetalle}
       />
       <PiezaFormDialog
@@ -287,6 +337,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         onGuardar={guardar}
         onCerrar={() => { setFormulario(null); setAccionError(null); }}
       />
+      {aviso && <CalendarioAviso {...aviso} onCerrar={() => setAviso(null)} />}
     </section>
   );
 }
