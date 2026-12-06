@@ -3,9 +3,10 @@ import { dirname, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
-  ALLOWED_BROWSER_STORAGE_KEYS,
-  ALLOWED_UI_PLACEHOLDER_EMAILS,
-  KNOWN_APP_ROUTES,
+  ALLOWED_UI_EMAIL_DOMAINS,
+  RETIRED_APP_ROUTES,
+  RETIRED_BROWSER_STORAGE_KEYS,
+  SAFE_BROWSER_PREFERENCE_KEY_RE,
   evaluateCruise,
   findBrowserStorageAndTokenViolations,
   findClientDatabaseViolations,
@@ -210,7 +211,7 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     ...listProjectFiles(resolve(repoRoot, "packages"), { extensions: [".ts", ".tsx", ".mjs"] }),
   ];
 
-  it("Regla 1 (Sin rutas huérfanas): verifica todas las rutas reales de apps/web/src/app y detecta rutas no registradas o sin enlaces", () => {
+  it("Regla 1 (Sin rutas huérfanas ni retiradas): permite rutas nuevas enlazadas y detecta rutas huérfanas o retiradas (ADR 0016)", () => {
     expect(routePathFromAppFile("apps/web/src/app/page.tsx")).toBe("/");
     expect(routePathFromAppFile("apps/web/src/app/(workspace)/hub/page.tsx")).toBe("/hub");
     expect(routePathFromAppFile("apps/web/src/app/(public)/login/page.tsx")).toBe("/login");
@@ -222,13 +223,9 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     const routeFiles = listProjectFiles(resolve(repoRoot, "apps/web/src/app"), { names: ["page.tsx", "route.ts"] });
     const webSourceFiles = listProjectFiles(resolve(repoRoot, "apps/web/src"), { extensions: [".ts", ".tsx"] });
     expect(findOrphanRouteViolations(routeFiles, webSourceFiles, { repoRoot })).toEqual([]);
-    expect(KNOWN_APP_ROUTES.has("/hub")).toBe(true);
-    expect(KNOWN_APP_ROUTES.has("/api/auth/[...all]")).toBe(true);
-    expect(KNOWN_APP_ROUTES.has("/api/media/avatars/[userId]")).toBe(true);
-    expect(KNOWN_APP_ROUTES.has("/api/media/wallpaper")).toBe(true);
-    expect(KNOWN_APP_ROUTES.has("/auth/callback")).toBe(false);
-    expect(KNOWN_APP_ROUTES.has("/auth/confirm")).toBe(false);
-    expect(KNOWN_APP_ROUTES.has("/hoy")).toBe(false);
+    expect(RETIRED_APP_ROUTES.has("/auth/callback")).toBe(true);
+    expect(RETIRED_APP_ROUTES.has("/auth/confirm")).toBe(true);
+    expect(RETIRED_APP_ROUTES.has("/hoy")).toBe(true);
 
     expect(
       findOrphanRouteViolations(
@@ -236,11 +233,13 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
           { path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/avatars/[userId]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/wallpaper/route.ts", content: "export const GET = () => {};" },
+          { path: "apps/web/src/app/(workspace)/nueva-pantalla/page.tsx", content: "export default function Nueva() {}" },
         ],
         [
           { path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' },
           { path: "apps/web/src/server/composition/profile.ts", content: 'export const AVATAR_MEDIA_BASE_PATH = "/api/media/avatars";' },
           { path: "apps/web/src/server/composition/wallpaper-storage.ts", content: 'export const WALLPAPER_MEDIA_PATH = "/api/media/wallpaper";' },
+          { path: "apps/web/src/components/Nav.tsx", content: '<a href="/nueva-pantalla">Nueva</a>' },
         ],
         { repoRoot: "" },
       ),
@@ -251,14 +250,17 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "apps/web/src/app/page.tsx", content: '<a href="/hub">Hub</a>' },
         { path: "apps/web/src/app/(workspace)/hub/page.tsx", content: "export default function Hub() {}" },
         { path: "apps/web/src/app/vieja-pantalla/page.tsx", content: "export default function Vieja() {}" },
+        { path: "apps/web/src/app/auth/callback/route.ts", content: "export const GET = () => {};" },
         { path: "apps/web/src/app/(public)/terminos/page.tsx", content: "export default function Terminos() {}" },
       ],
-      [{ path: "apps/web/src/app/page.tsx", content: '<a href="/hub">Hub</a>' }],
+      [
+        { path: "apps/web/src/app/page.tsx", content: '<a href="/hub">Hub</a><a href="/auth/callback">Old</a>' },
+      ],
       { repoRoot: "" },
     );
     expect(violations).toHaveLength(3);
-    expect(violations[0]).toContain('la ruta "/vieja-pantalla" no está registrada en KNOWN_APP_ROUTES');
-    expect(violations[1]).toContain('la ruta "/vieja-pantalla" es huérfana');
+    expect(violations[0]).toContain('la ruta "/vieja-pantalla" es huérfana');
+    expect(violations[1]).toContain('la ruta "/auth/callback" fue retirada');
     expect(violations[2]).toContain('la ruta "/terminos" es huérfana');
 
     // Rutas dinámicas huérfanas en raíz (/[orphan], /[...slug]) no pueden burlar la detección al normalizar referencePath a ""
@@ -270,11 +272,9 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       [{ path: "apps/web/src/app/page.tsx", content: '<a href="/hub">Hub</a>' }],
       { repoRoot: "" },
     );
-    expect(rootDynamicViolations).toHaveLength(4);
-    expect(rootDynamicViolations[0]).toContain('la ruta "/[orphan]" no está registrada en KNOWN_APP_ROUTES');
-    expect(rootDynamicViolations[1]).toContain('la ruta "/[orphan]" es huérfana');
-    expect(rootDynamicViolations[2]).toContain('la ruta "/[...slug]" no está registrada en KNOWN_APP_ROUTES');
-    expect(rootDynamicViolations[3]).toContain('la ruta "/[...slug]" es huérfana');
+    expect(rootDynamicViolations).toHaveLength(2);
+    expect(rootDynamicViolations[0]).toContain('la ruta "/[orphan]" es huérfana');
+    expect(rootDynamicViolations[1]).toContain('la ruta "/[...slug]" es huérfana');
   });
 
   it("Regla 2 (Base de datos solo en servidor): prohíbe importar @hubly/db, Supabase o Drizzle en archivos con 'use client'", () => {
@@ -300,22 +300,23 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[4]).toContain('no puede importar "drizzle-orm"');
   });
 
-  it("Regla 3 (Nada de sesión ni tokens en el navegador): permite solo claves en lista blanca y prohíbe exponer tokens en Server Actions", () => {
+  it("Regla 3 (Nada de sesión ni tokens en el navegador): exige prefijo seguro hubly-*/hubly_* y prohíbe claves sensibles, retiradas o tokens en Server Actions (ADR 0016)", () => {
     expect(findBrowserStorageAndTokenViolations(allCodeFiles, { repoRoot })).toEqual([]);
-    expect(ALLOWED_BROWSER_STORAGE_KEYS.has("hubly-theme")).toBe(true);
-    expect(ALLOWED_BROWSER_STORAGE_KEYS.has("hubly_tz_refresh_attempted")).toBe(true);
-    // Las preferencias del espacio viven en public.user_preferences con RLS (#83); la clave temporal «hubly-espacio» se retira.
-    expect(ALLOWED_BROWSER_STORAGE_KEYS.has("hubly-espacio")).toBe(false);
+    expect(SAFE_BROWSER_PREFERENCE_KEY_RE.test("hubly-theme")).toBe(true);
+    expect(SAFE_BROWSER_PREFERENCE_KEY_RE.test("hubly_tz_refresh_attempted")).toBe(true);
+    // Las preferencias del espacio viven en D1 (#83); la clave temporal «hubly-espacio» sigue retirada.
+    expect(RETIRED_BROWSER_STORAGE_KEYS.has("hubly-espacio")).toBe(true);
 
     const violations = findBrowserStorageAndTokenViolations(
       [
         {
           path: "packages/ui/src/ThemeToggle.tsx",
-          content: 'const K = "hubly-theme"; localStorage.getItem(K); localStorage.setItem("hubly-theme", "dark");',
+          content: 'const K = "hubly-theme"; localStorage.getItem(K); localStorage.setItem("hubly-vista-compacta", "1");',
         },
         {
           path: "apps/web/src/components/BadStorage.tsx",
-          content: 'localStorage.setItem("sb-access-token", tok); sessionStorage.getItem("otra_clave"); localStorage.auth_jwt = "x";',
+          content:
+            'localStorage.setItem("sb-access-token", tok); localStorage.setItem("hubly-session-id", "x"); localStorage.setItem("hubly-espacio", "1"); sessionStorage.getItem("otra_clave"); localStorage.auth_jwt = "x"; localStorage.getItem(dynamicVar);',
         },
         {
           path: "apps/web/src/actions/ok.ts",
@@ -328,28 +329,20 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(4);
+    expect(violations).toHaveLength(7);
     expect(violations[0]).toContain('clave "sb-access-token" no permitida');
-    expect(violations[1]).toContain('clave "otra_clave" no permitida');
-    expect(violations[2]).toContain('clave "auth_jwt" no permitida');
-    expect(violations[3]).toContain('Server Action ("use server") no puede exponer ni manipular el campo de token "access_token"');
+    expect(violations[1]).toContain('clave "hubly-session-id" no permitida');
+    expect(violations[2]).toContain('clave "hubly-espacio" no permitida');
+    expect(violations[3]).toContain('clave "otra_clave" no permitida');
+    expect(violations[4]).toContain('clave "dynamicVar" no permitida');
+    expect(violations[5]).toContain('clave "auth_jwt" no permitida');
+    expect(violations[6]).toContain('Server Action ("use server") no puede exponer ni manipular el campo de token "access_token"');
   });
 
-  it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos y condicionales por cliente fuera de pruebas y permite correos oficiales de contacto de Hubly", () => {
+  it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos externos y condicionales por cliente permitiendo dominios oficiales/placeholder (ADR 0016)", () => {
     expect(findHardcodedTenantViolations(allCodeFiles, { repoRoot })).toEqual([]);
-    for (const official of [
-      "equipo@agencia.es",
-      "privacidad@hubly.mx",
-      "legal@hubly.mx",
-      "soporte@hubly.mx",
-      "hola@hubly.mx",
-      "no-responder@hubly.mx",
-      "privacidad@hubly.es",
-      "legal@hubly.es",
-      "soporte@hubly.es",
-      "hola@hubly.es",
-    ]) {
-      expect(ALLOWED_UI_PLACEHOLDER_EMAILS.has(official)).toBe(true);
+    for (const domain of ["hubly.mx", "hubly.es", "agencia.es", "example.com"]) {
+      expect(ALLOWED_UI_EMAIL_DOMAINS.has(domain)).toBe(true);
     }
 
     const violations = findHardcodedTenantViolations(
