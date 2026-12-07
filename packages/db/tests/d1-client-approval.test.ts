@@ -122,9 +122,21 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
     it("solo guarda un hash hexadecimal de 64 caracteres y limita la caducidad a 14 días en SQL", async () => {
       await expect(insertLink(agency, uuid(), { tokenHash: "A".repeat(64) }).run()).rejects.toThrow(/CHECK/);
       await expect(insertLink(agency, uuid(), { tokenHash: "a".repeat(63) }).run()).rejects.toThrow(/CHECK/);
-      await expect(insertLink(agency, uuid(), { ttlMs: 15 * DAY_MS }).run()).rejects.toThrow(/CHECK/);
+      await expect(insertLink(agency, uuid(), { ttlMs: 15 * DAY_MS }).run()).rejects.toThrow(/CHECK|approval_link_invalid/);
       await expect(insertLink(agency, uuid(), { ttlMs: -1000 }).run()).rejects.toThrow(/CHECK/);
       await insertLink(agency, uuid(), { ttlMs: 14 * DAY_MS }).run();
+    });
+
+    it("regresión (2.ª revisión de #400): ni created_at futuro ni fechas en otro formato alargan la vida del enlace", async () => {
+      await expect(insertLink(agency, uuid(), { createdOffsetMs: 365 * DAY_MS, ttlMs: 13 * DAY_MS }).run()).rejects.toThrow(/approval_link_invalid/);
+      await expect(
+        db.prepare("INSERT INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, '2026-12-07 23:00:00', '2026-12-07T01:00:00Z')")
+          .bind(uuid(), agency, hash(), U_OWNER).run(),
+      ).rejects.toThrow(/CHECK|approval_link_invalid/);
+      await expect(
+        db.prepare("INSERT INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, '2099-01-01')")
+          .bind(uuid(), agency, hash(), U_OWNER, iso()).run(),
+      ).rejects.toThrow(/CHECK|approval_link_invalid/);
     });
 
     it("solo un owner/admin vivo emite, y el enlace nace sin revocar", async () => {
@@ -349,6 +361,27 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
     });
 
+    it("regresión (2.ª revisión de #400): no se decide sobre una pieza que el cliente aún no ve", async () => {
+      const piece = await newPiece(agency);
+      const linkId = uuid();
+      // Fila pendiente con la pieza todavía en `revision` (contenido aún editable).
+      await db.batch([
+        insertLink(agency, linkId),
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece),
+      ]);
+      await expect(
+        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', ?)")
+          .bind(uuid(), agency, linkId, piece, iso()).run(),
+      ).rejects.toThrow(/approval_decision_without_link_piece/);
+      await expect(db.prepare("UPDATE approval_link_pieces SET state = 'aprobada', decided_at = ? WHERE link_id = ?").bind(iso(), linkId).run())
+        .rejects.toThrow(/client_decision_required/);
+      // Tras cambiar el copy y enviarla de verdad, la única decisión válida es la que llega ahora.
+      await db.prepare("UPDATE content_pieces SET body = 'Copy definitivo' WHERE id = ?").bind(piece).run();
+      await db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece).run();
+      await decide(agency, linkId, piece, "aprobada");
+      expect(await pieceStatus(agency, piece)).toBe("aprobada");
+    });
+
     it("regresión (revisión de #400): un enlace caducado no se salva con una fecha falsa", async () => {
       const piece = await newPiece(agency);
       const linkId = uuid();
@@ -483,7 +516,7 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       ]);
       await issue(personal, [piece], { issuer: U_SOLO });
       await expect(db.prepare("DELETE FROM brand_media_assets WHERE id = ?").bind(asset).run())
-        .rejects.toThrow(/client_decision_required|brand_media_asset_protected/);
+        .rejects.toThrow(/brand_media_asset_protected/);
       expect(await pieceStatus(personal, piece)).toBe("aprobacion_cliente");
     });
 
