@@ -16,4 +16,4 @@ export {
 } from "./CalendarioBarra";
 export { PiezaFormDialog, fechaPiezaValida, marcasDisponibles, responsablesDisponibles, type PiezaFormDialogProps, type PiezaFormMarca, type PiezaFormPersona, type PiezaFormValores } from "./PiezaFormDialog";
 export { PiezaDetalleDialog, accionEstado, formatMomentoHistorial, type PiezaDetalle, type PiezaDetalleDialogProps, type PiezaHistorialEntrada } from "./PiezaDetalleDialog";
-export { CalendarioAviso, type CalendarioAvisoProps } from "./CalendarioAviso";
+export { CalendarioAviso, debeAutoCerrarAviso, type CalendarioAvisoProps } from "./CalendarioAviso";

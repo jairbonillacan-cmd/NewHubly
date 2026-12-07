@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PiezaChip } from "./PiezaChip";
-import { buildWeekDays, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
+import { buildWeekDays, esPiezaAtrasada, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
 
 export interface CalendarioSemanaProps {
   anchorDate: string;
@@ -103,6 +103,7 @@ export function CalendarioSemana({
                   <PiezaChip
                     key={pieza.id}
                     pieza={pieza}
+                    atrasada={esPiezaAtrasada(pieza, todayDate)}
                     draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
                     onDragPieceStart={(item) => setDraggingFromDate(item.fecha)}
                     onDragPieceEnd={limpiarArrastre}

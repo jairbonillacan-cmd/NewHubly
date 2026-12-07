@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PiezaChip } from "./PiezaChip";
-import { CALENDARIO_WEEKDAYS_SHORT, buildMonthGrid, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
+import { CALENDARIO_WEEKDAYS_SHORT, buildMonthGrid, esPiezaAtrasada, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
 
 export interface CalendarioMesProps {
   anchorDate: string;
@@ -127,6 +127,7 @@ export function CalendarioMes({
                           key={pieza.id}
                           pieza={pieza}
                           compact
+                          atrasada={esPiezaAtrasada(pieza, todayDate)}
                           draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
                           onDragPieceStart={(item) => setDraggingFromDate(item.fecha)}
                           onDragPieceEnd={limpiarArrastre}
@@ -134,7 +135,7 @@ export function CalendarioMes({
                           onSelect={onSelectPieza}
                         />
                       ))}
-                      {hiddenCount > 0 && (
+                      {hiddenCount > 0 ? (
                         <button
                           type="button"
                           onClick={() => {
@@ -145,7 +146,21 @@ export function CalendarioMes({
                         >
                           +{hiddenCount} más
                         </button>
-                      )}
+                      ) : expandedDates.has(cell.date) && dayItems.length > maxVisiblePerDay ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setExpandedDates((prev) => {
+                              const next = new Set(prev);
+                              next.delete(cell.date);
+                              return next;
+                            });
+                          }}
+                          className="min-h-6 pointer-coarse:min-h-11 cursor-pointer rounded-md px-2 py-1 text-left text-xs font-semibold text-(--text-secondary) hover:bg-(--surface-interactive) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                        >
+                          Ver menos
+                        </button>
+                      ) : null}
                     </div>
                   </div>
                 );

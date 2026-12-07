@@ -3,7 +3,7 @@
 import { Button, Dropdown, ListBox, Select } from "@heroui/react";
 import type { Key } from "react-aria-components";
 import { Icon } from "../espacio/icons";
-import type { CalendarioVista } from "./types";
+import { ESTADO_PIEZA_LABEL, type CalendarioEstadoPieza, type CalendarioResumenPeriodo, type CalendarioVista } from "./types";
 
 export type CalendarioFiltroClave = "marca" | "canal" | "estado" | "responsable" | "campana";
 export type CalendarioFiltros = Partial<Record<CalendarioFiltroClave, string>>;
@@ -35,6 +35,13 @@ export interface CalendarioBarraProps {
   exportar?: CalendarioExportUrls | undefined;
   /** Enlace a la pantalla de Clientes/Marcas del espacio (`/clientes`). */
   marcasHref?: string | undefined;
+  /** Búsqueda instantánea sobre el periodo cargado (título, marca, campaña, brief o responsable). */
+  busqueda?: string | undefined;
+  onBusqueda?: ((valor: string) => void) | undefined;
+  /** Resumen accionable del periodo: total, piezas atrasadas y conteos por estado. */
+  resumen?: CalendarioResumenPeriodo | undefined;
+  soloAtrasadas?: boolean | undefined;
+  onToggleAtrasadas?: (() => void) | undefined;
   onVista: (vista: CalendarioVista) => void;
   onAnterior: () => void;
   onSiguiente: () => void;
@@ -102,10 +109,10 @@ function Flecha({ atras = false }: { atras?: boolean }) {
 
 /** Barra del calendario editorial: periodo visible, navegación, vista, exportación y filtros (que la pantalla guarda en la URL). */
 export function CalendarioBarra({
-  titulo, vista, filtros, opciones, cargando = false, exportar, marcasHref,
+  titulo, vista, filtros, opciones, cargando = false, exportar, marcasHref, busqueda = "", onBusqueda, resumen, soloAtrasadas = false, onToggleAtrasadas,
   onVista, onAnterior, onSiguiente, onHoy, onFiltro, onLimpiarFiltros, onNuevaPieza,
 }: CalendarioBarraProps) {
-  const hayFiltros = FILTROS.some(({ clave }) => Boolean(filtros[clave]));
+  const hayFiltros = FILTROS.some(({ clave }) => Boolean(filtros[clave])) || Boolean(busqueda.trim()) || soloAtrasadas;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
@@ -167,6 +174,29 @@ export function CalendarioBarra({
         {onNuevaPieza && <Button variant="primary" className="min-h-11" onPress={onNuevaPieza}>Nueva pieza</Button>}
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end" role="group" aria-label="Filtros del calendario">
+        {onBusqueda && (
+          <div className="relative col-span-2 flex min-h-11 items-center rounded-xl border border-(--border-control) bg-(--surface-raised) px-3 sm:col-span-1 sm:w-64">
+            <Icon name="buscar" className="size-4 shrink-0 text-(--text-muted)" />
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(event) => onBusqueda(event.target.value)}
+              aria-label="Buscar piezas en este periodo"
+              placeholder="Buscar pieza o campaña…"
+              className="hubly-editor min-h-10 min-w-0 grow border-0 bg-transparent px-2 text-sm text-(--text-primary) placeholder:text-(--text-muted)"
+            />
+            {busqueda && (
+              <button
+                type="button"
+                aria-label="Limpiar búsqueda"
+                onClick={() => onBusqueda("")}
+                className="inline-flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-(--text-secondary) hover:bg-(--surface-interactive) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+              >
+                <Icon name="cerrar" className="size-3.5" />
+              </button>
+            )}
+          </div>
+        )}
         {FILTROS.filter(({ clave }) => opciones[clave].length > 0 || filtros[clave]).map(({ clave, etiqueta, todas }) => {
           const items = opcionesFiltroConActivo(clave, opciones[clave], filtros[clave]);
           return (
@@ -190,6 +220,45 @@ export function CalendarioBarra({
           </a>
         )}
       </div>
+      {resumen && (resumen.total > 0 || soloAtrasadas) && (
+        <div role="group" aria-label="Resumen del periodo" className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="font-semibold text-(--text-secondary)">
+            {resumen.total === 1 ? "1 pieza" : `${resumen.total} piezas`}
+          </span>
+          {(resumen.atrasadas > 0 || soloAtrasadas) && onToggleAtrasadas && (
+            <button
+              type="button"
+              aria-pressed={soloAtrasadas}
+              onClick={onToggleAtrasadas}
+              className={`hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
+                soloAtrasadas
+                  ? "bg-(--status-danger-text) text-(--surface-raised)"
+                  : "bg-(--status-danger-bg) text-(--status-danger-text) hover:bg-(--hover-acento)"
+              }`}
+            >
+              {resumen.atrasadas === 1 ? "1 atrasada" : `${resumen.atrasadas} atrasadas`}
+            </button>
+          )}
+          {resumen.porEstado.map(({ estado, cantidad }) => {
+            const activo = filtros.estado === estado;
+            return (
+              <button
+                key={estado}
+                type="button"
+                aria-pressed={activo}
+                onClick={() => onFiltro("estado", activo ? null : estado as CalendarioEstadoPieza)}
+                className={`hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
+                  activo
+                    ? "bg-(--accent-primary) text-(--text-on-accent)"
+                    : "bg-(--glass-hover) text-(--text-secondary) hover:bg-(--hover-acento) hover:text-(--text-primary)"
+                }`}
+              >
+                {cantidad} {ESTADO_PIEZA_LABEL[estado].toLowerCase()}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

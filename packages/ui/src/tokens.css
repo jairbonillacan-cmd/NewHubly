@@ -66,7 +66,7 @@
   --container-workspace: 72rem;
   --measure-viewport-height: 100dvh;
   --chat-list-min: 15rem; --chat-list-max: 19rem;
-  --calendario-mes-min: 52rem;
+  --calendario-mes-min: 60rem;
   /* Marco de Tu espacio (#184): carril, barra superior y dock. Los objetivos táctiles de dentro siguen en 44 px. */
   /* Dock delgado: con ratón, controles de 32 px en barra de 44 px; en pantallas táctiles se mantienen los 44 px. */
   --dock-control: 2.75rem; --rail-item: 2.75rem; --hud-icono: 1.5rem;

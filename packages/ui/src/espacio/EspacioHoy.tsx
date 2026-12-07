@@ -436,6 +436,17 @@ export function EspacioHoy(props: EspacioHoyProps) {
     { key: "/", label: "Abrir la búsqueda", run: () => setPaletteOpen(true) },
     ...(dock ? [{ key: dock.entry.shortcut, label: "Escribir un pendiente", run: focusCapture }, ...dock.actions] : []),
   ];
+  const calendarHelpShortcuts = !chat?.active && herramienta === "calendario" && habilitadas.has("calendario")
+    ? [
+        { key: "N", label: "Nueva pieza", run: noop },
+        { key: "H", label: "Ir a hoy", run: noop },
+        { key: "M", label: "Vista mes", run: noop },
+        { key: "S", label: "Vista semana", run: noop },
+        { key: "L", label: "Vista lista", run: noop },
+        { key: "[ / ]", label: "Periodo anterior / siguiente", run: noop },
+      ]
+    : [];
+  const topBarShortcuts = [...shortcuts, ...calendarHelpShortcuts];
 
   const shortcutHandler = createShortcutRegistry(shortcuts);
   const shortcutHandlerRef = useRef(shortcutHandler);
@@ -524,7 +535,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
         <TopBar
           todayDate={todayDate}
           timezone={timezone}
-          shortcuts={shortcuts}
+          shortcuts={topBarShortcuts}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenBackground={openBackgroundArriba}
           seccion={{ esHub: !chat?.active && herramienta === "hoy", nombre: chat?.active ? "Chat" : herramientaPorId(herramienta).nombre }}

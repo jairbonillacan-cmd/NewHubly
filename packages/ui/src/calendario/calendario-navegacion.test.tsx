@@ -108,5 +108,20 @@ describe("Navegación del calendario editorial (issue 196)", () => {
       opciones: { ...base.opciones, marca: [{ id: "m1", nombre: "Lumen" }] },
     }));
     expect(conMarcas).toContain("Gestionar marcas");
+
+    const conResumen = renderToStaticMarkup(createElement(CalendarioBarra, {
+      ...base,
+      busqueda: "cafe",
+      onBusqueda: vi.fn(),
+      resumen: { total: 4, atrasadas: 1, porEstado: [{ estado: "revision", cantidad: 2 }, { estado: "aprobada", cantidad: 2 }] },
+      soloAtrasadas: true,
+      onToggleAtrasadas: vi.fn(),
+    }));
+    expect(conResumen).toContain('aria-label="Buscar piezas en este periodo"');
+    expect(conResumen).toContain('aria-label="Limpiar búsqueda"');
+    expect(conResumen).toContain("4 piezas");
+    expect(conResumen).toContain("1 atrasada");
+    expect(conResumen).toContain("2 en revisión");
+    expect(conResumen).toContain("2 aprobada");
   });
 });
