@@ -1,3 +1,5 @@
+import type { CalendarioCanal, CalendarioColorMarca, CalendarioEstadoPieza } from "../calendario/types";
+
 // Datos que pinta el espacio de Hoy (#75). La app web los adapta desde sus Server Actions; aquí no hay acceso a datos.
 
 export type EspacioPriority = "low" | "medium" | "high";
@@ -28,6 +30,29 @@ export function canRemoveMember(actor: EspacioRole, member: EspacioMember, owner
   return actor === "admin" && (member.role === "editor" || member.role === "viewer");
 }
 
+export interface EspacioMarcaBadge {
+  id: string;
+  nombre: string;
+  color: CalendarioColorMarca;
+}
+
+export interface EspacioContenidoPiezaResumen {
+  id: string;
+  titulo: string;
+  marcaId: string | null;
+  marcaNombre?: string | null | undefined;
+  marcaColor?: CalendarioColorMarca | null | undefined;
+  canal: CalendarioCanal;
+  estado: CalendarioEstadoPieza;
+  fecha: string;
+  atrasada: boolean;
+}
+
+export interface EspacioContenidoResumen {
+  paraHoyOAtrasadas: readonly EspacioContenidoPiezaResumen[];
+  enRevision: readonly EspacioContenidoPiezaResumen[];
+}
+
 export interface EspacioTodo {
   id: string;
   title: string;
@@ -36,6 +61,8 @@ export interface EspacioTodo {
   dueDate: string | null;
   isDone: boolean;
   noteId: string | null;
+  brandId?: string | null | undefined;
+  pieceId?: string | null | undefined;
   visibility?: EspacioVisibility;
   /** Solo su autor, con rol distinto de lectura, puede cambiar la visibilidad. */
   canChangeVisibility?: boolean;
@@ -66,6 +93,8 @@ export interface CaptureInput {
   priority: EspacioPriority;
   dueDate: string | null;
   noteId: string | null;
+  brandId?: string | null | undefined;
+  pieceId?: string | null | undefined;
 }
 
 export const PRIORITY_LABEL: Record<EspacioPriority, string> = { high: "Alta", medium: "Media", low: "Baja" };

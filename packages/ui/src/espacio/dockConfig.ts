@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import type { IconName } from "./icons";
 import type { LayoutId } from "./preferencias";
-import { PRIORITY_LABEL, type CaptureAnalysis, type EspacioNote, type EspacioTodo, type HoyFilter, type NoteSaveState } from "./types";
+import { PRIORITY_LABEL, type CaptureAnalysis, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type HoyFilter, type NoteSaveState } from "./types";
 
 export interface Shortcut { key: string; label: string; run: () => void }
 type DockAction = Shortcut & { icon: IconName };
@@ -13,6 +13,11 @@ export interface CaptureFieldProps {
   submitIcon?: ReactNode;
   chips: (text: string) => { label: string; color: "accent" | "warning" | "success" | "default" }[];
   linked?: { label: string; remove: () => void } | undefined;
+  brandPicker?: {
+    brands: readonly EspacioMarcaBadge[];
+    selectedBrandId: string | null;
+    onSelect: (brandId: string | null) => void;
+  } | undefined;
   onSubmit: (text: string) => void;
   error?: string | null | undefined;
 }

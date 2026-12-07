@@ -24,7 +24,7 @@ import { esFondoDeImagen } from "./fondos";
 import { useEspacioPreferencias, type EspacioPreferencias } from "./preferencias";
 import { TopBar } from "./TopBar";
 import {
-  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioInvitation, type EspacioInviteRole, type EspacioMember,
+  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
   type EspacioNote, type EspacioPresence, type EspacioProfile, type EspacioRole, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type HoyFilter, type NoteSaveState,
 } from "./types";
 import { Wallpaper } from "./Wallpaper";
@@ -119,6 +119,12 @@ export interface EspacioHoyProps {
   herramientas?: Partial<Record<Exclude<HerramientaId, "hoy">, ReactNode>> | undefined;
   /** Resumen semanal del calendario editorial para el chip en Hoy (issue 196); sin él no se muestra. */
   calendarioResumen?: { piezasSemana: number | null } | undefined;
+  /** Bloque editorial de Hoy (ADR 0017): piezas para hoy/atrasadas y en revisión; se oculta si está vacío o fuera del piloto. */
+  contenidoResumen?: EspacioContenidoResumen | undefined;
+  /** Marcas activas visibles en el espacio (ADR 0017) para vincular pendientes y mostrar distintivos en Hoy. */
+  contenidoMarcas?: readonly EspacioMarcaBadge[] | undefined;
+  /** Al elegir una pieza desde Hoy se avisa al contenedor y se navega a `/contenido?pieza=...`. */
+  onAbrirContenidoPieza?: ((pieceId: string) => void) | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -221,6 +227,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [filter, setFilter] = useState<HoyFilter>(null);
   const [openNoteId, setOpenNoteId] = useState<string | null>(() => notes.find((n) => n.isPinned && !n.isArchived)?.id ?? notes.find((n) => !n.isArchived)?.id ?? null);
   const [linkedNoteId, setLinkedNoteId] = useState<string | null>(null);
+  const [linkedBrandId, setLinkedBrandId] = useState<string | null>(null);
   const [recentlyDone, setRecentlyDone] = useState<ReadonlySet<string>>(new Set());
   const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "mobile" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -332,6 +339,26 @@ export function EspacioHoy(props: EspacioHoyProps) {
     if (captureError) setToast({ id: Date.now(), message: captureError });
   }, [captureError]);
 
+  const marcasPorId = useMemo(
+    () => new Map((props.contenidoMarcas ?? []).map((marca) => [marca.id, marca])),
+    [props.contenidoMarcas],
+  );
+  useEffect(() => {
+    if (linkedBrandId && !marcasPorId.has(linkedBrandId)) setLinkedBrandId(null);
+  }, [linkedBrandId, marcasPorId]);
+
+  const abrirContenidoPieza = (pieceId: string) => {
+    props.onAbrirContenidoPieza?.(pieceId);
+    const destino = `${herramientaHref("contenido")}?pieza=${encodeURIComponent(pieceId)}`;
+    if (chat?.active) {
+      window.location.assign(destino);
+      return;
+    }
+    setHerramienta("contenido");
+    window.history.pushState(window.history.state, "", destino);
+    document.getElementById("contenido")?.focus();
+  };
+
   const submitCapture = async (text: string) => {
     const analysis = analyzeCapture(text);
     if (!analysis.title) {
@@ -340,9 +367,16 @@ export function EspacioHoy(props: EspacioHoyProps) {
     }
     const noteId = linkedNoteId ?? findNoteByQuery(notes, analysis.noteQuery)?.id ?? null;
     const dueDate = analysis.dueDate ?? todayDate;
-    const ok = await onCapture({ title: analysis.title, priority: analysis.priority ?? "medium", dueDate, noteId });
+    const ok = await onCapture({
+      title: analysis.title,
+      priority: analysis.priority ?? "medium",
+      dueDate,
+      noteId,
+      ...(linkedBrandId ? { brandId: linkedBrandId } : {}),
+    });
     if (ok === false) return;
     setLinkedNoteId(null);
+    setLinkedBrandId(null);
     setFilter(null);
     showToast(dueDate === todayDate ? "Agregado a Hoy" : `Agregado a Próximos (${relativeDateLabel(dueDate, todayDate).toLowerCase()})`);
   };
@@ -406,6 +440,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
     ...(chat && !chat.active ? [{ id: "chat", label: "Abrir chat", hint: "Canales y mensajes de tu agencia", icon: "chat" as const,
       run: () => window.location.assign(chat.href) }] : []),
     ...(!chat?.active && habilitadas.has("calendario") && herramienta !== "calendario" ? [{ id: "calendario", label: "Abrir calendario", hint: "Piezas por mes, semana o lista", icon: "hoy" as const, run: () => selectHerramienta("calendario") }] : []),
+    ...(!chat?.active && habilitadas.has("contenido") && herramienta !== "contenido" ? [{ id: "contenido", label: "Abrir contenido", hint: "Copy, medios de marca y aprobaciones", icon: "nota" as const, run: () => selectHerramienta("contenido") }] : []),
     ...(!chat?.active && habilitadas.has("clientes") && herramienta !== "clientes" ? [{ id: "clientes", label: "Abrir clientes", hint: "Marcas del espacio", icon: "equipo" as const, run: () => selectHerramienta("clientes") }] : []),
     { id: "pendiente", label: "Nuevo pendiente", hint: "Escríbelo en la captura de Hoy", icon: "mas", run: () => { selectHerramienta("hoy"); setTimeout(focusCapture, 0); } },
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
@@ -451,6 +486,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
       label: "Capturar pendiente", hint: "Captura… prueba «llamar a Lumen mañana !alta»", shortcut: "C",
       submitIcon: <HubiFace className="size-5" />,
       linked: linkedNote ? { label: linkedNote.title || "sin título", remove: () => setLinkedNoteId(null) } : undefined,
+      brandPicker: (props.contenidoMarcas?.length ?? 0) > 0
+        ? { brands: props.contenidoMarcas!, selectedBrandId: linkedBrandId, onSelect: setLinkedBrandId }
+        : undefined,
       chips: (text) => captureChips(analyzeCapture(text), notes),
       onSubmit: (text) => void submitCapture(text), error: captureError,
     },
@@ -495,6 +533,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
       recentlyDone={recentlyDone}
       freshIds={freshIds}
       calendarioChip={calendarioChip}
+      contenidoResumen={habilitadas.has("contenido") ? props.contenidoResumen : undefined}
+      onAbrirPieza={habilitadas.has("contenido") ? abrirContenidoPieza : undefined}
+      marcasPorId={marcasPorId.size > 0 ? marcasPorId : undefined}
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}
