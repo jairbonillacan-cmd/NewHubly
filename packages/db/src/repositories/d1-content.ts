@@ -665,9 +665,20 @@ export class D1ContentRepository implements ContentRepository {
           );
         }
 
-        const [updateRes] = await binding.batch(stmts);
-        const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
-        if (row) return mapPiece(row);
+        // Releer tras posibles triggers AFTER UPDATE (p. ej. ruptura de aprobación del cliente en 0009),
+        // porque SQLite RETURNING devuelve la fila previa al trigger (status/version desfasados).
+        stmts.push(
+          binding
+            .prepare(`SELECT ${PIECE_COLS} FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1`)
+            .bind(scope.workspaceId, input.pieceId),
+        );
+
+        const batchRes = await binding.batch(stmts);
+        const updatedRow = (batchRes[0]?.results?.[0] ?? null) as RawPieceRow | null;
+        if (updatedRow) {
+          const committedRow = (batchRes[batchRes.length - 1]?.results?.[0] ?? updatedRow) as RawPieceRow;
+          return mapPiece(committedRow);
+        }
 
         const liveRole = await binding
           .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")

@@ -75,7 +75,12 @@ Estado real verificado en código (`origin/main` `9b8ffe3`):
    - `AFTER UPDATE OF status ON content_pieces WHEN OLD.status = 'aprobacion_cliente' AND NEW.status = 'revision'`: marca `retirada` la fila `pendiente` de esa pieza.
 5. **Batches atómicos (`binding.batch()`, sin TOCTOU)**
    - **Emitir:** insertar `approval_links` condicionado a rol vivo `owner`/`admin` en `workspace_members` → insertar `approval_link_pieces` (los triggers validan cada pieza) → `UPDATE content_pieces SET status = 'aprobacion_cliente', version = version + 1 WHERE status = 'revision' AND EXISTS (fila pendiente)` → evento `status` por pieza con `actor_id` del emisor. Si una pieza no es elegible, el trigger aborta y no se crea nada.
-   - **Decidir (cliente):** `UPDATE approval_link_pieces SET state = ?, decided_at = ? WHERE ... AND state = 'pendiente'`, condicionado a enlace vivo (`revoked_at IS NULL AND expires_at > ?`) y a pieza en `aprobacion_cliente` → `INSERT approval_decisions` condicionado a esa fila decidida → `UPDATE content_pieces` a `aprobada` o `borrador` (`published_date = NULL`, `version + 1`) condicionado a la decisión insertada → evento `status` con `actor_id = 'cliente:<decisionId>'`. Un doble envío o una carrera con la revocación deja `0` filas cambiadas y responde el estado vigente. Nunca se duplica.
+   - **Decidir (cliente), orden fijado tras la revisión de #400:**
+     1. `INSERT approval_decisions`. El trigger exige una fila `pendiente` y el enlace vivo, medido con el reloj de la base (`julianday('now')`) y no con una fecha que envíe quien escribe.
+     2. `UPDATE approval_link_pieces SET state = ?, decided_at = ? WHERE ... AND state = 'pendiente'`. Solo se permite si ya existe esa decisión con el mismo resultado.
+     3. El trigger `trg_approval_link_pieces_apply_decision` pasa la pieza a `aprobada` o `borrador` (`published_date = NULL`, `version + 1`) y escribe el evento `status` con `actor_id = 'cliente:<decisionId>'`.
+
+     Invariante: una pieza en `aprobacion_cliente` siempre tiene exactamente una fila pendiente. `retirada` solo se escribe después de que la pieza vuelva a `revision`. Por eso ningún `UPDATE` directo del equipo puede sacarla hacia `aprobada` o `borrador`. Un doble envío o una carrera con la revocación aborta el batch completo y nunca se duplica.
    - **Revocar:** `UPDATE approval_links SET revoked_at, revoked_by` → piezas `pendiente` del enlace a `revision` con evento (el trigger del punto 4 las marca `retirada`).
 6. **NV-1 (`removeMember`) sin cambios:** en una agencia ninguna pieza `private` puede estar en un enlace, así que la reubicación de `0017` no toca estas tablas. Los enlaces emitidos por un miembro que sale siguen siendo de la agencia (`created_by` es histórico, sin clave foránea, como `actor_id`).
 
@@ -122,7 +127,24 @@ En `personal` el único miembro es `owner` y aplica la fila de `owner`/`admin`.
 
 1. **PR 1 (docs, este PR):** ADR 0018, índice de ADRs y PRD.
 2. **PR 2 (`riesgo:normal`):** dominio (constantes, transiciones, `canClientDecide`, actores), contratos Zod y pruebas puras.
-3. **PR 3 (`riesgo:alto`):** migración `0009_client_approval.sql`, esquema Drizzle, repositorios de equipo y público, y pruebas D1 locales.
+3. **PR 3 (`riesgo:alto`), en dos partes:**
+   - **3a:** migración `0009_client_approval.sql`, esquema Drizzle y pruebas D1 de cada invariante SQL.
+   - **3b:** repositorios de equipo y público, con sus pruebas D1.
+
+   La migración corrige dos puntos de §3:
+   - `approval_links.brand_id` no usa `ON DELETE SET NULL`. En una clave compuesta también pondría `workspace_id` a NULL y el borrado abortaría. Lo sustituye un trigger `BEFORE DELETE ON brands`.
+   - En una agencia, una pieza con historial de aprobación no se puede privatizar (`piece_has_client_approval_history`). Si su autor saliera (NV-1), el `ON UPDATE CASCADE` rompería la clave hacia el enlace.
+
+   Además, la base hace cumplir la máquina de estados (`client_approval_requires_link`, `client_decision_required`): sin decisión del cliente, ningún camino de escritura saca una pieza de `aprobacion_cliente` hacia `aprobada` o `borrador`.
+
+   **«Aprobada por el cliente» es la columna `content_pieces.client_approved`, no el historial.** Solo la base la enciende, en `aprobacion_cliente → aprobada` tras la decisión del cliente. La apaga en cuanto cambia lo que vio el cliente (título, copy, canal, marca o medios, incluido su orden) o cuando la pieza sale de `aprobada` hacia algo distinto de `publicada`. El historial de eventos solo se muestra y nunca decide nada. La UI, la exportación y el `/hub` leen la columna, e `isClientActor` solo etiqueta eventos.
+
+   Tras seis revisiones independientes de #400 se añadieron estas defensas:
+   - **Fechas y revocación estrictas en SQL:** los `CHECK` de fechas ISO 8601 usan `IS` (en SQLite `NULL = x` pasa un `CHECK`), `julianday(...) IS NOT NULL` y cronología de `revoked_at >= created_at` con validación de `owner`/`admin` vivo para `revoked_by`.
+   - **Procedencia de los actores y estado `client_approved`:** un evento `cliente:<id>` solo refleja una decisión real aplicada, uno `sistema:aprobacion_invalidada` exige pieza en `revision` tras aprobación real del cliente sin superar su conteo ni contradecir el último evento `status`, y `client_approved` no se puede encender ni apagar a mano sobre `aprobada`.
+   - **Medios y marcas:** reordenar medios rompe la aprobación; `approval_links.brand_id` no se puede desvincular con piezas pendientes ni mezclar marcas en el mismo enlace; las piezas heredadas pre-0009 en `aprobacion_cliente` no pueden pasar a `aprobada`/`borrador` sin decisión real.
+   - **Sin `OR REPLACE` / `REPLACE INTO`:** bloqueado en las tablas nuevas, en `content_pieces` (`INSERT OR REPLACE` y `UPDATE OR REPLACE ... SET id`), en `content_piece_events` y en todo el código de producción y migraciones mediante la regla 7 de `boundaries-report.mjs`.
+   - **Compatibilidad con `D1ContentRepository`:** la ruptura conserva `updated_at` cuando el `UPDATE` ya lo fijó (preservando eventos `status`/`assigned`) y `updatePiece` relee la fila tras `AFTER UPDATE` dentro del mismo batch.
 4. **PR 4 (`riesgo:alto`):** servicios, endpoints públicos, acciones del equipo, cabeceras en el middleware, Turnstile, `APPROVAL_LIMITER`, medios firmados, regla de fronteras y exportación.
 5. **PR 5 (`riesgo:normal`):** UI del equipo («Enviar a aprobación», estado y revocación en `/contenido`, aviso de cambios pedidos en `/hub`) y página pública `/aprobar` móvil primero, con evidencia visual.
 
