@@ -4,12 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "../src/app/api/contenido/route";
 import { buildContentExportUrl, CONTENT_EXPORT_API_PATH } from "../src/lib/content-export";
 import { SessionExpiredError } from "../src/server/composition/auth";
-import { getContentExportExtras, getContentService } from "../src/server/composition/content";
+import { getContentExportContext } from "../src/server/composition/content";
 
 vi.mock("server-only", () => ({}));
 vi.mock("../src/server/composition/content", () => ({
-  getContentService: vi.fn(),
-  getContentExportExtras: vi.fn(),
+  getContentExportContext: vi.fn(),
 }));
 
 const host = "https://hubly.test";
@@ -66,7 +65,6 @@ const makeGet = (query: string, cookie?: string) =>
 describe("API privada /api/contenido y helper de exportación (ADR 0011)", () => {
   beforeEach(() => {
     vi.resetAllMocks();
-    vi.mocked(getContentExportExtras).mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} });
   });
 
   it("construye URLs limpias de exportación con buildContentExportUrl", () => {
@@ -107,11 +105,11 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       expect(res.headers.get("pragma")).toBe("no-cache");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     }
-    expect(getContentService).not.toHaveBeenCalled();
+    expect(getContentExportContext).not.toHaveBeenCalled();
   });
 
   it("mapea sesión caducada (401), piloto/not-found sin oráculo (404), permisos (403) y conflictos (409)", async () => {
-    vi.mocked(getContentService)
+    vi.mocked(getContentExportContext)
       .mockRejectedValueOnce(new SessionExpiredError())
       .mockRejectedValueOnce(new ContentAccessError("PILOT_DISABLED"))
       .mockRejectedValueOnce(new ContentAccessError("NOT_FOUND"))
@@ -132,8 +130,7 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
 
   it("exporta JSON (sin miembros ni objectPath), Markdown (con copy, medios y comentarios) y RFC 5545 ICS con cabeceras privadas", async () => {
     const getSnapshot = vi.fn().mockResolvedValue(sampleSnapshot);
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
-    vi.mocked(getContentExportExtras).mockResolvedValue({
+    const loadExtras = vi.fn().mockResolvedValue({
       mediaByPiece: {
         [pieceId]: [
           {
@@ -168,6 +165,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
         ],
       },
     });
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras,
+    });
 
     // JSON
     const jsonRes = await GET(
@@ -182,10 +183,7 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect(jsonRes.headers.get("cache-control")).toBe("private, no-store");
     expect(jsonRes.headers.get("pragma")).toBe("no-cache");
     expect(jsonRes.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(getContentService).toHaveBeenLastCalledWith(
-      workspaceId,
-      expect.objectContaining({ readOnly: false, requestHeaders: expect.any(Headers) }),
-    );
+    expect(getContentExportContext).toHaveBeenLastCalledWith(workspaceId, expect.any(Headers));
     expect(getSnapshot).toHaveBeenLastCalledWith(
       expect.objectContaining({
         from: "2026-12-01",
@@ -254,7 +252,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       .fn()
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page1, campaigns: ["Lanzamiento"] })
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page2, campaigns: ["Seguimiento"] });
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras: vi.fn().mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} }),
+    });
 
     const fullRes = await GET(makeGet(`workspaceId=${workspaceId}&format=json`));
     expect(fullRes.status).toBe(200);
@@ -271,7 +272,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       .fn()
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(1), makePiece(2)] })
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(3)] });
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot: pagedSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot: pagedSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras: vi.fn().mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} }),
+    });
 
     const partialRes = await GET(makeGet(`workspaceId=${workspaceId}&format=ics&limit=2&offset=0`));
     expect(partialRes.status).toBe(200);

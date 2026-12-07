@@ -56,7 +56,7 @@ export function sniffBrandMediaHeader(bytes: Uint8Array): BrandMediaMimeType | n
   const image = sniffWallpaperType(bytes);
   if (image) return image;
   if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
-  if (bytes.length >= 12 && startsWith(bytes, ascii("ftyp"), 4)) {
+  if (bytes.length >= 16 && startsWith(bytes, ascii("ftyp"), 4)) {
     const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const size32 = view.getUint32(0, false);
     if (size32 === 1) {

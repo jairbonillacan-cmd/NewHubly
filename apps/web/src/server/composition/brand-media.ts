@@ -1,11 +1,14 @@
 import "server-only";
 import {
+  canRoleWrite,
   ContentAccessError,
   ContentRequestError,
   createBrandMediaService,
   isValidStorageUuid,
   maxBytesForBrandMediaMime,
   parseHttpByteRange,
+  QUARANTINE_KEY_PREFIX,
+  StoragePreconditionError,
   type BrandMediaAsset,
   type BrandMediaFilter,
   type BrandMediaMimeType,
@@ -35,7 +38,6 @@ export interface ReservedBrandMediaUpload {
   fileName: string;
   mimeType: BrandMediaMimeType;
   byteSize: number;
-  quarantinePath: string;
   signedUrl: string;
   expiresAt: string;
 }
@@ -78,8 +80,17 @@ function buildBrandMediaQuarantineUploadUrl(workspaceId: string, reservationId: 
   return `${BRAND_MEDIA_ENDPOINT}?${params.toString()}`;
 }
 
+/** Proyecta únicamente campos públicos de `BrandMediaAsset` para evitar exponer `objectPath` en JSON (revisión PR #385). */
 export function attachBrandMediaUrls(asset: BrandMediaAsset): BrandMediaAssetWithUrls {
-  return { ...asset, ...buildBrandMediaUrls(asset.workspaceId, asset.id) };
+  const {
+    id, workspaceId, brandId, createdBy, visibility, fileName, mimeType,
+    byteSize, width, height, tags, usageCount, archivedAt, createdAt, updatedAt,
+  } = asset;
+  return {
+    id, workspaceId, brandId, createdBy, visibility, fileName, mimeType,
+    byteSize, width, height, tags, usageCount, archivedAt, createdAt, updatedAt,
+    ...buildBrandMediaUrls(workspaceId, id),
+  };
 }
 
 export async function getBrandMediaService(
@@ -213,15 +224,24 @@ export async function reserveBrandMediaUpload(params: {
     readOnly: false,
     requestHeaders: params.requestHeaders,
   });
+  if (!canRoleWrite(workspace.role)) {
+    throw new ContentAccessError("FORBIDDEN", "No tienes permisos para subir medios en este espacio.");
+  }
+  const rawName = params.fileName.trim();
+  if (!rawName) {
+    throw new ContentRequestError("VALIDATION", "El nombre de archivo es obligatorio.");
+  }
   const { port: storage, supportsDirectPresignedUpload } = await resolveStorageRuntime();
 
-  // Purga no bloqueante en R2 de reservas vencidas antes de reservar en D1.
+  // Purga no bloqueante solo de claves en cuarentena (`quarantine/...`) vencidas tras verificar permiso de escritura.
   try {
-    const expiredPaths = await repo.listExpiredReservationPaths(workspace.id);
+    const expiredPaths = (await repo.listExpiredReservationPaths(workspace.id)).filter((key) =>
+      key.startsWith(QUARANTINE_KEY_PREFIX),
+    );
     if (expiredPaths.length > 0) await storage.deleteMany(expiredPaths);
   } catch { /* No bloquea la reserva; Lifecycle Rule de 24 h actúa como red de seguridad. */ }
 
-  const cleanFileName = sanitizeAttachmentFileName(params.fileName);
+  const cleanFileName = sanitizeAttachmentFileName(rawName);
   const reservation = await service.reserveUpload({
     brandId: params.brandId,
     ...(params.visibility !== undefined ? { visibility: params.visibility } : {}),
@@ -245,7 +265,6 @@ export async function reserveBrandMediaUpload(params: {
       fileName: reservation.fileName,
       mimeType: reservation.mimeType,
       byteSize: reservation.byteSize,
-      quarantinePath: reservation.quarantinePath,
       signedUrl,
       expiresAt: reservation.expiresAt,
     };
@@ -326,6 +345,16 @@ export async function commitBrandMediaUpload(params: {
   let uploadedFinal = false;
 
   try {
+    // Valida tamaño exacto vía `head` antes de cargar el binario en RAM del Worker (128 MiB).
+    const maxMimeBytes = maxBytesForBrandMediaMime(reservation.mimeType);
+    const head = await storage.head(reservation.quarantinePath);
+    if (!head) {
+      throw new ContentRequestError("VALIDATION", "No se encontró el archivo subido en cuarentena.");
+    }
+    if (head.size <= 0 || head.size > maxMimeBytes || head.size !== reservation.byteSize) {
+      throw new ContentRequestError("VALIDATION", "El tamaño del archivo en cuarentena no coincide con la reserva.");
+    }
+
     const quarantined = await storage.get(reservation.quarantinePath);
     if (!quarantined) {
       throw new ContentRequestError("VALIDATION", "No se encontró el archivo subido en cuarentena.");
@@ -343,11 +372,19 @@ export async function commitBrandMediaUpload(params: {
       throw new ContentRequestError("VALIDATION", "El archivo real no coincide con el tipo o tamaño reservado.");
     }
 
-    await storage.put(reservation.finalPath, clean.bytes, {
-      contentType: clean.mimeType,
-      cacheControl: "private, no-store",
-      onlyIfNotExists: true,
-    });
+    try {
+      await storage.put(reservation.finalPath, clean.bytes, {
+        contentType: clean.mimeType,
+        cacheControl: "private, no-store",
+        onlyIfNotExists: true,
+      });
+    } catch (putError) {
+      if (putError instanceof StoragePreconditionError) {
+        // Carrera concurrente de doble `commit`: jamás tocar reserva ni objetos de la solicitud ganadora (revisión PR #385).
+        throw putError;
+      }
+      throw putError;
+    }
     uploadedFinal = true;
 
     const committed = await service.commitUpload({
@@ -367,6 +404,9 @@ export async function commitBrandMediaUpload(params: {
 
     return attachBrandMediaUrls(committed);
   } catch (error) {
+    if (error instanceof StoragePreconditionError) {
+      throw new ContentRequestError("CONFLICT", "Esta subida ya se está confirmando o ya fue procesada.");
+    }
     const cleanupKeys = [reservation.quarantinePath, ...(uploadedFinal ? [reservation.finalPath] : [])];
     await storage.deleteMany(cleanupKeys).catch(() => undefined);
     await repo.deleteReservation(workspace.id, reservation.id).catch(() => undefined);

@@ -112,7 +112,11 @@ export async function POST(request: Request): Promise<Response> {
     return json({ error: "La solicitud de medios no es válida." }, 400);
   }
   const input = body as Record<string, unknown>;
-  const workspaceId = String(input.workspaceId ?? "");
+  const rawWorkspaceId = input.workspaceId;
+  if (typeof rawWorkspaceId !== "string" || !rawWorkspaceId) {
+    return json({ error: "El espacio de trabajo no es válido." }, 400);
+  }
+  const workspaceId = rawWorkspaceId;
   const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
 
   try {
@@ -122,29 +126,43 @@ export async function POST(request: Request): Promise<Response> {
       if (rawVisibility !== undefined && visibility === undefined) {
         return json({ error: "La visibilidad indicada no es válida." }, 400);
       }
-      const brandId = input.brandId === null || input.brandId === undefined || input.brandId === ""
-        ? null
-        : String(input.brandId);
+      let brandId: string | null = null;
+      if (input.brandId !== undefined && input.brandId !== null && input.brandId !== "") {
+        if (typeof input.brandId !== "string") return json({ error: "La marca indicada no es válida." }, 400);
+        brandId = input.brandId;
+      }
+      if (
+        typeof input.fileName !== "string" ||
+        input.fileName.trim().length === 0 ||
+        typeof input.mimeType !== "string" ||
+        typeof input.byteSize !== "number" ||
+        !Number.isFinite(input.byteSize)
+      ) {
+        return json({ error: "Los metadatos del archivo no son válidos." }, 400);
+      }
       const reservation = await reserveBrandMediaUpload({
         workspaceId,
         brandId,
         visibility,
-        fileName: String(input.fileName ?? ""),
-        mimeType: String(input.mimeType ?? ""),
-        byteSize: Number(input.byteSize ?? 0),
+        fileName: input.fileName,
+        mimeType: input.mimeType,
+        byteSize: input.byteSize,
         requestHeaders,
       });
       return json({ reservation }, 201);
     }
 
     if (input.op === "commit") {
+      if (typeof input.reservationId !== "string" || !input.reservationId) {
+        return json({ error: "La reserva indicada no es válida." }, 400);
+      }
       const rawTags = input.tags;
       if (rawTags !== undefined && (!Array.isArray(rawTags) || !rawTags.every((t) => typeof t === "string"))) {
         return json({ error: "Las etiquetas del medio no son válidas." }, 400);
       }
       const asset = await commitBrandMediaUpload({
         workspaceId,
-        reservationId: String(input.reservationId ?? ""),
+        reservationId: input.reservationId,
         tags: rawTags as string[] | undefined,
         requestHeaders,
       });

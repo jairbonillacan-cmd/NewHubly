@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("server-only", () => ({}));
+import { GET as exportContent } from "../src/app/api/contenido/route";
 import { GET as listMedia, POST as mutateMedia, PUT as uploadQuarantine } from "../src/app/api/media/brands/route";
 import { DELETE as deleteMedia, GET as getMediaBinary } from "../src/app/api/media/brands/[assetId]/route";
-import { createTodoAction } from "../src/actions";
+import { createNoteAction, createTodoAction, createTodoFromNoteAction } from "../src/actions";
 import {
   attachPieceMediaAction,
   createBrandAction,
+  createContentCommentAction,
   createContentPieceAction,
+  deleteBrandMediaAssetAction,
+  deleteContentCommentAction,
   transitionContentPieceStatusAction,
 } from "../src/actions/content";
 import {
@@ -180,10 +184,15 @@ describe("API privada /api/media/brands y /api/media/brands/[assetId] sobre D1 +
       }),
     );
     expect(reserveRes.status).toBe(201);
-    const { reservation } = (await reserveRes.json()) as {
-      reservation: { id: string; quarantinePath: string; signedUrl: string };
+    const reservePayload = (await reserveRes.json()) as {
+      reservation: Record<string, unknown> & { id: string; signedUrl: string };
     };
+    const { reservation } = reservePayload;
+    // P0 PR #385: jamás exponer `quarantinePath` en la respuesta JSON.
+    expect("quarantinePath" in reservation).toBe(false);
+    expect(JSON.stringify(reservePayload)).not.toContain("quarantine/");
     expect(reservation.signedUrl).toContain(`/api/media/brands?workspaceId=${WS_ID}&reservationId=${reservation.id}`);
+    const quarantinePath = `quarantine/${WS_ID}/media/${reservation.id}`;
 
     // 2. PUT a cuarentena -> 200
     const putRes = await uploadQuarantine(
@@ -194,9 +203,9 @@ describe("API privada /api/media/brands y /api/media/brands/[assetId] sobre D1 +
       }),
     );
     expect(putRes.status).toBe(200);
-    expect(await storage.get(reservation.quarantinePath)).not.toBeNull();
+    expect(await storage.get(quarantinePath)).not.toBeNull();
 
-    // 3. Commit -> 201, promueve a finalPath y limpia cuarentena
+    // 3. Commit -> 201, promueve a finalPath, limpia cuarentena y NO expone `objectPath` en JSON.
     const commitRes = await mutateMedia(
       new Request(`${HOST}/api/media/brands`, {
         method: "POST",
@@ -205,13 +214,16 @@ describe("API privada /api/media/brands y /api/media/brands/[assetId] sobre D1 +
       }),
     );
     expect(commitRes.status).toBe(201);
-    const { asset } = (await commitRes.json()) as { asset: { id: string; url: string; tags: string[] } };
+    const commitPayload = (await commitRes.json()) as { asset: Record<string, unknown> & { id: string; url: string; tags: string[] } };
+    const { asset } = commitPayload;
+    expect("objectPath" in asset).toBe(false);
+    expect(JSON.stringify(commitPayload)).not.toContain(`media/${WS_ID}/`);
     expect(asset.id).toBe(reservation.id);
     expect(asset.url).toBe(`/api/media/brands/${reservation.id}?workspaceId=${WS_ID}`);
     expect(asset.tags).toEqual(["lanzamiento"]);
     const finalPath = `media/${WS_ID}/${asset.id}`;
     expect(await storage.get(finalPath)).not.toBeNull();
-    expect(await storage.get(reservation.quarantinePath)).toBeNull();
+    expect(await storage.get(quarantinePath)).toBeNull();
 
     // 4. GET listado -> 200 con uso de cuota real
     const listRes = await listMedia(new Request(`${HOST}/api/media/brands?workspaceId=${WS_ID}`));
@@ -372,5 +384,136 @@ describe("API privada /api/media/brands y /api/media/brands/[assetId] sobre D1 +
     await expect(
       createTodoAction({ title: "Sin piloto", brandId: brandRes.data.id, visibility: "workspace" }, WS_ID),
     ).rejects.toThrow(/no está disponible/);
+  });
+
+  it("cierra hallazgos P0/P1/P2 de revisión PR 385: doble commit concurrente, payloads maliciosos, purga perezosa segura y exportación /api/contenido real en D1", async () => {
+    const mp4Bytes = makeSampleMp4();
+
+    // 1. P1: payloads con objetos `{toString: null}` o `fileName: ""` devuelven 400 limpio con cabeceras privadas (nunca 500).
+    const hostilePayload = await mutateMedia(
+      new Request(`${HOST}/api/media/brands`, {
+        method: "POST",
+        headers: { origin: HOST, "content-type": "application/json" },
+        body: JSON.stringify({ op: "reserve", workspaceId: { toString: null } }),
+      }),
+    );
+    expect(hostilePayload.status).toBe(400);
+    expect(hostilePayload.headers.get("cache-control")).toBe("private, no-store");
+
+    const emptyFileName = await mutateMedia(
+      new Request(`${HOST}/api/media/brands`, {
+        method: "POST",
+        headers: { origin: HOST, "content-type": "application/json" },
+        body: JSON.stringify({ op: "reserve", workspaceId: WS_ID, fileName: "   ", mimeType: "video/mp4", byteSize: 100 }),
+      }),
+    );
+    expect(emptyFileName.status).toBe(400);
+
+    // 2. P1: un viewer intentando reservar recibe 403 SIN ejecutar purga en R2; y la purga perezosa jamás borra `media/`.
+    const preservedFinalKey = `media/${WS_ID}/${randomUUID()}`;
+    await storage.put(preservedFinalKey, mp4Bytes, { contentType: "video/mp4" });
+    const expiredId = randomUUID();
+    const expiredQKey = `quarantine/${WS_ID}/media/${expiredId}`;
+    await storage.put(expiredQKey, mp4Bytes, { contentType: "video/mp4" });
+    await d1.binding
+      .prepare(
+        "INSERT INTO brand_media_reservations (id, workspace_id, author_id, visibility, file_name, mime_type, byte_size, quarantine_path, final_path, expires_at, created_at) VALUES (?, ?, ?, 'workspace', 'old.mp4', 'video/mp4', ?, ?, ?, '2020-01-01T00:00:00.000Z', '2019-12-31T23:45:00.000Z')",
+      )
+      .bind(expiredId, WS_ID, OWNER_ID, mp4Bytes.length, expiredQKey, `media/${WS_ID}/${expiredId}`)
+      .run();
+    const deleteManySpy = vi.spyOn(storage, "deleteMany");
+    asUser(VIEWER_ID, "viewer@hubly.mx");
+    const viewerRes = await mutateMedia(
+      new Request(`${HOST}/api/media/brands`, {
+        method: "POST",
+        headers: { origin: HOST, "content-type": "application/json" },
+        body: JSON.stringify({ op: "reserve", workspaceId: WS_ID, fileName: "v.mp4", mimeType: "video/mp4", byteSize: mp4Bytes.length }),
+      }),
+    );
+    expect(viewerRes.status).toBe(403);
+    expect(deleteManySpy).not.toHaveBeenCalled();
+
+    // Al reservar como owner, solo se purga `quarantine/...` vencido y se conserva cualquier objeto en `media/`.
+    asUser(OWNER_ID, "owner@hubly.mx");
+    const resvRes = await mutateMedia(
+      new Request(`${HOST}/api/media/brands`, {
+        method: "POST",
+        headers: { origin: HOST, "content-type": "application/json" },
+        body: JSON.stringify({ op: "reserve", workspaceId: WS_ID, fileName: "race.mp4", mimeType: "video/mp4", byteSize: mp4Bytes.length }),
+      }),
+    );
+    expect(resvRes.status).toBe(201);
+    expect(await storage.get(expiredQKey)).toBeNull();
+    expect(await storage.get(preservedFinalKey)).not.toBeNull();
+    const { reservation } = (await resvRes.json()) as { reservation: { id: string; signedUrl: string } };
+
+    // 3. P0: carrera de doble `commit` concurrente -> uno 201 y el otro 409 (nunca 500), sin borrar finalPath ni la fila D1.
+    await uploadQuarantine(
+      new Request(`${HOST}${reservation.signedUrl}`, {
+        method: "PUT",
+        headers: { origin: HOST, "content-type": "video/mp4", "content-length": String(mp4Bytes.length) },
+        body: new Uint8Array(mp4Bytes),
+      }),
+    );
+    const commitReq = () =>
+      mutateMedia(
+        new Request(`${HOST}/api/media/brands`, {
+          method: "POST",
+          headers: { origin: HOST, "content-type": "application/json" },
+          body: JSON.stringify({ op: "commit", workspaceId: WS_ID, reservationId: reservation.id, tags: ["carrera"] }),
+        }),
+      );
+    const [c1, c2] = await Promise.all([commitReq(), commitReq()]);
+    const statuses = [c1.status, c2.status].sort((a, b) => a - b);
+    expect(statuses[0]).toBe(201);
+    expect([404, 409]).toContain(statuses[1]);
+    expect(await storage.get(`media/${WS_ID}/${reservation.id}`)).not.toBeNull();
+
+    // 4. P2: `deleteBrandMediaAssetAction` con input inválido devuelve VALIDATION (no INTERNAL).
+    const badDelAction = await deleteBrandMediaAssetAction(WS_ID, null as unknown as { assetId: string });
+    expect(badDelAction).toMatchObject({ ok: false, code: "VALIDATION" });
+
+    // 5. P2: `createTodoFromNoteAction` propaga `brandId` con piloto activo.
+    const brandRes = await createBrandAction(WS_ID, { name: "Marca Export Real", visibility: "workspace" });
+    if (!brandRes.ok) throw new Error(brandRes.message);
+    const note = await createNoteAction({ title: "Nota campaña", content: "Ideas", visibility: "workspace" }, WS_ID);
+    const todoFromNote = await createTodoFromNoteAction(
+      note.id,
+      { title: "Seguimiento", brandId: brandRes.data.id, visibility: "workspace" },
+      WS_ID,
+    );
+    expect(todoFromNote.brandId).toBe(brandRes.data.id);
+
+    // 6. P2: exportación REAL `/api/contenido` sobre D1 (sin mocks) incluye `body`, `mediaByPiece` sin `objectPath` y solo comentarios activos.
+    const pieceRes = await createContentPieceAction(WS_ID, {
+      brandId: brandRes.data.id,
+      title: "Pieza export real",
+      body: "Copy real en D1",
+      plannedDate: "2026-12-22",
+      visibility: "workspace",
+    });
+    if (!pieceRes.ok) throw new Error(pieceRes.message);
+    await attachPieceMediaAction(WS_ID, { pieceId: pieceRes.data.id, assetId: reservation.id });
+    const keptComment = await createContentCommentAction(WS_ID, { pieceId: pieceRes.data.id, body: "Comentario visible" });
+    const removedComment = await createContentCommentAction(WS_ID, { pieceId: pieceRes.data.id, body: "Comentario borrado" });
+    if (!keptComment.ok || !removedComment.ok) throw new Error("No se crearon comentarios");
+    await deleteContentCommentAction(WS_ID, { pieceId: pieceRes.data.id, commentId: removedComment.data.id });
+
+    const exportJsonRes = await exportContent(new Request(`${HOST}/api/contenido?workspaceId=${WS_ID}&format=json`));
+    expect(exportJsonRes.status).toBe(200);
+    const exportJsonText = await exportJsonRes.text();
+    expect(exportJsonText).not.toContain("objectPath");
+    expect(exportJsonText).not.toContain(`media/${WS_ID}/`);
+    expect(exportJsonText).toContain("Copy real en D1");
+    expect(exportJsonText).toContain("Comentario visible");
+    expect(exportJsonText).not.toContain("Comentario borrado");
+
+    const exportMdRes = await exportContent(new Request(`${HOST}/api/contenido?workspaceId=${WS_ID}&format=md`));
+    expect(exportMdRes.status).toBe(200);
+    const exportMd = await exportMdRes.text();
+    expect(exportMd).toContain("Copy real en D1");
+    expect(exportMd).toContain("race.mp4 (video/mp4");
+    expect(exportMd).toContain("Comentario visible");
+    expect(exportMd).not.toContain("Comentario borrado");
   });
 });

@@ -47,14 +47,10 @@ export interface GetContentServiceOptions {
   requestHeaders?: Headers | undefined;
 }
 
-/**
- * Compone el servicio de calendario editorial sobre Cloudflare D1 para un espacio personal o de agencia (ADR 0011, ADR 0015).
- * Verifica sesión y lista blanca de piloto antes de tocar D1; jamás filtra identificadores en errores.
- */
-export async function getContentService(
+async function resolveAuthorizedContentContext(
   workspaceId: string,
   { readOnly = false, requestHeaders }: GetContentServiceOptions = {},
-) {
+): Promise<{ workspace: UserWorkspaceSummary; tenant: TenantDb }> {
   const session = readOnly
     ? { ...(await getVerifiedServerClaims(requestHeaders)), email: null, emailVerified: true }
     : await getVerifiedServerSession(requestHeaders);
@@ -77,6 +73,18 @@ export async function getContentService(
     (item) => item.id.toLowerCase() === normalizedId.toLowerCase(),
   );
   if (!workspace) throw new ContentAccessError("NOT_FOUND");
+  return { workspace, tenant };
+}
+
+/**
+ * Compone el servicio de calendario editorial sobre Cloudflare D1 para un espacio personal o de agencia (ADR 0011, ADR 0015).
+ * Verifica sesión y lista blanca de piloto antes de tocar D1; jamás filtra identificadores en errores.
+ */
+export async function getContentService(
+  workspaceId: string,
+  options: GetContentServiceOptions = {},
+) {
+  const { workspace, tenant } = await resolveAuthorizedContentContext(workspaceId, options);
   return composeContentService(workspace, tenant, true);
 }
 
@@ -86,40 +94,31 @@ export interface ContentExportExtras {
 }
 
 /**
- * Carga metadatos públicos de medios (sin rutas R2 `objectPath`) y comentarios visibles para las piezas exportadas
- * en `/api/contenido` usando el mismo control de sesión, piloto y aislamiento `TenantDb` (ADR 0017 §3).
+ * Compone una única sesión verificada para `/api/contenido`, reutilizando `TenantDb` tanto para el snapshot
+ * como para metadatos públicos de medios (sin `objectPath`) y comentarios visibles (ADR 0017 §3).
  */
-export async function getContentExportExtras(
+export async function getContentExportContext(
   workspaceId: string,
-  pieceIds: readonly string[],
   requestHeaders?: Headers,
-): Promise<ContentExportExtras> {
-  if (pieceIds.length === 0) return { mediaByPiece: {}, commentsByPiece: {} };
-  const session = await getVerifiedServerSession(requestHeaders);
-  const parsedId = safeIdentifierSchema.safeParse(workspaceId);
-  if (!parsedId.success) throw new ContentAccessError("NOT_FOUND");
-  const normalizedId = parsedId.data;
-  if (!(await isContentEnabledInRuntime(normalizedId))) {
-    throw new ContentAccessError("PILOT_DISABLED");
-  }
-  const tenant = new TenantDb(await getD1Database(), {
-    userId: session.claims.sub,
-    email: session.email,
-    emailVerified: Boolean(session.emailVerified),
-  });
-  const workspace = (await new D1WorkspaceRepository(tenant).listUserWorkspaces()).find(
-    (item) => item.id.toLowerCase() === normalizedId.toLowerCase(),
-  );
-  if (!workspace) throw new ContentAccessError("NOT_FOUND");
-  const contentRepo = new D1ContentRepository(tenant);
-  const mediaRepo = new D1BrandMediaRepository(tenant);
-  const [rawLinksByPiece, commentsByPiece] = await Promise.all([
-    mediaRepo.listMediaForPieces(workspace.id, pieceIds),
-    contentRepo.listCommentsForPieces(workspace.id, pieceIds),
-  ]);
-  const mediaByPiece: Record<string, BrandMediaAsset[]> = {};
-  for (const [pieceId, links] of Object.entries(rawLinksByPiece)) {
-    mediaByPiece[pieceId] = links.map((link) => link.asset);
-  }
-  return { mediaByPiece, commentsByPiece };
+): Promise<{
+  service: ReturnType<typeof composeContentService>;
+  loadExtras: (pieceIds: readonly string[]) => Promise<ContentExportExtras>;
+}> {
+  const { workspace, tenant } = await resolveAuthorizedContentContext(workspaceId, { readOnly: false, requestHeaders });
+  const service = composeContentService(workspace, tenant, true);
+  const loadExtras = async (pieceIds: readonly string[]): Promise<ContentExportExtras> => {
+    if (pieceIds.length === 0) return { mediaByPiece: {}, commentsByPiece: {} };
+    const contentRepo = new D1ContentRepository(tenant);
+    const mediaRepo = new D1BrandMediaRepository(tenant);
+    const [rawLinksByPiece, commentsByPiece] = await Promise.all([
+      mediaRepo.listMediaForPieces(workspace.id, pieceIds),
+      contentRepo.listCommentsForPieces(workspace.id, pieceIds),
+    ]);
+    const mediaByPiece: Record<string, BrandMediaAsset[]> = {};
+    for (const [pieceId, links] of Object.entries(rawLinksByPiece)) {
+      mediaByPiece[pieceId] = links.map((link) => link.asset);
+    }
+    return { mediaByPiece, commentsByPiece };
+  };
+  return { service, loadExtras };
 }

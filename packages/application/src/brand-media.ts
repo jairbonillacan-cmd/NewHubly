@@ -300,5 +300,6 @@ export {
   canDeleteBrandMediaAsset,
   canLinkMediaToBrand,
   canLinkMediaToPiece,
+  canRoleWrite,
   maxBytesForBrandMediaMime,
 } from '@hubly/domain';

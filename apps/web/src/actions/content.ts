@@ -16,6 +16,7 @@ import {
   type HubContentSummary,
 } from "@hubly/application";
 import {
+  deleteBrandMediaSchema,
   type AttachPieceMediaInput,
   type ContentRangeFilterInput,
   type CreateBrandInput,
@@ -233,7 +234,11 @@ export async function deleteBrandMediaAssetAction(
   workspaceId: string,
   input: DeleteBrandMediaInput,
 ): Promise<ContentActionResult<{ deleted: true }>> {
-  return runContentAction(async () => deleteBrandMediaAsset({ workspaceId, assetId: input.assetId }));
+  return runContentAction(async () => {
+    const parsed = deleteBrandMediaSchema.safeParse(input);
+    if (!parsed.success) throw new ContentRequestError("VALIDATION");
+    return deleteBrandMediaAsset({ workspaceId, assetId: parsed.data.assetId });
+  });
 }
 
 export async function attachPieceMediaAction(

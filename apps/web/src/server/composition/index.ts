@@ -202,9 +202,11 @@ export const listTodosUseCase = (ctx: CompositionContext) => (view: Parameters<t
   listTodosByView(repos(ctx).todoRepo, repos(ctx).clock, view, ctx);
 export const listDashboardTodosUseCase = (ctx: CompositionContext) => () =>
   listTodosForDashboard(repos(ctx).todoRepo, repos(ctx).clock, ctx);
-export const createTodoFromNoteUseCase = (ctx: CompositionContext) => (noteId: string, input: Omit<CreateTodoInput, "noteId">) => {
+export const createTodoFromNoteUseCase = (ctx: CompositionContext) => async (noteId: string, input: Omit<CreateTodoInput, "noteId">) => {
+  const parsed = createTodoSchema.omit({ noteId: true }).parse(input);
   const { todoRepo, noteRepo, clock } = repos(ctx);
-  return createTodoFromNote(todoRepo, noteRepo, clock, systemIdGenerator, noteId, createTodoSchema.omit({ noteId: true }).parse(input), ctx);
+  const contentLinks = parsed.brandId || parsed.pieceId ? await resolveTodoContentLinks(ctx) : undefined;
+  return createTodoFromNote(todoRepo, noteRepo, clock, systemIdGenerator, noteId, parsed, ctx, contentLinks);
 };
 export const exportDataUseCase = (ctx: CompositionContext) => () => {
   const { noteRepo, todoRepo, clock } = repos(ctx);
