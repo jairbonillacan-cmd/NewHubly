@@ -1,19 +1,25 @@
 import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
-import type { ContentPieceFilter, ContentRepository } from "@hubly/application";
+import { ContentAccessError, ContentRequestError, type ContentPieceFilter, type ContentRepository } from "@hubly/application";
 import {
   canManageBrands,
+  canTransitionContentStatus,
   canWriteContentPiece,
   DEFAULT_CONTENT_PIECES_LIMIT,
+  MAX_BRAND_MEDIA_TAGS,
   MAX_CONTENT_PIECES_LIMIT,
   type Brand,
   type BrandColor,
+  type BrandMediaMimeType,
   type ContentChannel,
   type ContentPiece,
+  type ContentPieceComment,
   type ContentPieceEvent,
   type ContentPieceEventKind,
+  type ContentPieceMediaLink,
   type ContentPieceStatus,
   type ContentV1Status,
+  type HubContentSummary,
   type ItemVisibility,
   type WorkspaceMemberSummary,
   type WorkspaceRole,
@@ -81,6 +87,7 @@ type RawPieceRow = {
   createdBy: string;
   title: string;
   brief: string;
+  body: string;
   campaign: string;
   channel: ContentChannel;
   plannedDate: string;
@@ -88,6 +95,7 @@ type RawPieceRow = {
   assigneeId: string | null;
   status: ContentPieceStatus;
   publishedDate: string | null;
+  version: number;
   visibility: ItemVisibility;
   archivedAt: string | null;
   createdAt: string;
@@ -105,11 +113,55 @@ type RawEventRow = {
   at: string;
 };
 
+type RawCommentRow = {
+  id: string;
+  workspaceId: string;
+  pieceId: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+};
+
+type RawPieceMediaRow = {
+  pieceId: string;
+  position: number;
+  linkCreatedAt: string;
+  id: string;
+  workspaceId: string;
+  brandId: string | null;
+  createdBy: string;
+  visibility: ItemVisibility;
+  fileName: string;
+  mimeType: BrandMediaMimeType;
+  byteSize: number;
+  width: number | null;
+  height: number | null;
+  tagsJson: string;
+  archivedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  usageCount: number;
+};
+
 const BRAND_COLS = `id, workspace_id AS workspaceId, created_by AS createdBy, name, color, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
-const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, published_date AS publishedDate, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
+const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
 const EVENT_COLS = `e.id, e.workspace_id AS workspaceId, e.piece_id AS pieceId, e.kind, e.from_value AS "from", e.to_value AS "to", e.actor_id AS actorId, e.at`;
+
+const COMMENT_CHUNK_SIZE = 50;
+const HUB_PIECES_LIMIT = 6;
+
+const parseTagsJson = (raw: string | null | undefined): string[] => {
+  if (typeof raw !== "string") return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter((t): t is string => typeof t === "string" && t.trim().length > 0).slice(0, MAX_BRAND_MEDIA_TAGS);
+  } catch {
+    return [];
+  }
+};
 
 const mapBrand = (r: RawBrandRow): Brand => ({
   id: r.id,
@@ -130,6 +182,7 @@ const mapPiece = (r: RawPieceRow): ContentPiece => ({
   createdBy: r.createdBy,
   title: r.title,
   brief: r.brief,
+  body: r.body ?? "",
   campaign: r.campaign,
   channel: r.channel,
   plannedDate: r.plannedDate,
@@ -137,6 +190,7 @@ const mapPiece = (r: RawPieceRow): ContentPiece => ({
   assigneeId: r.assigneeId ?? null,
   status: r.status,
   publishedDate: r.publishedDate ?? null,
+  version: Number(r.version ?? 1),
   visibility: r.visibility,
   archivedAt: r.archivedAt ?? null,
   createdAt: r.createdAt,
@@ -152,6 +206,39 @@ const mapEvent = (r: RawEventRow): ContentPieceEvent => ({
   to: r.to ?? null,
   actorId: r.actorId,
   at: r.at,
+});
+
+const mapComment = (r: RawCommentRow): ContentPieceComment => ({
+  id: r.id,
+  workspaceId: r.workspaceId,
+  pieceId: r.pieceId,
+  authorId: r.authorId,
+  body: r.body,
+  createdAt: r.createdAt,
+});
+
+const mapPieceMedia = (r: RawPieceMediaRow): ContentPieceMediaLink => ({
+  pieceId: r.pieceId,
+  assetId: r.id,
+  position: Number(r.position),
+  createdAt: r.linkCreatedAt,
+  asset: {
+    id: r.id,
+    workspaceId: r.workspaceId,
+    brandId: r.brandId ?? null,
+    createdBy: r.createdBy,
+    visibility: r.visibility,
+    fileName: r.fileName,
+    mimeType: r.mimeType,
+    byteSize: Number(r.byteSize),
+    width: r.width ?? null,
+    height: r.height ?? null,
+    tags: parseTagsJson(r.tagsJson),
+    usageCount: Number(r.usageCount ?? 0),
+    archivedAt: r.archivedAt ?? null,
+    createdAt: r.createdAt,
+    updatedAt: r.updatedAt,
+  },
 });
 
 // Guardas SQL vivas (sin TOCTOU) alineadas con ADR 0007, ADR 0011, ADR 0015 y #228.
@@ -391,6 +478,7 @@ export class D1ContentRepository implements ContentRepository {
     createdBy: string;
     title: string;
     brief: string;
+    body?: string;
     campaign: string;
     channel: ContentChannel;
     plannedDate: string;
@@ -407,10 +495,10 @@ export class D1ContentRepository implements ContentRepository {
         binding
           .prepare(
             `INSERT INTO content_pieces (
-               id, workspace_id, brand_id, created_by, visibility, title, brief, campaign, channel,
-               planned_date, planned_time, assignee_id, status, published_date, archived_at, created_at, updated_at
+               id, workspace_id, brand_id, created_by, visibility, title, brief, body, campaign, channel,
+               planned_date, planned_time, assignee_id, status, published_date, version, archived_at, created_at, updated_at
              )
-             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?
+             SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, 1, NULL, ?, ?
              WHERE ${WRITER_ROLE_GUARD}
                AND ${BRAND_LINK_GUARD}
                AND ${ASSIGNEE_MEMBER_GUARD}
@@ -418,7 +506,7 @@ export class D1ContentRepository implements ContentRepository {
           )
           .bind(
             id, scope.workspaceId, input.brandId, scope.userId, input.visibility,
-            input.title.trim(), input.brief, input.campaign.trim(), input.channel,
+            input.title.trim(), input.brief, input.body ?? "", input.campaign.trim(), input.channel,
             input.plannedDate, input.plannedTime, input.assigneeId, input.status, ts, ts,
             scope.workspaceId, scope.userId,
             input.brandId, scope.workspaceId, input.brandId, input.visibility, scope.userId,
@@ -464,16 +552,20 @@ export class D1ContentRepository implements ContentRepository {
     brandId?: string | null;
     title?: string;
     brief?: string;
+    body?: string;
     campaign?: string;
     channel?: ContentChannel;
     assigneeId?: string | null;
     visibility?: ItemVisibility;
     archived?: boolean;
+    expectedVersion?: number;
   }): Promise<ContentPiece | null> {
     return getTenantExecutor(this.tenant).forWorkspace(input.workspaceId, async (_db, scope, binding) => {
       if (!canWriteContentPiece(scope.role)) throw new TenantAccessError("Sin permisos para editar piezas editoriales");
 
-      for (let attempt = 0; attempt < MAX_CONFLICT_RETRIES; attempt += 1) {
+      // Con `expectedVersion` jamás se reintenta silenciosamente (ADR 0017 §2.1): un único UPDATE optimista.
+      const maxAttempts = input.expectedVersion !== undefined ? 1 : MAX_CONFLICT_RETRIES;
+      for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
         const existing = await binding
           .prepare(
             `SELECT ${PIECE_COLS} FROM content_pieces
@@ -493,6 +585,7 @@ export class D1ContentRepository implements ContentRepository {
         if (input.brandId !== undefined) { setClauses.push("brand_id = ?"); setBinds.push(input.brandId); }
         if (input.title !== undefined) { setClauses.push("title = ?"); setBinds.push(input.title.trim()); }
         if (input.brief !== undefined) { setClauses.push("brief = ?"); setBinds.push(input.brief); }
+        if (input.body !== undefined) { setClauses.push("body = ?"); setBinds.push(input.body); }
         if (input.campaign !== undefined) { setClauses.push("campaign = ?"); setBinds.push(input.campaign.trim()); }
         if (input.channel !== undefined) { setClauses.push("channel = ?"); setBinds.push(input.channel); }
         if (input.assigneeId !== undefined) { setClauses.push("assignee_id = ?"); setBinds.push(input.assigneeId); }
@@ -501,7 +594,7 @@ export class D1ContentRepository implements ContentRepository {
           if (input.archived) { setClauses.push("archived_at = COALESCE(archived_at, ?)"); setBinds.push(ts); }
           else { setClauses.push("archived_at = NULL"); }
         }
-        setClauses.push("updated_at = ?");
+        setClauses.push("version = version + 1", "updated_at = ?");
         setBinds.push(ts);
 
         const whereClauses = [
@@ -516,6 +609,10 @@ export class D1ContentRepository implements ContentRepository {
           scope.userId,
           scope.userId,
         ];
+        if (input.expectedVersion !== undefined) {
+          whereClauses.push("version = ?");
+          whereBinds.push(input.expectedVersion);
+        }
         if (input.visibility !== undefined) {
           whereClauses.push("(visibility = ? OR created_by = ?)");
           whereBinds.push(input.visibility, scope.userId);
@@ -581,14 +678,24 @@ export class D1ContentRepository implements ContentRepository {
         }
         const livePiece = await binding
           .prepare(
-            `SELECT brand_id AS brandId, assignee_id AS assigneeId, visibility, created_by AS createdBy
+            `SELECT brand_id AS brandId, assignee_id AS assigneeId, visibility, created_by AS createdBy, version
              FROM content_pieces
              WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?)
              LIMIT 1`,
           )
           .bind(scope.workspaceId, input.pieceId, scope.userId)
-          .first<{ brandId: string | null; assigneeId: string | null; visibility: ItemVisibility; createdBy: string }>();
+          .first<{ brandId: string | null; assigneeId: string | null; visibility: ItemVisibility; createdBy: string; version: number }>();
         if (!livePiece) return null;
+
+        if (input.visibility !== undefined && input.visibility !== livePiece.visibility && livePiece.createdBy !== scope.userId) {
+          throw new TenantAccessError("Solo el autor puede cambiar la visibilidad de esta pieza");
+        }
+        if (input.expectedVersion !== undefined && Number(livePiece.version) !== input.expectedVersion) {
+          throw new ContentRequestError(
+            "CONFLICT",
+            "Alguien guardó una versión más reciente de esta pieza. Recarga antes de volver a guardar.",
+          );
+        }
 
         if (input.brandId !== undefined || input.visibility !== undefined) {
           const effectiveBrandId = input.brandId !== undefined ? input.brandId : livePiece.brandId;
@@ -611,7 +718,7 @@ export class D1ContentRepository implements ContentRepository {
             .first<{ ok: number }>();
           if (!member) throw new Error("FOREIGN KEY constraint failed");
         }
-        if (input.assigneeId !== undefined && livePiece.assigneeId !== existing.assigneeId && attempt < MAX_CONFLICT_RETRIES - 1) {
+        if (input.assigneeId !== undefined && livePiece.assigneeId !== existing.assigneeId && attempt < maxAttempts - 1) {
           continue;
         }
         return null;
@@ -643,10 +750,18 @@ export class D1ContentRepository implements ContentRepository {
         binding
           .prepare(
             `UPDATE content_pieces
-             SET status = ?, published_date = ?, updated_at = ?
+             SET status = ?, published_date = ?, version = version + 1, updated_at = ?
              WHERE workspace_id = ? AND id = ? AND status = ?
                AND ${EDIT_PIECE_ROW_GUARD}
                AND ${V1_TRANSITION_GUARD}
+               AND (
+                 ? NOT IN ('aprobada', 'publicada')
+                 OR length(trim(body, ' ' || char(9) || char(10) || char(13))) > 0
+                 OR EXISTS (
+                   SELECT 1 FROM content_piece_media m
+                   WHERE m.workspace_id = content_pieces.workspace_id AND m.piece_id = content_pieces.id
+                 )
+               )
              RETURNING ${PIECE_COLS}`,
           )
           .bind(
@@ -654,6 +769,7 @@ export class D1ContentRepository implements ContentRepository {
             scope.workspaceId, input.pieceId, existing.status,
             scope.userId, scope.userId, scope.userId,
             input.status, input.status, input.status, input.status,
+            input.status,
           ),
         binding
           .prepare(
@@ -670,15 +786,31 @@ export class D1ContentRepository implements ContentRepository {
           .prepare(
             `SELECT
                (SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1) AS role,
-               (SELECT 1 FROM content_pieces WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?) LIMIT 1) AS readable`,
+               p.status, p.body,
+               (SELECT count(*) FROM content_piece_media m WHERE m.workspace_id = p.workspace_id AND m.piece_id = p.id) AS mediaCount
+             FROM content_pieces p
+             WHERE p.workspace_id = ? AND p.id = ? AND (p.visibility = 'workspace' OR p.created_by = ?)
+             LIMIT 1`,
           )
           .bind(scope.workspaceId, scope.userId, scope.workspaceId, input.pieceId, scope.userId)
-          .first<{ role: WorkspaceRole | null; readable: number | null }>();
-        if (!canWriteContentPiece(check?.role ?? null)) {
+          .first<{ role: WorkspaceRole | null; status: ContentPieceStatus; body: string; mediaCount: number }>();
+        const liveRole = check?.role ?? (await binding
+          .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")
+          .bind(scope.workspaceId, scope.userId)
+          .first<{ role: WorkspaceRole }>())?.role ?? null;
+        if (!canWriteContentPiece(liveRole)) {
           throw new TenantAccessError("Sin permisos para cambiar el estado de la pieza");
         }
-        if (check?.readable) throw new Error("invalid_content_status_transition");
-        return null;
+        if (!check) return null;
+        if (
+          canTransitionContentStatus(check.status, input.status) &&
+          (input.status === "aprobada" || input.status === "publicada") &&
+          check.body.trim().length === 0 &&
+          Number(check.mediaCount ?? 0) === 0
+        ) {
+          throw new Error("piece_missing_content");
+        }
+        throw new Error("invalid_content_status_transition");
       }
       return mapPiece(row);
     });
@@ -713,7 +845,7 @@ export class D1ContentRepository implements ContentRepository {
             ? binding
                 .prepare(
                   `UPDATE content_pieces
-                   SET planned_date = ?, planned_time = ?, updated_at = ?
+                   SET planned_date = ?, planned_time = ?, version = version + 1, updated_at = ?
                    WHERE workspace_id = ? AND id = ?
                      AND planned_date = ? AND planned_time IS ?
                      AND ${EDIT_PIECE_ROW_GUARD}
@@ -728,7 +860,7 @@ export class D1ContentRepository implements ContentRepository {
             : binding
                 .prepare(
                   `UPDATE content_pieces
-                   SET planned_date = ?, updated_at = ?
+                   SET planned_date = ?, version = version + 1, updated_at = ?
                    WHERE workspace_id = ? AND id = ?
                      AND planned_date = ? AND planned_time IS ?
                      AND ${EDIT_PIECE_ROW_GUARD}
@@ -861,6 +993,222 @@ export class D1ContentRepository implements ContentRepository {
         role: r.role,
         displayName: normalizeDisplayName(r.displayName),
       }));
+    });
+  }
+
+  async listPieceComments(workspaceId: string, pieceId: string): Promise<ContentPieceComment[]> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const res = await binding
+        .prepare(
+          `SELECT c.id, c.workspace_id AS workspaceId, c.piece_id AS pieceId, c.author_id AS authorId,
+                  c.body, c.created_at AS createdAt
+           FROM content_piece_comments c
+           JOIN content_pieces p ON p.workspace_id = c.workspace_id AND p.id = c.piece_id
+           WHERE c.workspace_id = ? AND c.piece_id = ?
+             AND c.deleted_at IS NULL AND c.body IS NOT NULL
+             AND (p.visibility = 'workspace' OR p.created_by = ?)
+           ORDER BY c.created_at ASC, c.id ASC`,
+        )
+        .bind(scope.workspaceId, pieceId, scope.userId)
+        .all<RawCommentRow>();
+      return res.results.map(mapComment);
+    });
+  }
+
+  async listCommentsForPieces(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ContentPieceComment[]>> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const uniqueIds = [...new Set(pieceIds)];
+      if (uniqueIds.length === 0) return {};
+      const stmts: D1PreparedStatement[] = [];
+      for (let i = 0; i < uniqueIds.length; i += COMMENT_CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(i, i + COMMENT_CHUNK_SIZE);
+        const ph = chunk.map(() => "?").join(", ");
+        stmts.push(
+          binding
+            .prepare(
+              `SELECT c.id, c.workspace_id AS workspaceId, c.piece_id AS pieceId, c.author_id AS authorId,
+                      c.body, c.created_at AS createdAt
+               FROM content_piece_comments c
+               JOIN content_pieces p ON p.workspace_id = c.workspace_id AND p.id = c.piece_id
+               WHERE c.workspace_id = ? AND c.piece_id IN (${ph})
+                 AND c.deleted_at IS NULL AND c.body IS NOT NULL
+                 AND (p.visibility = 'workspace' OR p.created_by = ?)
+               ORDER BY c.created_at ASC, c.id ASC`,
+            )
+            .bind(scope.workspaceId, ...chunk, scope.userId),
+        );
+      }
+      const results = await binding.batch(stmts);
+      const grouped: Record<string, ContentPieceComment[]> = {};
+      for (const res of results) {
+        for (const row of (res?.results ?? []) as RawCommentRow[]) {
+          (grouped[row.pieceId] ??= []).push(mapComment(row));
+        }
+      }
+      return grouped;
+    });
+  }
+
+  async createPieceComment(input: {
+    workspaceId: string;
+    pieceId: string;
+    authorId: string;
+    body: string;
+  }): Promise<ContentPieceComment> {
+    return getTenantExecutor(this.tenant).forWorkspace(input.workspaceId, async (_db, scope, binding) => {
+      if (!canWriteContentPiece(scope.role)) throw new TenantAccessError("Sin permisos para comentar en piezas editoriales");
+      if (input.authorId !== scope.userId) throw new TenantAccessError("No puedes comentar a nombre de otra persona");
+      const id = crypto.randomUUID(), ts = nowIso();
+      const res = await binding
+        .prepare(
+          `INSERT INTO content_piece_comments (id, workspace_id, piece_id, author_id, body, created_at, deleted_at)
+           SELECT ?, content_pieces.workspace_id, content_pieces.id, ?, ?, ?, NULL
+           FROM content_pieces
+           WHERE content_pieces.workspace_id = ? AND content_pieces.id = ?
+             AND ${EDIT_PIECE_ROW_GUARD}
+           RETURNING id, workspace_id AS workspaceId, piece_id AS pieceId, author_id AS authorId, body, created_at AS createdAt`,
+        )
+        .bind(
+          id, scope.userId, input.body.trim(), ts,
+          scope.workspaceId, input.pieceId,
+          scope.userId, scope.userId, scope.userId,
+        )
+        .all<RawCommentRow>();
+      const row = res.results[0];
+      if (!row) {
+        const liveRole = await binding
+          .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")
+          .bind(scope.workspaceId, scope.userId)
+          .first<{ role: WorkspaceRole }>();
+        if (!canWriteContentPiece(liveRole?.role ?? null)) {
+          throw new TenantAccessError("Sin permisos para comentar en piezas editoriales");
+        }
+        throw new ContentAccessError("NOT_FOUND");
+      }
+      return mapComment(row);
+    });
+  }
+
+  async deletePieceComment(workspaceId: string, pieceId: string, commentId: string): Promise<boolean> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const ts = nowIso();
+      const res = await binding
+        .prepare(
+          `UPDATE content_piece_comments
+           SET deleted_at = ?, body = NULL
+           WHERE workspace_id = ? AND piece_id = ? AND id = ? AND deleted_at IS NULL
+             AND EXISTS (
+               SELECT 1 FROM content_pieces p
+               JOIN workspace_members m ON m.workspace_id = p.workspace_id AND m.user_id = ?
+               WHERE p.workspace_id = content_piece_comments.workspace_id
+                 AND p.id = content_piece_comments.piece_id
+                 AND (
+                   (p.visibility = 'private' AND p.created_by = ? AND content_piece_comments.author_id = ?)
+                   OR (p.visibility = 'workspace' AND (m.role IN ('owner', 'admin') OR (m.role = 'editor' AND content_piece_comments.author_id = ?)))
+                 )
+             )
+           RETURNING id`,
+        )
+        .bind(ts, scope.workspaceId, pieceId, commentId, scope.userId, scope.userId, scope.userId, scope.userId)
+        .all<{ id: string }>();
+      if (res.results.length > 0) return true;
+      const existing = await binding
+        .prepare(
+          `SELECT 1 AS ok
+           FROM content_piece_comments c
+           JOIN content_pieces p ON p.workspace_id = c.workspace_id AND p.id = c.piece_id
+           WHERE c.workspace_id = ? AND c.piece_id = ? AND c.id = ? AND c.deleted_at IS NULL
+             AND (p.visibility = 'workspace' OR p.created_by = ?)
+           LIMIT 1`,
+        )
+        .bind(scope.workspaceId, pieceId, commentId, scope.userId)
+        .first<{ ok: number }>();
+      if (existing) throw new TenantAccessError("No tienes permisos para eliminar este comentario");
+      return false;
+    });
+  }
+
+  async countPieceMedia(workspaceId: string, pieceId: string): Promise<number> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const row = await binding
+        .prepare(
+          `SELECT count(*) AS n
+           FROM content_piece_media pm
+           JOIN content_pieces p ON p.workspace_id = pm.workspace_id AND p.id = pm.piece_id
+           JOIN brand_media_assets a ON a.workspace_id = pm.workspace_id AND a.id = pm.asset_id
+           WHERE pm.workspace_id = ? AND pm.piece_id = ?
+             AND (p.visibility = 'workspace' OR p.created_by = ?)
+             AND (a.visibility = 'workspace' OR a.created_by = ?)`,
+        )
+        .bind(scope.workspaceId, pieceId, scope.userId, scope.userId)
+        .first<{ n: number }>();
+      return Number(row?.n ?? 0);
+    });
+  }
+
+  async listPieceMedia(workspaceId: string, pieceId: string): Promise<ContentPieceMediaLink[]> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const res = await binding
+        .prepare(
+          `SELECT a.id, a.workspace_id AS workspaceId, a.brand_id AS brandId, a.created_by AS createdBy, a.visibility,
+                  a.file_name AS fileName, a.mime_type AS mimeType, a.byte_size AS byteSize, a.width, a.height,
+                  a.tags_json AS tagsJson, a.archived_at AS archivedAt, a.created_at AS createdAt, a.updated_at AS updatedAt,
+                  (
+                    SELECT count(*) FROM content_piece_media pm2
+                    JOIN content_pieces p2 ON p2.workspace_id = pm2.workspace_id AND p2.id = pm2.piece_id
+                    WHERE pm2.workspace_id = a.workspace_id AND pm2.asset_id = a.id
+                      AND (p2.visibility = 'workspace' OR p2.created_by = ?)
+                  ) AS usageCount,
+                  pm.piece_id AS pieceId, pm.position, pm.created_at AS linkCreatedAt
+           FROM content_piece_media pm
+           JOIN content_pieces p ON p.workspace_id = pm.workspace_id AND p.id = pm.piece_id
+           JOIN brand_media_assets a ON a.workspace_id = pm.workspace_id AND a.id = pm.asset_id
+           WHERE pm.workspace_id = ? AND pm.piece_id = ?
+             AND (p.visibility = 'workspace' OR p.created_by = ?)
+             AND (a.visibility = 'workspace' OR a.created_by = ?)
+           ORDER BY pm.position ASC, pm.created_at ASC, pm.asset_id ASC`,
+        )
+        .bind(scope.userId, scope.workspaceId, pieceId, scope.userId, scope.userId)
+        .all<RawPieceMediaRow>();
+      return res.results.map(mapPieceMedia);
+    });
+  }
+
+  async listHubPieces(workspaceId: string, todayDate: string, includeReview: boolean): Promise<HubContentSummary> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const stmts: D1PreparedStatement[] = [
+        binding
+          .prepare(
+            `SELECT ${PIECE_COLS}
+             FROM content_pieces
+             WHERE workspace_id = ? AND archived_at IS NULL
+               AND status NOT IN ('publicada', 'medida')
+               AND planned_date <= ?
+               AND (visibility = 'workspace' OR created_by = ?)
+             ORDER BY planned_date ASC, (planned_time IS NULL) ASC, planned_time ASC, id ASC
+             LIMIT ?`,
+          )
+          .bind(scope.workspaceId, todayDate, scope.userId, HUB_PIECES_LIMIT),
+      ];
+      if (includeReview) {
+        stmts.push(
+          binding
+            .prepare(
+              `SELECT ${PIECE_COLS}
+               FROM content_pieces
+               WHERE workspace_id = ? AND archived_at IS NULL
+                 AND status = 'revision'
+                 AND (visibility = 'workspace' OR created_by = ?)
+               ORDER BY planned_date ASC, (planned_time IS NULL) ASC, planned_time ASC, id ASC
+               LIMIT ?`,
+            )
+            .bind(scope.workspaceId, scope.userId, HUB_PIECES_LIMIT),
+        );
+      }
+      const results = await binding.batch(stmts);
+      const dueRows = ((results[0]?.results ?? []) as RawPieceRow[]).map(mapPiece);
+      const reviewRows = includeReview ? ((results[1]?.results ?? []) as RawPieceRow[]).map(mapPiece) : [];
+      return { dueTodayOrOverdue: dueRows, pendingReview: reviewRows };
     });
   }
 }

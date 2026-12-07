@@ -9,8 +9,9 @@ import { d1Schema, notes, todos, user, userPreferences, workspaceMembers, worksp
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const testEnv = env as unknown as TestEnv;
 const EXPECTED_TABLES = [
-  "account", "brands", "chat_attachment_reservations", "chat_attachments", "chat_conversations", "chat_mentions",
-  "chat_messages", "chat_quotas", "chat_reactions", "chat_reads", "chat_typing", "content_piece_events",
+  "account", "brand_media_assets", "brand_media_reservations", "brands", "chat_attachment_reservations",
+  "chat_attachments", "chat_conversations", "chat_mentions", "chat_messages", "chat_quotas", "chat_reactions",
+  "chat_reads", "chat_typing", "content_piece_comments", "content_piece_events", "content_piece_media",
   "content_pieces", "notes", "session", "todos", "user", "user_preferences", "user_presence", "verification",
   "workspace_invitations", "workspace_members", "workspaces",
 ] as const;
@@ -21,12 +22,12 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     await ensureD1ForeignKeys(testEnv.DB);
   });
 
-  it("crea las 23 tablas, índices compuestos por workspace_id y mantiene d1-client fuera de exports", async () => {
+  it("crea las 27 tablas, índices compuestos por workspace_id y mantiene d1-client fuera de exports", async () => {
     const tables = await testEnv.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name <> 'd1_migrations' ORDER BY name",
     ).all<{ name: string }>();
     expect(tables.results.map((r) => r.name)).toEqual([...EXPECTED_TABLES]);
-    expect(Object.keys(d1Schema)).toHaveLength(23);
+    expect(Object.keys(d1Schema)).toHaveLength(27);
 
     const indexes = await testEnv.DB.prepare(
       "SELECT name FROM sqlite_master WHERE type = 'index' AND name NOT LIKE 'sqlite_%' ORDER BY name",
@@ -35,12 +36,18 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     for (const required of [
       "notes_workspace_created_archived_idx", "notes_workspace_visibility_archived_idx",
       "todos_workspace_created_done_due_idx", "todos_workspace_visibility_done_due_idx",
+      "todos_workspace_brand_idx", "todos_workspace_piece_idx",
       "workspace_members_user_workspace_idx", "workspace_invitations_active_email_idx",
       "workspace_invitations_workspace_status_idx", "chat_messages_author_created_idx",
       "chat_messages_thread_idx", "chat_mentions_unread_idx", "chat_attachment_reservations_ws_msg_idx",
       "brands_workspace_visibility_archived_idx", "brands_workspace_created_idx",
       "content_pieces_workspace_planned_date_idx", "content_pieces_workspace_brand_idx",
       "content_pieces_workspace_visibility_archived_idx", "content_piece_events_workspace_piece_at_idx",
+      "content_piece_comments_workspace_piece_created_idx",
+      "brand_media_assets_workspace_brand_archived_idx", "brand_media_assets_workspace_visibility_archived_idx",
+      "brand_media_assets_workspace_created_idx",
+      "brand_media_reservations_workspace_expires_idx", "brand_media_reservations_workspace_author_expires_idx",
+      "content_piece_media_workspace_asset_idx",
     ]) {
       expect(indexNames.has(required), `Falta índice ${required}`).toBe(true);
     }
