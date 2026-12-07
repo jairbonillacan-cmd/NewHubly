@@ -29,6 +29,9 @@ function fakeTab(initial: string | null) {
     if (k === "--accent-on-oscuro") return rgb(17, 17, 17);
     return "";
   };
+  const metaAttrs = new Map<string, string>();
+  const fakeMeta = { setAttribute: (k: string, v: string) => void metaAttrs.set(k, v), getAttribute: (k: string) => metaAttrs.get(k) ?? null };
+  let metaMounted = false;
   vi.stubGlobal("document", {
     documentElement: {
       setAttribute: (k: string, v: string) => void html.set(k, v),
@@ -36,6 +39,9 @@ function fakeTab(initial: string | null) {
       removeAttribute: (k: string) => void html.delete(k),
       style: { setProperty: (k: string, v: string) => void vars.set(k, v) },
     },
+    head: { appendChild: () => { metaMounted = true; } },
+    querySelector: (selector: string) => (selector === 'meta[name="theme-color"]' && metaMounted ? fakeMeta : null),
+    createElement: () => fakeMeta,
   });
   vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: readToken }));
   vi.stubGlobal("window", {
@@ -48,7 +54,7 @@ function fakeTab(initial: string | null) {
     const event = Object.assign(new Event("storage"), { key, newValue, storageArea });
     target.dispatchEvent(event);
   };
-  return { otherTabSets, sessionStorageObj, setItem, attr: (k: string) => html.get(k), cssVar: (k: string) => vars.get(k), dataTheme: () => html.get("data-theme") };
+  return { otherTabSets, sessionStorageObj, setItem, attr: (k: string) => html.get(k), cssVar: (k: string) => vars.get(k), dataTheme: () => html.get("data-theme"), themeColor: () => metaAttrs.get("content") };
 }
 
 // Se importa sin window (como en el servidor) y la pestaña aparece después: el almacén mira window al iniciarse,
@@ -187,5 +193,16 @@ describe("Estilo, acento y tamaño del HUD entre pestañas (issue 273)", () => {
     expect(externo.subido).toBe(false);
     // Valor inválido: mantiene el estado actual.
     expect(sincronizarEstadoSelectorColor(externo, "no-es-color")).toBe(externo);
+  });
+
+  it("sincroniza la etiqueta meta theme-color con --surface-canvas al cambiar tema o estilo", async () => {
+    const { theme, tab } = await openTab("light");
+    expect(tab.themeColor()).toBe(rgb(255, 255, 255));
+    theme.setThemePreference("dark");
+    expect(tab.themeColor()).toBe(rgb(24, 24, 27));
+    theme.setEstilo("papel");
+    expect(tab.themeColor()).toBe(rgb(230, 222, 200));
+    theme.setEstilo("medianoche");
+    expect(tab.themeColor()).toBe(rgb(16, 22, 34));
   });
 });

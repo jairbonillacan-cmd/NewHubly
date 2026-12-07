@@ -59,7 +59,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
   return (
     <div className="group/carril relative flex max-h-full flex-col">
     <nav aria-label="Herramientas" data-delay="1"
-      className={`hubly-glass hubly-enter hubly-carril flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto rounded-(--glass-radius-access-bar) p-(--frame-rail-pad) whitespace-nowrap ${expandido ? "w-(--frame-rail-w-open)" : "w-(--frame-rail-w) items-center"}`}>
+      className={`hubly-glass hubly-ui-enter hubly-carril flex min-h-0 flex-col gap-0.5 overflow-x-hidden overflow-y-auto rounded-(--glass-radius-access-bar) p-(--frame-rail-pad) whitespace-nowrap ${expandido ? "w-(--frame-rail-w-open)" : "w-(--frame-rail-w) items-center"}`}>
       <Item herramienta={hoy!} activa={activa === "hoy"} expandido={expandido} ficha={ficha(hoy!)} onSelect={() => onSelect("hoy")} />
       {chat && (() => {
         const mentions = chat.unreadMentions ?? 0;
@@ -122,7 +122,7 @@ const POSE_PROXIMAMENTE: Partial<Record<HerramientaId, Exclude<HubiPose, "sentad
 export function Proximamente({ herramienta }: { herramienta: Herramienta }) {
   const pose = POSE_PROXIMAMENTE[herramienta.id];
   return (
-    <section aria-labelledby="proximamente-titulo" className="hubly-glass hubly-enter flex min-h-96 grow flex-col items-center justify-center gap-4 rounded-2xl px-6 py-12 text-center">
+    <section aria-labelledby="proximamente-titulo" className="hubly-glass hubly-ui-enter flex min-h-96 grow flex-col items-center justify-center gap-4 rounded-2xl px-6 py-12 text-center">
       {pose ? <Hubi pose={pose} tamano={144} decorativo className="hubly-float" /> : <HerramientaIcono id={herramienta.id} className="size-18 text-(--text-secondary)" />}
       <p className="m-0 text-xs font-semibold tracking-wide text-(--accent-primary) uppercase">Próximamente</p>
       <h2 id="proximamente-titulo" className="m-0 text-2xl font-bold">{herramienta.nombre}</h2>

@@ -148,4 +148,26 @@ describe("tokens semánticos de @hubly/ui, paleta Grafito y azul tinta (#52) e i
     expect(result.css).toContain("--background: var(--surface-canvas)");
     expect(result.css).toContain("--field-border: var(--border-control)");
   });
+
+  it("toda referencia a token CSS (--*) en paquetes de UI y web existe en tokens.css (sin variables fantasma)", () => {
+    const css = readFileSync(tokensCssPath, "utf8");
+    const defined = new Set(Array.from(css.matchAll(/(--[a-z0-9-]+)\s*:/g), (m) => m[1]!));
+    // Variables dinámicas inyectadas en tiempo de ejecución por componentes concretos (next/font, lienzo, visor, recorte, acento libre).
+    const runtimeVar = /^--(font-fraunces|visual-viewport-height|lienzo-|item-|marco-|menu-|foto-|avance|muestra-|panel-alpha|accent-custom)/;
+    const filesToScan = [
+      ...listFilesRecursively(resolve(repoRoot, "packages/ui/src")),
+      ...listFilesRecursively(resolve(repoRoot, "apps/web/src")),
+    ].filter((file) => /\.(ts|tsx)$/.test(file) && !file.includes(".test."));
+    const missing: string[] = [];
+    for (const file of filesToScan) {
+      const content = readFileSync(file, "utf8");
+      for (const match of content.matchAll(/(?<![a-z0-9-])\((--[a-z0-9-]+)\)/g)) {
+        const token = match[1]!;
+        if (!defined.has(token) && !runtimeVar.test(token)) {
+          missing.push(`${file}: ${token}`);
+        }
+      }
+    }
+    expect(missing, `Tokens CSS sin definir:\n${missing.join("\n")}`).toEqual([]);
+  });
 });
