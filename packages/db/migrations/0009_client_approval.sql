@@ -1,5 +1,5 @@
 -- Migración 0009 (D1 / SQLite · ADR 0018): portal de aprobación del cliente sin cuenta.
--- Reversión (SQLite): DROP TRIGGER IF EXISTS trg_content_piece_events_actor_provenance; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_position; DROP TRIGGER IF EXISTS trg_brand_media_assets_frozen_delete; DROP TRIGGER IF EXISTS trg_approval_link_pieces_apply_decision; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_delete; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_break_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_withdraw_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_status; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_no_privatize_with_approval; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_update; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_insert; DROP TRIGGER IF EXISTS trg_content_pieces_awaiting_client_decision; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_on_privatized; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_before_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_update; DROP TRIGGER IF EXISTS trg_approval_decisions_check_insert; DROP TRIGGER IF EXISTS trg_approval_link_pieces_no_delete; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_update; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_insert; DROP TRIGGER IF EXISTS trg_approval_links_no_delete; DROP TRIGGER IF EXISTS trg_approval_links_immutable; DROP TRIGGER IF EXISTS trg_approval_links_check_insert; DROP TABLE IF EXISTS approval_decisions; DROP TABLE IF EXISTS approval_link_pieces; DROP TABLE IF EXISTS approval_links;
+-- Reversión (SQLite): DROP TRIGGER IF EXISTS trg_content_piece_events_no_replace; DROP TRIGGER IF EXISTS trg_content_piece_media_clear_client_approval_published_delete; DROP TRIGGER IF EXISTS trg_content_piece_media_clear_client_approval_published_change; DROP TRIGGER IF EXISTS trg_content_piece_media_clear_client_approval_published; DROP TRIGGER IF EXISTS trg_content_pieces_client_approved_guard; DROP TRIGGER IF EXISTS trg_content_piece_events_actor_provenance; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_position; DROP TRIGGER IF EXISTS trg_brand_media_assets_frozen_delete; DROP TRIGGER IF EXISTS trg_approval_link_pieces_apply_decision; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_delete; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_break_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_withdraw_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_status; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_no_privatize_with_approval; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_update; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_insert; DROP TRIGGER IF EXISTS trg_content_pieces_awaiting_client_decision; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_on_privatized; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_before_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_update; DROP TRIGGER IF EXISTS trg_approval_decisions_check_insert; DROP TRIGGER IF EXISTS trg_approval_link_pieces_no_delete; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_update; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_insert; DROP TRIGGER IF EXISTS trg_approval_links_no_delete; DROP TRIGGER IF EXISTS trg_approval_links_immutable; DROP TRIGGER IF EXISTS trg_approval_links_check_insert; DROP TABLE IF EXISTS approval_decisions; DROP TABLE IF EXISTS approval_link_pieces; DROP TABLE IF EXISTS approval_links; ALTER TABLE content_pieces DROP COLUMN client_approved;
 --
 -- Notas frente al texto del ADR 0018 §3:
 -- * `approval_links.brand_id` no usa `ON DELETE SET NULL`: en una clave compuesta pondría también `workspace_id` a NULL
@@ -12,6 +12,9 @@ PRAGMA foreign_keys = ON;
 -- =============================================================================
 -- Tablas
 -- =============================================================================
+
+-- 1 solo mientras la pieza muestra exactamente lo que aprobó el cliente (ver triggers al final). Aditiva: 0 por defecto.
+ALTER TABLE content_pieces ADD COLUMN client_approved INTEGER NOT NULL DEFAULT 0 CHECK (client_approved IN (0, 1));
 
 CREATE TABLE IF NOT EXISTS approval_links (
   id TEXT PRIMARY KEY,
@@ -215,6 +218,7 @@ WHEN OLD.state = 'pendiente' AND NEW.state IN ('aprobada', 'cambios')
 BEGIN
   UPDATE content_pieces
     SET status = CASE NEW.state WHEN 'aprobada' THEN 'aprobada' ELSE 'borrador' END,
+        client_approved = CASE NEW.state WHEN 'aprobada' THEN 1 ELSE 0 END,
         published_date = NULL,
         version = version + 1,
         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -374,11 +378,16 @@ BEGIN
   SELECT RAISE(ABORT, 'piece_has_client_approval_history');
 END;
 
+-- Una pieza nace sin aprobación del cliente, y `INSERT OR REPLACE` no puede sustituir una existente (borraría en cascada
+-- su historial inmutable sin pasar por `*_no_delete`).
 CREATE TRIGGER IF NOT EXISTS trg_content_pieces_client_approval_insert
 BEFORE INSERT ON content_pieces FOR EACH ROW
-WHEN NEW.status = 'aprobacion_cliente'
 BEGIN
-  SELECT RAISE(ABORT, 'client_approval_requires_link');
+  SELECT CASE
+    WHEN EXISTS (SELECT 1 FROM content_pieces p WHERE p.id = NEW.id) THEN RAISE(ABORT, 'content_piece_no_replace')
+    WHEN NEW.status = 'aprobacion_cliente' THEN RAISE(ABORT, 'client_approval_requires_link')
+    WHEN NEW.client_approved <> 0 THEN RAISE(ABORT, 'client_actor_forged')
+  END;
 END;
 
 -- Máquina de estados en la base (ADR 0018 §1): se entra a `aprobacion_cliente` solo desde `revision` y con una fila
@@ -429,43 +438,59 @@ BEGIN
   WHERE workspace_id = NEW.workspace_id AND piece_id = NEW.id AND state = 'pendiente';
 END;
 
--- Ruptura de aprobación: si el último paso a `aprobada` fue del cliente y cambia lo que vio (título, copy, canal, marca
--- o medios), la pieza vuelve a `revision`. La aprobación interna y reprogramar no rompen nada.
+
+-- =============================================================================
+-- «Aprobada por el cliente» (`content_pieces.client_approved`)
+-- =============================================================================
+-- No se deduce del historial (que se podría reescribir con REPLACE o con cambios de estado sin evento): es un estado de
+-- la propia pieza que solo la base enciende y apaga.
+-- * Se enciende solo en `aprobacion_cliente → aprobada`, transición que únicamente hace
+--   `trg_approval_link_pieces_apply_decision` tras la decisión del cliente (invariante de la fila pendiente).
+-- * Se apaga en cuanto cambia lo que vio el cliente (título, copy, canal, marca o medios, incluido su orden) o la pieza
+--   sale de `aprobada` hacia algo que no sea `publicada`. Si estaba en `aprobada`, además vuelve a `revision` con un
+--   evento `sistema:aprobacion_invalidada`.
+
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_client_approved_guard
+BEFORE UPDATE OF client_approved, status ON content_pieces FOR EACH ROW
+WHEN NEW.client_approved = 1 AND OLD.client_approved = 0
+  AND NOT (OLD.status = 'aprobacion_cliente' AND NEW.status = 'aprobada')
+BEGIN
+  SELECT RAISE(ABORT, 'client_actor_forged');
+END;
+
 CREATE TRIGGER IF NOT EXISTS trg_content_pieces_break_client_approval
-AFTER UPDATE OF title, body, channel, brand_id ON content_pieces FOR EACH ROW
-WHEN OLD.status = 'aprobada' AND NEW.status = 'aprobada'
-  AND (NEW.title IS NOT OLD.title OR NEW.body IS NOT OLD.body OR NEW.channel IS NOT OLD.channel OR NEW.brand_id IS NOT OLD.brand_id)
+AFTER UPDATE OF title, body, channel, brand_id, status ON content_pieces FOR EACH ROW
+WHEN OLD.client_approved = 1 AND NEW.client_approved = 1
   AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = NEW.workspace_id)
-  AND substr(coalesce((
-    SELECT e.actor_id FROM content_piece_events e
-    WHERE e.workspace_id = NEW.workspace_id AND e.piece_id = NEW.id AND e.kind = 'status' AND e.to_value = 'aprobada'
-    ORDER BY e.rowid DESC LIMIT 1
-  ), ''), 1, 8) = 'cliente:'
+  AND (
+    NEW.title IS NOT OLD.title OR NEW.body IS NOT OLD.body OR NEW.channel IS NOT OLD.channel OR NEW.brand_id IS NOT OLD.brand_id
+    OR NEW.status NOT IN ('aprobada', 'publicada')
+  )
 BEGIN
   UPDATE content_pieces
-    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    SET client_approved = 0,
+        status = CASE WHEN NEW.status = 'aprobada' THEN 'revision' ELSE status END,
+        version = version + CASE WHEN NEW.status = 'aprobada' THEN 1 ELSE 0 END,
+        updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE workspace_id = NEW.workspace_id AND id = NEW.id;
   INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
-  VALUES (
+  SELECT
     lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
           substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
     NEW.workspace_id, NEW.id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  );
+  WHERE NEW.status = 'aprobada';
 END;
 
+-- Medios (alta, baja o reorden) de una pieza aprobada por el cliente y aún en `aprobada`: vuelve a `revision`.
 CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_insert
 AFTER INSERT ON content_piece_media FOR EACH ROW
 WHEN EXISTS (
-  SELECT 1 FROM content_pieces p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.status = 'aprobada'
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.client_approved = 1 AND p.status = 'aprobada'
 )
-  AND substr(coalesce((
-    SELECT e.actor_id FROM content_piece_events e
-    WHERE e.workspace_id = NEW.workspace_id AND e.piece_id = NEW.piece_id AND e.kind = 'status' AND e.to_value = 'aprobada'
-    ORDER BY e.rowid DESC LIMIT 1
-  ), ''), 1, 8) = 'cliente:'
 BEGIN
   UPDATE content_pieces
-    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    SET client_approved = 0, status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE workspace_id = NEW.workspace_id AND id = NEW.piece_id;
   INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
   VALUES (
@@ -475,21 +500,15 @@ BEGIN
   );
 END;
 
--- El orden de los medios es parte de lo que vio el cliente (está congelado mientras decide): reordenar también rompe.
 CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_position
 AFTER UPDATE OF position ON content_piece_media FOR EACH ROW
-WHEN NEW.position IS NOT OLD.position
-  AND EXISTS (
-    SELECT 1 FROM content_pieces p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.status = 'aprobada'
-  )
-  AND substr(coalesce((
-    SELECT e.actor_id FROM content_piece_events e
-    WHERE e.workspace_id = NEW.workspace_id AND e.piece_id = NEW.piece_id AND e.kind = 'status' AND e.to_value = 'aprobada'
-    ORDER BY e.rowid DESC LIMIT 1
-  ), ''), 1, 8) = 'cliente:'
+WHEN NEW.position IS NOT OLD.position AND EXISTS (
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.client_approved = 1 AND p.status = 'aprobada'
+)
 BEGIN
   UPDATE content_pieces
-    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    SET client_approved = 0, status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   WHERE workspace_id = NEW.workspace_id AND id = NEW.piece_id;
   INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
   VALUES (
@@ -499,9 +518,71 @@ BEGIN
   );
 END;
 
--- Procedencia: un evento `cliente:<decisionId>` solo puede reflejar una decisión real de esa pieza, ya aplicada, con el
--- mismo resultado y una sola vez; un evento `sistema:` solo la ruptura ya hecha. Así nadie finge «aprobado por el
--- cliente» escribiendo el historial a mano, y las rupturas (que leen el último actor) no se pueden engañar.
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_delete
+AFTER DELETE ON content_piece_media FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+  AND EXISTS (
+    SELECT 1 FROM content_pieces p
+    WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id AND p.client_approved = 1 AND p.status = 'aprobada'
+  )
+BEGIN
+  UPDATE content_pieces
+    SET client_approved = 0, status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE workspace_id = OLD.workspace_id AND id = OLD.piece_id;
+  INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+  VALUES (
+    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+          substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+    OLD.workspace_id, OLD.piece_id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  );
+END;
+
+-- Medios de una pieza aprobada por el cliente y ya `publicada`: deja de contar como aprobada por el cliente.
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_clear_client_approval_published
+AFTER INSERT ON content_piece_media FOR EACH ROW
+WHEN EXISTS (
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.client_approved = 1 AND p.status = 'publicada'
+)
+BEGIN
+  UPDATE content_pieces SET client_approved = 0 WHERE workspace_id = NEW.workspace_id AND id = NEW.piece_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_clear_client_approval_published_change
+AFTER UPDATE OF position ON content_piece_media FOR EACH ROW
+WHEN NEW.position IS NOT OLD.position AND EXISTS (
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.client_approved = 1 AND p.status = 'publicada'
+)
+BEGIN
+  UPDATE content_pieces SET client_approved = 0 WHERE workspace_id = NEW.workspace_id AND id = NEW.piece_id;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_clear_client_approval_published_delete
+AFTER DELETE ON content_piece_media FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+  AND EXISTS (
+    SELECT 1 FROM content_pieces p
+    WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id AND p.client_approved = 1 AND p.status = 'publicada'
+  )
+BEGIN
+  UPDATE content_pieces SET client_approved = 0 WHERE workspace_id = OLD.workspace_id AND id = OLD.piece_id;
+END;
+
+-- =============================================================================
+-- Historial (`content_piece_events`)
+-- =============================================================================
+
+-- Sin `INSERT OR REPLACE`: con `recursive_triggers` apagado, REPLACE sustituiría un evento sin pasar por `*_no_delete`.
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_events_no_replace
+BEFORE INSERT ON content_piece_events FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM content_piece_events e WHERE e.id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'content_piece_events_immutable');
+END;
+
+-- Procedencia: un evento `cliente:<decisionId>` solo refleja una decisión real de esa pieza, ya aplicada, con el mismo
+-- resultado y una sola vez; un evento `sistema:` solo una ruptura ya hecha. El historial que ve el equipo no miente.
 CREATE TRIGGER IF NOT EXISTS trg_content_piece_events_actor_provenance
 BEFORE INSERT ON content_piece_events FOR EACH ROW
 WHEN substr(NEW.actor_id, 1, 8) = 'cliente:' OR substr(NEW.actor_id, 1, 8) = 'sistema:'
@@ -529,27 +610,4 @@ BEGIN
       )
     ) THEN RAISE(ABORT, 'client_actor_forged')
   END;
-END;
-
-CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_delete
-AFTER DELETE ON content_piece_media FOR EACH ROW
-WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
-  AND EXISTS (
-    SELECT 1 FROM content_pieces p WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id AND p.status = 'aprobada'
-  )
-  AND substr(coalesce((
-    SELECT e.actor_id FROM content_piece_events e
-    WHERE e.workspace_id = OLD.workspace_id AND e.piece_id = OLD.piece_id AND e.kind = 'status' AND e.to_value = 'aprobada'
-    ORDER BY e.rowid DESC LIMIT 1
-  ), ''), 1, 8) = 'cliente:'
-BEGIN
-  UPDATE content_pieces
-    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  WHERE workspace_id = OLD.workspace_id AND id = OLD.piece_id;
-  INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
-  VALUES (
-    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
-          substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
-    OLD.workspace_id, OLD.piece_id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
-  );
 END;

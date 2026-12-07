@@ -536,6 +536,58 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       expect(await pieceStatus(agency, piece)).toBe("revision");
     });
 
+    it("regresión (5.ª revisión de #400): «aprobada por el cliente» es un estado de la pieza que solo la base gestiona", async () => {
+      const clientApproved = async (id: string) =>
+        (await db.prepare("SELECT client_approved AS v FROM content_pieces WHERE id = ?").bind(id).first<{ v: number }>())?.v;
+
+      // Nadie lo enciende a mano, ni al crear la pieza.
+      const manual = await newPiece(agency, { status: "aprobada" });
+      await expect(db.prepare("UPDATE content_pieces SET client_approved = 1 WHERE id = ?").bind(manual).run()).rejects.toThrow(/client_actor_forged/);
+      await expect(
+        db.prepare("INSERT INTO content_pieces (id, workspace_id, created_by, visibility, title, planned_date, status, client_approved) VALUES (?, ?, ?, 'workspace', 'X', '2026-12-20', 'aprobada', 1)")
+          .bind(uuid(), agency, U_OWNER).run(),
+      ).rejects.toThrow(/client_actor_forged/);
+
+      // Publicar sin cambios conserva la aprobación del cliente.
+      const published = await newPiece(agency);
+      await decide(agency, await issue(agency, [published]), published, "aprobada");
+      expect(await clientApproved(published)).toBe(1);
+      await db.prepare("UPDATE content_pieces SET status = 'publicada', published_date = '2026-12-20' WHERE id = ?").bind(published).run();
+      expect(await clientApproved(published)).toBe(1);
+
+      // A3: publicar con el copy cambiado en el mismo UPDATE la apaga.
+      const changedOnPublish = await newPiece(agency);
+      await decide(agency, await issue(agency, [changedOnPublish]), changedOnPublish, "aprobada");
+      await db.prepare("UPDATE content_pieces SET body = 'Copy publicado distinto', status = 'publicada', published_date = '2026-12-20' WHERE id = ?")
+        .bind(changedOnPublish).run();
+      expect(await clientApproved(changedOnPublish)).toBe(0);
+
+      // A2: ir a revision, editar y volver a aprobada sin eventos deja de contar como del cliente.
+      const silent = await newPiece(agency);
+      await decide(agency, await issue(agency, [silent]), silent, "aprobada");
+      await db.batch([
+        db.prepare("UPDATE content_pieces SET status = 'revision' WHERE id = ?").bind(silent),
+        db.prepare("UPDATE content_pieces SET body = 'Otro copy' WHERE id = ?").bind(silent),
+        db.prepare("UPDATE content_pieces SET status = 'aprobada' WHERE id = ?").bind(silent),
+      ]);
+      expect(await clientApproved(silent)).toBe(0);
+      expect(await pieceStatus(agency, silent)).toBe("aprobada");
+
+      // A1: un evento no se sustituye con REPLACE.
+      const anyEvent = (await db.prepare("SELECT id FROM content_piece_events WHERE piece_id = ? LIMIT 1").bind(silent).first<{ id: string }>())!.id;
+      await expect(
+        db.prepare("INSERT OR REPLACE INTO content_piece_events (id, workspace_id, piece_id, kind, actor_id) VALUES (?, ?, ?, 'assigned', ?)")
+          .bind(anyEvent, agency, silent, U_OWNER).run(),
+      ).rejects.toThrow(/content_piece_events_immutable/);
+
+      // A6: una pieza no se sustituye con REPLACE (borraría su historial del cliente).
+      await expect(
+        db.prepare("INSERT OR REPLACE INTO content_pieces (id, workspace_id, created_by, visibility, title, planned_date) VALUES (?, ?, ?, 'workspace', 'X', '2026-12-20')")
+          .bind(published, agency, U_OWNER).run(),
+      ).rejects.toThrow(/content_piece_no_replace/);
+      expect(await count("SELECT count(*) AS n FROM approval_decisions WHERE piece_id = ?", published)).toBe(1);
+    });
+
     it("reprogramar no rompe, y la aprobación interna no se ve afectada", async () => {
       const client = await newPiece(agency);
       const linkId = await issue(agency, [client]);

@@ -313,6 +313,8 @@ export const contentPieces = sqliteTable("content_pieces", {
   status: text("status", { enum: ["idea", "borrador", "revision", "aprobacion_cliente", "programada", "aprobada", "publicada", "medida"] }).notNull().default("idea"),
   publishedDate: text("published_date"),
   version: integer("version").notNull().default(1),
+  // ADR 0018: solo la base lo enciende (decisión del cliente) y lo apaga (cambio de lo que vio). Nunca se escribe desde la app.
+  clientApproved: integer("client_approved").notNull().default(0),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),

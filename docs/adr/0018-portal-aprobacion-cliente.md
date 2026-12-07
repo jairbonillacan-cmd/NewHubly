@@ -137,7 +137,9 @@ En `personal` el único miembro es `owner` y aplica la fila de `owner`/`admin`.
 
    Además, la base hace cumplir la máquina de estados (`client_approval_requires_link`, `client_decision_required`): sin decisión del cliente, ningún camino de escritura saca una pieza de `aprobacion_cliente` hacia `aprobada` o `borrador`.
 
-   Tras cuatro revisiones independientes de #400 se añadieron estas defensas:
+   **«Aprobada por el cliente» es la columna `content_pieces.client_approved`, no el historial.** Solo la base la enciende, en `aprobacion_cliente → aprobada` tras la decisión del cliente. La apaga en cuanto cambia lo que vio el cliente (título, copy, canal, marca o medios, incluido su orden) o cuando la pieza sale de `aprobada` hacia algo distinto de `publicada`. El historial de eventos solo se muestra y nunca decide nada. La UI, la exportación y el `/hub` leen la columna, e `isClientActor` solo etiqueta eventos.
+
+   Tras cinco revisiones independientes de #400 se añadieron estas defensas:
    - **Procedencia de los actores:** un evento `cliente:<id>` solo puede reflejar una decisión real ya aplicada, y uno `sistema:` solo una ruptura ya hecha (`client_actor_forged`).
    - **Medios:** reordenarlos también rompe la aprobación.
    - **Sin `INSERT OR REPLACE`:** se prohíbe en las tablas nuevas, porque D1 corre con `recursive_triggers` apagado y REPLACE no dispara `*_no_delete`. Se prohíbe también en todo el SQL de producción con la regla 7 de `boundaries-report.mjs`.
