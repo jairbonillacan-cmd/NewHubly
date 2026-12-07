@@ -239,3 +239,4 @@ export function parseQuickCapture(text: string, todayDate: string): QuickCapture
 }
 
 export * from './content';
+export * from './approval';

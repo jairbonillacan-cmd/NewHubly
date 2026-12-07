@@ -39,7 +39,7 @@ Estado real verificado en código (`origin/main` `9b8ffe3`):
 | `aprobacion_cliente → revision` | `owner`/`admin` | Retirar la pieza o revocar el enlace. |
 | `revision → aprobada` | `owner`/`admin`/`editor` | Se conserva la aprobación interna de Fase 2 (no todas las marcas tienen cliente externo). |
 
-- `ALLOWED_CONTENT_V1_TRANSITIONS` (transiciones del equipo) añade solo `aprobacion_cliente → revision`. Las salidas a `aprobada`/`borrador` viven en una función aparte, `canClientDecide(status)`, que el servicio del equipo nunca usa: **el equipo no puede fingir la aprobación del cliente**.
+- `ALLOWED_CONTENT_V1_TRANSITIONS` (transiciones del equipo) añade solo `aprobacion_cliente → revision`. Las salidas a `aprobada`/`borrador` viven en una función aparte, `canClientDecide(status)`, que el servicio del equipo nunca usa: **el equipo no puede fingir la aprobación del cliente**. La salida `aprobacion_cliente → revision` entra en la tabla en el PR 4, en el mismo cambio que la exigencia de `owner`/`admin` en el servicio. Si entrara antes, un `editor` podría retirar piezas, porque hoy el servicio solo comprueba `canWriteContentPiece`.
 - Mientras una pieza está en `aprobacion_cliente`, su contenido queda congelado (ver §3, trigger `piece_awaiting_client_decision`): el cliente siempre decide sobre exactamente lo que se le envió.
 
 ### 2. Fronteras por paquete
