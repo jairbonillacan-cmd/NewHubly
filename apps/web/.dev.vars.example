@@ -23,6 +23,12 @@ HUBLY_DEFAULT_TIMEZONE=America/Mexico_City
 # Falla cerrado (calendario en «Próximamente») si está vacío.
 # HUBLY_CONTENT_PILOT_WORKSPACE_IDS=
 
+# --- Lanzamiento general (PRD 2.5; runbook en docs/operacion/despliegue-cloudflare.md §7) ---
+# Solo el valor exacto `general` abre el módulo a todos los espacios (el chat, solo a agencias). Vacío u otro valor:
+# se usa la lista de arriba. Revertir = quitar la variable.
+# HUBLY_CONTENT_ROLLOUT=general
+# HUBLY_CHAT_ROLLOUT=general
+
 # --- Correo saliente en producción (opcional en local si usas `EMAIL_PROVIDER=memory`) ---
 # EMAIL_PROVIDER=resend
 # RESEND_API_KEY=
