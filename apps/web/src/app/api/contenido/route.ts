@@ -8,7 +8,7 @@ import {
 } from "@hubly/application";
 import { contentExportQuerySchema, safeIdentifierSchema } from "@hubly/contracts";
 import { SessionExpiredError } from "../../../server/composition/auth";
-import { getContentService } from "../../../server/composition/content";
+import { getContentExportExtras, getContentService } from "../../../server/composition/content";
 
 export const dynamic = "force-dynamic";
 
@@ -168,7 +168,18 @@ export async function GET(request: Request): Promise<Response> {
       : {};
 
     if (format === "md") {
-      const body = formatContentMarkdown({ brands: snapshot.brands, pieces: snapshot.pieces, exportedAt });
+      const extras = await getContentExportExtras(
+        scope.data,
+        snapshot.pieces.map((p) => p.id),
+        requestHeaders,
+      );
+      const body = formatContentMarkdown({
+        brands: snapshot.brands,
+        pieces: snapshot.pieces,
+        exportedAt,
+        mediaByPiece: extras.mediaByPiece,
+        commentsByPiece: extras.commentsByPiece,
+      });
       return new Response(body, {
         status: 200,
         headers: {
@@ -193,6 +204,11 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
+    const extras = await getContentExportExtras(
+      scope.data,
+      snapshot.pieces.map((p) => p.id),
+      requestHeaders,
+    );
     const payload = JSON.stringify(
       {
         version: 1,
@@ -201,6 +217,8 @@ export async function GET(request: Request): Promise<Response> {
         brands: snapshot.brands,
         pieces: snapshot.pieces,
         campaigns: snapshot.campaigns,
+        mediaByPiece: extras.mediaByPiece,
+        commentsByPiece: extras.commentsByPiece,
         ...(truncated && nextOffset !== null ? { truncated: true, nextOffset } : {}),
       },
       null,

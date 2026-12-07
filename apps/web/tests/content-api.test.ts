@@ -4,10 +4,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "../src/app/api/contenido/route";
 import { buildContentExportUrl, CONTENT_EXPORT_API_PATH } from "../src/lib/content-export";
 import { SessionExpiredError } from "../src/server/composition/auth";
-import { getContentService } from "../src/server/composition/content";
+import { getContentExportExtras, getContentService } from "../src/server/composition/content";
 
 vi.mock("server-only", () => ({}));
-vi.mock("../src/server/composition/content", () => ({ getContentService: vi.fn() }));
+vi.mock("../src/server/composition/content", () => ({
+  getContentService: vi.fn(),
+  getContentExportExtras: vi.fn(),
+}));
 
 const host = "https://hubly.test";
 const workspaceId = randomUUID();
@@ -38,6 +41,8 @@ const sampleSnapshot = {
       createdBy: userId,
       title: "Reel de temporada",
       brief: "Grabar en barra principal",
+      body: "Descubre el nuevo espresso de temporada.",
+      version: 2,
       campaign: "Invierno",
       channel: "instagram" as const,
       plannedDate: "2026-12-20",
@@ -59,7 +64,10 @@ const makeGet = (query: string, cookie?: string) =>
   new Request(`${host}/api/contenido?${query}`, cookie ? { headers: { cookie } } : undefined);
 
 describe("API privada /api/contenido y helper de exportación (ADR 0011)", () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getContentExportExtras).mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} });
+  });
 
   it("construye URLs limpias de exportación con buildContentExportUrl", () => {
     expect(CONTENT_EXPORT_API_PATH).toBe("/api/contenido");
@@ -122,9 +130,44 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect((await GET(makeGet(`workspaceId=${workspaceId}`))).status).toBe(409);
   });
 
-  it("exporta JSON (sin miembros), Markdown y RFC 5545 ICS con cabeceras privadas y validación de sesión completa", async () => {
+  it("exporta JSON (sin miembros ni objectPath), Markdown (con copy, medios y comentarios) y RFC 5545 ICS con cabeceras privadas", async () => {
     const getSnapshot = vi.fn().mockResolvedValue(sampleSnapshot);
     vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    vi.mocked(getContentExportExtras).mockResolvedValue({
+      mediaByPiece: {
+        [pieceId]: [
+          {
+            id: randomUUID(),
+            workspaceId,
+            brandId,
+            createdBy: userId,
+            visibility: "workspace",
+            fileName: "portada.png",
+            mimeType: "image/png",
+            byteSize: 4096,
+            width: 1080,
+            height: 1080,
+            tags: ["invierno"],
+            usageCount: 1,
+            archivedAt: null,
+            createdAt: "2026-12-01T10:02:00.000Z",
+            updatedAt: "2026-12-01T10:02:00.000Z",
+          },
+        ],
+      },
+      commentsByPiece: {
+        [pieceId]: [
+          {
+            id: randomUUID(),
+            workspaceId,
+            pieceId,
+            authorId: userId,
+            body: "Aprobado por dirección creativa.",
+            createdAt: "2026-12-01T11:00:00.000Z",
+          },
+        ],
+      },
+    });
 
     // JSON
     const jsonRes = await GET(
@@ -165,6 +208,9 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       campaigns: ["Invierno"],
     });
     expect(jsonBody).not.toHaveProperty("members");
+    expect(JSON.stringify(jsonBody)).not.toContain("objectPath");
+    expect((jsonBody.mediaByPiece as Record<string, unknown[]>)[pieceId]).toHaveLength(1);
+    expect((jsonBody.commentsByPiece as Record<string, unknown[]>)[pieceId]).toHaveLength(1);
 
     // Markdown
     const mdRes = await GET(makeGet(`workspaceId=${workspaceId}&format=md`));
@@ -175,7 +221,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect(mdText).toContain("# Calendario editorial");
     expect(mdText).toContain("**Café Aurora** (arena)");
     expect(mdText).toContain("### Reel de temporada");
+    expect(mdText).toContain("Descubre el nuevo espresso de temporada.");
     expect(mdText).toContain("    Grabar en barra principal");
+    expect(mdText).toContain("portada.png (image/png, 4096 B · invierno)");
+    expect(mdText).toContain("Aprobado por dirección creativa.");
 
     // ICS
     const icsRes = await GET(makeGet(`workspaceId=${workspaceId}&format=ics`));

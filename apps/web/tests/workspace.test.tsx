@@ -301,7 +301,15 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
         ).run(id, agencyId, createdBy, visibility, plannedDate, iso, iso);
       }
       const dashWithContent = await loadWorkspaceDashboardAction(agencyId);
-      expect(dashWithContent.content).toEqual({ enabled: true, weekCount: 2 });
+      expect(dashWithContent.content).toMatchObject({
+        enabled: true,
+        weekCount: 2,
+        brands: [],
+        hubSummary: {
+          dueTodayOrOverdue: [expect.objectContaining({ id: "cp-1", plannedDate: "2026-11-03" })],
+          pendingReview: [],
+        },
+      });
     } finally {
       if (previousContentPilot === undefined) delete process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
       else process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = previousContentPilot;

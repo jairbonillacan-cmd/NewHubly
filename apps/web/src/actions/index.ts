@@ -1,5 +1,5 @@
 "use server";
-import type { NoteFilter } from "@hubly/application";
+import type { Brand, HubContentSummary, NoteFilter } from "@hubly/application";
 import {
   DEFAULT_NOTES_PAGE_LIMIT, acceptInvitationActionSchema, booleanFlagSchema, changeMemberRoleActionSchema, changeNoteVisibilityActionSchema,
   changeTodoVisibilityActionSchema, createAgencyInputSchema, createNoteSchema, inviteMemberActionSchema, noteFilterSchema,
@@ -40,8 +40,13 @@ export interface WorkspaceDashboardData {
   /** Estado de presencia elegido (issue 143). */
   presence: PresenceStatus;
   chat?: { unread: number | null } | null;
-  /** Piloto del calendario editorial (ADR 0011) activo en el espacio: el carril lo muestra disponible y Hoy muestra el resumen semanal. */
-  content?: { enabled: boolean; weekCount?: number | null | undefined };
+  /** Piloto editorial activo (ADR 0011, ADR 0017): 0 consultas D1 cuando está desactivado. */
+  content?: {
+    enabled: boolean;
+    weekCount?: number | null | undefined;
+    hubSummary?: HubContentSummary | null | undefined;
+    brands?: Brand[] | undefined;
+  };
 }
 
 /** Rango lunes–domingo (YYYY-MM-DD) de la semana que contiene `todayDate` (es-MX). */
@@ -75,10 +80,18 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
     isContentEnabledInRuntime(activeWorkspace.id).then(async (enabled) => {
       if (!enabled) return { enabled: false as const, weekCount: null as number | null };
       const { from, to } = weekBoundsIso(ctx.todayDate);
-      const weekCount = await composeContentService(activeWorkspace, ctx.tenant, true)
-        .countPiecesForWeek(from, to)
-        .catch(() => null);
-      return { enabled: true as const, weekCount };
+      const contentService = composeContentService(activeWorkspace, ctx.tenant, true);
+      const [weekCount, hubSummary, brandsOverview] = await Promise.all([
+        contentService.countPiecesForWeek(from, to).catch(() => null),
+        contentService.getHubContentSummary(ctx.todayDate).catch(() => null),
+        contentService.getBrandsOverview().catch(() => null),
+      ]);
+      return {
+        enabled: true as const,
+        weekCount,
+        hubSummary,
+        brands: brandsOverview?.brands.filter((b) => b.archivedAt === null),
+      };
     }),
   ]);
   const hasMoreNotes = fetchedNotes.length > DEFAULT_NOTES_PAGE_LIMIT;
