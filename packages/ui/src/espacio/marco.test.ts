@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Carril, EspacioHoy, Proximamente, herramientaPorId, resumenSemana, type CarrilProps, type EspacioHoyProps } from "../index";
 import * as commandPalette from "./CommandPalette";
+import { mobileNavGridClass } from "./EspacioHoy";
 
 const noop = () => {};
 const base: EspacioHoyProps = {
@@ -46,9 +47,27 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     expect(render()).toMatch(/aria-pressed="false"[^>]*>(?:(?!<\/button>).)*Enfoque/);
   });
 
-  it("llama Hub a la página activa en la navegación móvil", () => {
-    const mobileNav = render().match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[1];
-    expect(mobileNav).toMatch(/<button[^>]*aria-current="page"[^>]*>Hub<\/button>/);
+  it("llama Hub a la página activa en la navegación móvil y ajusta columnas exactas sin huecos", () => {
+    const mobileNav = render().match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+    expect(mobileNav).toContain("grid-cols-4");
+    expect(mobileNav).toMatch(/<button[^>]*aria-current="page"[^>]*>[\s\S]*<span>Hub<\/span><\/button>/);
+    expect(mobileNav).toContain("aria-[current=page]:border-(--accent-primary)");
+    // Todos los botones de la barra móvil ocupan todo el ancho de su columna (w-full) para respetar 44 px táctiles.
+    const mobileButtons = mobileNav.match(/<button\b[^>]*>/g) ?? [];
+    expect(mobileButtons.length).toBe(4);
+    for (const btn of mobileButtons) expect(btn).toContain("w-full");
+
+    // En herramientas fuera del Hub (sin dock y sin chat), la barra móvil usa 2 columnas en vez de dejar 2 vacías.
+    const calNav = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } })
+      .match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+    expect(calNav).toContain("grid-cols-2");
+    expect(calNav).toContain('data-activo="true"');
+    expect(calNav).toContain("<span>Calendario</span>");
+
+    expect(mobileNavGridClass(false, false)).toBe("grid-cols-2");
+    expect(mobileNavGridClass(true, false)).toBe("grid-cols-3");
+    expect(mobileNavGridClass(false, true)).toBe("grid-cols-4");
+    expect(mobileNavGridClass(true, true)).toBe("grid-cols-5");
   });
 
   it("ofrece Volver al Hub como acción y ejemplo del buscador en Chat", () => {

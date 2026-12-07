@@ -276,7 +276,7 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
   return (
     <Popover isOpen={isOpen} onOpenChange={onOpenChange}>
       <Button variant="ghost" isIconOnly={!triggerLabel} aria-label="Apariencia" className={triggerClassName ?? DOCK_BUTTON}>
-        <Icon name="imagen" className="size-5" />
+        <Icon name="imagen" className={triggerLabel ? "size-4" : "size-5"} />
         {triggerLabel && <span className="text-xs">{triggerLabel}</span>}
       </Button>
       <Popover.Content placement={placement} className="hubly-pop-surface hubly-popover-scroll w-88 max-w-full rounded-2xl p-4 text-(--text-primary)">
@@ -462,10 +462,13 @@ export const Dock = forwardRef<HTMLInputElement, { config: DockConfig; extra?: R
   );
 });
 
-export function DockMore({ config, extra }: { config: DockConfig; extra?: ReactNode }) {
+export function DockMore({ config, extra, triggerClassName }: { config: DockConfig; extra?: ReactNode; triggerClassName?: string }) {
   return (
     <Popover>
-      <Button variant="ghost" className="min-h-(--dock-control)">Más</Button>
+      <Button variant="ghost" className={triggerClassName ?? "hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"}>
+        <Icon name="ajustes" className="size-4" />
+        <span>Más</span>
+      </Button>
       <Popover.Content placement="top" className="hubly-pop-surface hubly-popover-scroll w-72 rounded-xl p-3">
         <Popover.Dialog aria-label={`Más opciones · ${config.label}`} className="flex flex-wrap items-center gap-2">
           <DockDetails config={config} />
