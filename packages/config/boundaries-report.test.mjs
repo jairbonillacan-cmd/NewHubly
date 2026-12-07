@@ -445,8 +445,10 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     ]);
   });
 
-  it("Regla 7 (ADR 0018): sin OR REPLACE ni REPLACE INTO en SQL de producción (saltan los triggers de inmutabilidad)", () => {
-    expect(findSqlReplaceViolations(allCodeFiles, { repoRoot })).toEqual([]);
+  it("Regla 7 (ADR 0018): sin OR REPLACE ni REPLACE INTO en SQL de producción ni migraciones (saltan los triggers de inmutabilidad)", () => {
+    const migrationSqlFiles = listProjectFiles(resolve(repoRoot, "packages/db/migrations"), { extensions: [".sql"] });
+    expect(migrationSqlFiles.length).toBeGreaterThan(0);
+    expect(findSqlReplaceViolations([...allCodeFiles, ...migrationSqlFiles], { repoRoot })).toEqual([]);
 
     const violations = findSqlReplaceViolations(
       [
@@ -454,10 +456,15 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "packages/db/src/b.ts", content: "\n\nconst sql = `replace into approval_links (id) values (?)`;" },
         { path: "apps/web/src/c.ts", content: 'run("UPDATE  OR  REPLACE approval_link_pieces SET state = ?")' },
         { path: "apps/web/src/d.ts", content: 'fetch("https://x.test"); run("REPLACE INTO t VALUES (1)")' },
-        // Permitidos: conflicto explícito, comentarios, pruebas y scripts.
+        { path: "packages/db/src/e.ts", content: 'const u = "a // b"; db.prepare("INSERT OR REPLACE INTO t VALUES (1)");' },
+        { path: "packages/db/src/f.ts", content: 'const c = "/* x */"; db.prepare("REPLACE INTO t (id) SELECT id FROM s");' },
+        { path: "packages/db/migrations/0099_bad.sql", content: "-- INSERT OR REPLACE en comentario\nINSERT OR REPLACE INTO t VALUES (1);\n/* REPLACE INTO t VALUES (2); */\nUPDATE OR REPLACE t SET a = 1;" },
+        // Permitidos: conflicto explícito, comentarios JS/SQL, prosa libre, pruebas y scripts.
         { path: "packages/db/src/ok.ts", content: 'db.prepare("INSERT INTO x (id) VALUES (?) ON CONFLICT (id) DO UPDATE SET v = excluded.v");' },
         { path: "packages/db/src/ok2.ts", content: "// INSERT OR REPLACE está prohibido" },
         { path: "packages/db/src/ok3.ts", content: 'run(sql); // nunca INSERT OR REPLACE aquí' },
+        { path: "packages/db/src/ok4.ts", content: 'const msg = "Do not replace into this directory";' },
+        { path: "packages/db/migrations/0099_ok.sql", content: "-- Sin INSERT OR REPLACE\n/* tampoco REPLACE INTO x VALUES (1) */\nSELECT 1;" },
         { path: "packages/db/tests/x.test.ts", content: 'db.prepare("INSERT OR REPLACE INTO t VALUES (1)")' },
       ],
       { repoRoot: "" },
@@ -467,6 +474,10 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       "packages/db/src/b.ts:3: «replace into» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "apps/web/src/c.ts:1: «UPDATE  OR  REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "apps/web/src/d.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/e.ts:1: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/f.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/migrations/0099_bad.sql:2: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/migrations/0099_bad.sql:4: «UPDATE OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
     ]);
   });
 

@@ -357,23 +357,121 @@ export function findRawErrorLogViolations(files, options = {}) {
   return violations;
 }
 
-// Regla 7 (ADR 0018, revisión de #400): sin `OR REPLACE` / `REPLACE INTO` en SQL de producción. D1 corre con
+// Regla 7 (ADR 0018, revisión de #400): sin `OR REPLACE` / `REPLACE INTO` en SQL de producción ni migraciones. D1 corre con
 // `recursive_triggers` apagado, así que el borrado implícito de REPLACE no dispara los triggers de inmutabilidad
 // (`*_no_delete`) y permite sobrescribir historial. Usa `INSERT ... ON CONFLICT DO UPDATE` explícito o falla.
-const SQL_REPLACE_RE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE|REPLACE\s+INTO)\b/gi;
+const SQL_REPLACE_RE =
+  /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE|REPLACE\s+INTO(?=\s+[`"\[]?[a-z_][a-z0-9_]*[`"\]]?(?:\s*\.\s*[`"\[]?[a-z_][a-z0-9_]*[`"\]]?)?\s*(?:\(|VALUES\b|SELECT\b|DEFAULT\s+VALUES\b)))/gi;
+const SQL_MIGRATION_PATH_RE = /^packages\/db\/migrations\/[^/]+\.sql$/i;
+
+function stripJsCommentsPreservingLines(source) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        out += next;
+        i++;
+      } else if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      if (i < source.length) out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < source.length) {
+        out += "  ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function stripSqlCommentsPreservingLines(source) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === quote) {
+        if (next === quote) {
+          out += next;
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "-" && next === "-") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      if (i < source.length) out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < source.length) {
+        out += "  ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
 
 export function findSqlReplaceViolations(files, options = {}) {
   const violations = [];
   for (const { rel, content } of normalizeItems(files, options)) {
-    if (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel)) continue;
-    const stripped = content
-      .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
-      .replace(/^[ \t]*\/\/.*$/gm, "");
+    const isMigration = SQL_MIGRATION_PATH_RE.test(rel);
+    if (!isMigration && (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel))) continue;
+    const stripped = isMigration ? stripSqlCommentsPreservingLines(content) : stripJsCommentsPreservingLines(content);
     for (const match of stripped.matchAll(SQL_REPLACE_RE)) {
       const before = stripped.slice(0, match.index ?? 0);
-      // Comentario al final de una línea de código (`foo(); // INSERT OR REPLACE ...`): no es SQL. Exige espacio o
-      // inicio antes de `//` para no confundirlo con una URL (`https://`) dentro de un string.
-      if (/(?:^|[\s;{}(),])\/\/[^\n]*$/.test(before.slice(before.lastIndexOf("\n") + 1))) continue;
       const line = before.split("\n").length;
       violations.push(`${rel}:${line}: «${match[0]}» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)`);
     }

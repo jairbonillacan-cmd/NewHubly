@@ -139,10 +139,12 @@ En `personal` el único miembro es `owner` y aplica la fila de `owner`/`admin`.
 
    **«Aprobada por el cliente» es la columna `content_pieces.client_approved`, no el historial.** Solo la base la enciende, en `aprobacion_cliente → aprobada` tras la decisión del cliente. La apaga en cuanto cambia lo que vio el cliente (título, copy, canal, marca o medios, incluido su orden) o cuando la pieza sale de `aprobada` hacia algo distinto de `publicada`. El historial de eventos solo se muestra y nunca decide nada. La UI, la exportación y el `/hub` leen la columna, e `isClientActor` solo etiqueta eventos.
 
-   Tras cinco revisiones independientes de #400 se añadieron estas defensas:
-   - **Procedencia de los actores:** un evento `cliente:<id>` solo puede reflejar una decisión real ya aplicada, y uno `sistema:` solo una ruptura ya hecha (`client_actor_forged`).
-   - **Medios:** reordenarlos también rompe la aprobación.
-   - **Sin `INSERT OR REPLACE`:** se prohíbe en las tablas nuevas, porque D1 corre con `recursive_triggers` apagado y REPLACE no dispara `*_no_delete`. Se prohíbe también en todo el SQL de producción con la regla 7 de `boundaries-report.mjs`.
+   Tras seis revisiones independientes de #400 se añadieron estas defensas:
+   - **Fechas y revocación estrictas en SQL:** los `CHECK` de fechas ISO 8601 usan `IS` (en SQLite `NULL = x` pasa un `CHECK`), `julianday(...) IS NOT NULL` y cronología de `revoked_at >= created_at` con validación de `owner`/`admin` vivo para `revoked_by`.
+   - **Procedencia de los actores y estado `client_approved`:** un evento `cliente:<id>` solo refleja una decisión real aplicada, uno `sistema:aprobacion_invalidada` exige pieza en `revision` tras aprobación real del cliente sin superar su conteo ni contradecir el último evento `status`, y `client_approved` no se puede encender ni apagar a mano sobre `aprobada`.
+   - **Medios y marcas:** reordenar medios rompe la aprobación; `approval_links.brand_id` no se puede desvincular con piezas pendientes ni mezclar marcas en el mismo enlace; las piezas heredadas pre-0009 en `aprobacion_cliente` no pueden pasar a `aprobada`/`borrador` sin decisión real.
+   - **Sin `OR REPLACE` / `REPLACE INTO`:** bloqueado en las tablas nuevas, en `content_pieces` (`INSERT OR REPLACE` y `UPDATE OR REPLACE ... SET id`), en `content_piece_events` y en todo el código de producción y migraciones mediante la regla 7 de `boundaries-report.mjs`.
+   - **Compatibilidad con `D1ContentRepository`:** la ruptura conserva `updated_at` cuando el `UPDATE` ya lo fijó (preservando eventos `status`/`assigned`) y `updatePiece` relee la fila tras `AFTER UPDATE` dentro del mismo batch.
 4. **PR 4 (`riesgo:alto`):** servicios, endpoints públicos, acciones del equipo, cabeceras en el middleware, Turnstile, `APPROVAL_LIMITER`, medios firmados, regla de fronteras y exportación.
 5. **PR 5 (`riesgo:normal`):** UI del equipo («Enviar a aprobación», estado y revocación en `/contenido`, aviso de cambios pedidos en `/hub`) y página pública `/aprobar` móvil primero, con evidencia visual.
 

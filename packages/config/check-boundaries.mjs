@@ -52,6 +52,7 @@ const codeFiles = [
   ...listProjectFiles(resolve(repoRoot, "apps"), { extensions: [".ts", ".tsx", ".mjs"] }),
   ...listProjectFiles(resolve(repoRoot, "packages"), { extensions: [".ts", ".tsx", ".mjs"] }),
 ];
+const migrationSqlFiles = listProjectFiles(resolve(repoRoot, "packages/db/migrations"), { extensions: [".sql"] });
 
 const result = JSON.parse(run.stdout);
 const problems = [
@@ -65,7 +66,7 @@ const problems = [
   ...findHardcodedTenantViolations(codeFiles, { repoRoot }),
   ...findUnsanitizedHtmlViolations(codeFiles, { repoRoot }),
   ...findRawErrorLogViolations(codeFiles, { repoRoot }),
-  ...findSqlReplaceViolations(codeFiles, { repoRoot }),
+  ...findSqlReplaceViolations([...codeFiles, ...migrationSqlFiles], { repoRoot }),
 ];
 if (problems.length > 0) {
   console.error(`Fronteras: ${problems.length} problema(s)\n- ${problems.join("\n- ")}`);

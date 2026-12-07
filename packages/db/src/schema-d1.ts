@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { foreignKey, index, integer, primaryKey, sqliteTable, text, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
-// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015, ADR 0017). 27 tablas: 4 Better Auth + 7 Core + 9 Chat + 7 Contenido y Medios.
+// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015, ADR 0017, ADR 0018). 30 tablas: 4 Better Auth + 7 Core + 9 Chat + 7 Contenido y Medios + 3 Aprobación del Cliente.
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull().default(""),

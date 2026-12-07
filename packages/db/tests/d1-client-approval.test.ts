@@ -3,7 +3,7 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
-import { D1WorkspaceRepository, TenantDb } from "../src/index";
+import { D1ContentRepository, D1WorkspaceRepository, TenantDb } from "../src/index";
 
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const db = (env as unknown as TestEnv).DB;
@@ -105,9 +105,12 @@ const count = async (sql: string, ...params: unknown[]) =>
 describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () => {
   let agency: string;
   let brand: string;
+  let legacyOrphanPiece: string;
 
   beforeAll(async () => {
-    await applyD1Migrations(db, (env as unknown as TestEnv).TEST_MIGRATIONS);
+    const allMigrations = (env as unknown as TestEnv).TEST_MIGRATIONS;
+    const pre0009 = allMigrations.filter((m) => !m.name.startsWith("0009_"));
+    await applyD1Migrations(db, pre0009);
     await db.batch(
       [U_OWNER, U_ADMIN, U_EDITOR, U_SOLO].map((id, i) =>
         db.prepare("INSERT OR IGNORE INTO user (id, name, display_name, email, email_verified, created_at, updated_at) VALUES (?, ?, ?, ?, 1, ?, ?)")
@@ -116,6 +119,9 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
     );
     agency = await newWorkspace("agency", [[U_OWNER, "owner"], [U_ADMIN, "admin"], [U_EDITOR, "editor"]]);
     brand = await newBrand(agency);
+    // Pieza heredada pre-0009 en `aprobacion_cliente` (permitida desde 0004 sin enlace) para probar la migración y B7.
+    legacyOrphanPiece = await newPiece(agency, { status: "aprobacion_cliente" });
+    await applyD1Migrations(db, allMigrations);
   });
 
   describe("enlaces", () => {
@@ -137,6 +143,67 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
         db.prepare("INSERT INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, '2099-01-01')")
           .bind(uuid(), agency, hash(), U_OWNER, iso()).run(),
       ).rejects.toThrow(/CHECK|approval_link_invalid/);
+    });
+
+    it("regresión (6.ª revisión de #400): fechas no parseables no sortean CHECK por NULL en SQLite y revocar exige owner/admin y cronología", async () => {
+      // B1: cadenas basura en approval_links (created_at / expires_at / revoked_at)
+      await expect(
+        db.prepare("INSERT INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, 'basura', 'zzzz')")
+          .bind(uuid(), agency, hash(), U_OWNER).run(),
+      ).rejects.toThrow(/CHECK|approval_link_invalid/);
+      await expect(
+        db.prepare("INSERT INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, 'zzzz')")
+          .bind(uuid(), agency, hash(), U_OWNER, iso()).run(),
+      ).rejects.toThrow(/CHECK|approval_link_invalid/);
+
+      const linkId = uuid();
+      await insertLink(agency, linkId).run();
+      await expect(
+        db.prepare("UPDATE approval_links SET revoked_at = 'basura', revoked_by = ? WHERE id = ?").bind(U_OWNER, linkId).run(),
+      ).rejects.toThrow(/CHECK/);
+      // NB2: revocar con editor, actor vacío o fecha anterior a created_at aborta.
+      await expect(
+        db.prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = ? WHERE id = ?").bind(iso(), U_EDITOR, linkId).run(),
+      ).rejects.toThrow(/approval_link_revoker_forbidden/);
+      await expect(
+        db.prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = '' WHERE id = ?").bind(iso(), linkId).run(),
+      ).rejects.toThrow(/approval_link_revoker_forbidden|CHECK/);
+      await expect(
+        db.prepare("UPDATE approval_links SET revoked_at = '1970-01-01T00:00:00.000Z', revoked_by = ? WHERE id = ?").bind(U_OWNER, linkId).run(),
+      ).rejects.toThrow(/CHECK/);
+
+      // B1 en approval_decisions y approval_link_pieces sobre una pieza viva en `aprobacion_cliente`.
+      const livePiece = await newPiece(agency);
+      const liveLink = await issue(agency, [livePiece]);
+      await expect(
+        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', 'ayer')")
+          .bind(uuid(), agency, liveLink, livePiece).run(),
+      ).rejects.toThrow(/CHECK/);
+      await expect(
+        db.batch([
+          db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', ?)")
+            .bind(uuid(), agency, liveLink, livePiece, iso()),
+          db.prepare("UPDATE approval_link_pieces SET state = 'aprobada', decided_at = 'basura' WHERE workspace_id = ? AND link_id = ? AND piece_id = ?")
+            .bind(agency, liveLink, livePiece),
+        ]),
+      ).rejects.toThrow(/CHECK/);
+      expect(await pieceStatus(agency, livePiece)).toBe("aprobacion_cliente");
+    });
+
+    it("regresión (6.ª revisión de #400): no se pueden mezclar marcas desvinculando brand_id del enlace", async () => {
+      const brandA = await newBrand(agency);
+      const p1 = await newPiece(agency, { brandId: brandA });
+      const p2NoBrand = await newPiece(agency, { brandId: null });
+      const linkId = await issue(agency, [p1], { brandId: brandA });
+      // Mientras haya una pieza pendiente, desvincular la marca del enlace aborta.
+      await expect(db.prepare("UPDATE approval_links SET brand_id = NULL WHERE id = ?").bind(linkId).run())
+        .rejects.toThrow(/piece_awaiting_client_decision/);
+      // Incluso tras decidir p1 y limpiar brand_id del enlace, no puede entrar una pieza de otra marca/sin marca.
+      await decide(agency, linkId, p1, "aprobada");
+      await db.prepare("UPDATE approval_links SET brand_id = NULL WHERE id = ?").bind(linkId).run();
+      await expect(
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, p2NoBrand).run(),
+      ).rejects.toThrow(/approval_piece_not_eligible/);
     });
 
     it("solo un owner/admin vivo emite, y el enlace nace sin revocar", async () => {
@@ -305,6 +372,20 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
     });
 
+    it("regresión (6.ª revisión de #400): una pieza heredada pre-0009 en aprobacion_cliente no puede forjar aprobación sin enlace", async () => {
+      await expect(
+        db.prepare("UPDATE content_pieces SET status = 'aprobada', client_approved = 1 WHERE id = ?").bind(legacyOrphanPiece).run(),
+      ).rejects.toThrow(/client_decision_required/);
+      await expect(
+        db.prepare("UPDATE content_pieces SET status = 'borrador' WHERE id = ?").bind(legacyOrphanPiece).run(),
+      ).rejects.toThrow(/client_decision_required/);
+      // Sí puede rescatarse devolviéndola a `revision`.
+      await db.prepare("UPDATE content_pieces SET status = 'revision' WHERE id = ?").bind(legacyOrphanPiece).run();
+      const rescued = await db.prepare("SELECT status, client_approved FROM content_pieces WHERE id = ?")
+        .bind(legacyOrphanPiece).first<{ status: string; client_approved: number }>();
+      expect(rescued).toEqual({ status: "revision", client_approved: 0 });
+    });
+
     it("retirar (aprobacion_cliente → revision) marca la fila como retirada y permite reenviar", async () => {
       const piece = await newPiece(agency);
       const linkId = await issue(agency, [piece]);
@@ -359,6 +440,18 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       await expect(decide(agency, linkId, piece, "aprobada")).rejects.toThrow(/approval_link_not_live/);
       expect(await count("SELECT count(*) AS n FROM approval_decisions WHERE piece_id = ?", piece)).toBe(0);
       expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
+
+      // NB1 (6.ª revisión): incluso en batch dividido (decisión insertada antes de revocar), aplicar la fila tras revocar aborta.
+      const splitPiece = await newPiece(agency);
+      const splitLink = await issue(agency, [splitPiece]);
+      await db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', ?)")
+        .bind(uuid(), agency, splitLink, splitPiece, iso()).run();
+      await db.prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = ? WHERE id = ?").bind(iso(), U_OWNER, splitLink).run();
+      await expect(
+        db.prepare("UPDATE approval_link_pieces SET state = 'aprobada', decided_at = ? WHERE workspace_id = ? AND link_id = ? AND piece_id = ?")
+          .bind(iso(), agency, splitLink, splitPiece).run(),
+      ).rejects.toThrow(/client_decision_required/);
+      expect(await pieceStatus(agency, splitPiece)).toBe("aprobacion_cliente");
     });
 
     it("regresión (2.ª revisión de #400): no se decide sobre una pieza que el cliente aún no ve", async () => {
@@ -580,12 +673,67 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
           .bind(anyEvent, agency, silent, U_OWNER).run(),
       ).rejects.toThrow(/content_piece_events_immutable/);
 
-      // A6: una pieza no se sustituye con REPLACE (borraría su historial del cliente).
+      // A6: una pieza no se sustituye con REPLACE ni con UPDATE OR REPLACE SET id (borraría su historial del cliente).
       await expect(
         db.prepare("INSERT OR REPLACE INTO content_pieces (id, workspace_id, created_by, visibility, title, planned_date) VALUES (?, ?, ?, 'workspace', 'X', '2026-12-20')")
           .bind(published, agency, U_OWNER).run(),
       ).rejects.toThrow(/content_piece_no_replace/);
+      const decoy = await newPiece(agency);
+      await expect(
+        db.prepare("UPDATE OR REPLACE content_pieces SET id = ? WHERE id = ?").bind(published, decoy).run(),
+      ).rejects.toThrow(/content_piece_id_immutable/);
       expect(await count("SELECT count(*) AS n FROM approval_decisions WHERE piece_id = ?", published)).toBe(1);
+    });
+
+    it("regresión (6.ª revisión de #400): no se puede apagar client_approved a mano, ni falsificar sistema:aprobacion_invalidada, ni perder eventos en D1ContentRepository", async () => {
+      // B3: apagar client_approved a mano en `aprobada` (con o sin cambio de copy/estado) aborta.
+      const guarded = await newPiece(agency);
+      await decide(agency, await issue(agency, [guarded]), guarded, "aprobada");
+      await expect(
+        db.prepare("UPDATE content_pieces SET client_approved = 0, body = 'Copy alterado sin romper' WHERE id = ?").bind(guarded).run(),
+      ).rejects.toThrow(/client_actor_forged/);
+      await expect(
+        db.prepare("UPDATE content_pieces SET client_approved = 0 WHERE id = ?").bind(guarded).run(),
+      ).rejects.toThrow(/client_actor_forged/);
+      await expect(
+        db.prepare("UPDATE content_pieces SET client_approved = 0, status = 'publicada', published_date = '2026-12-20' WHERE id = ?").bind(guarded).run(),
+      ).rejects.toThrow(/client_actor_forged/);
+      expect(await pieceStatus(agency, guarded)).toBe("aprobada");
+
+      // B4: no se falsifica `sistema:aprobacion_invalidada` en piezas en `revision` sin aprobación previa ni repetido tras ruptura.
+      const freshInReview = await newPiece(agency);
+      await expect(statusEvent(agency, freshInReview, "aprobada", "revision", "sistema:aprobacion_invalidada").run())
+        .rejects.toThrow(/client_actor_forged/);
+      await db.prepare("UPDATE content_pieces SET body = 'Ruptura legítima' WHERE id = ?").bind(guarded).run();
+      expect(await pieceStatus(agency, guarded)).toBe("revision");
+      await expect(statusEvent(agency, guarded, "aprobada", "revision", "sistema:aprobacion_invalidada").run())
+        .rejects.toThrow(/client_actor_forged/);
+
+      // B2: D1ContentRepository conserva todos los eventos (`status` y `assigned`) y devuelve estado/versión reales tras ruptura.
+      const repo = new D1ContentRepository(new TenantDb(db, { userId: U_OWNER, emailVerified: true }));
+      for (let i = 0; i < 3; i += 1) {
+        const p = await newPiece(agency);
+        await decide(agency, await issue(agency, [p]), p, "aprobada");
+        const moved = await repo.transitionPieceStatus({ workspaceId: agency, pieceId: p, status: "revision", publishedDate: null });
+        expect(moved?.status).toBe("revision");
+        const evs = await repo.listPieceEvents(agency, p);
+        expect(evs.some((e) => e.kind === "status" && e.from === "aprobada" && e.to === "revision" && e.actorId === U_OWNER)).toBe(true);
+        // Tras transición legítima del equipo, tampoco se puede inyectar `sistema:aprobacion_invalidada`.
+        await expect(statusEvent(agency, p, "aprobada", "revision", "sistema:aprobacion_invalidada").run())
+          .rejects.toThrow(/client_actor_forged/);
+      }
+
+      const edited = await newPiece(agency);
+      await decide(agency, await issue(agency, [edited]), edited, "aprobada");
+      const updated = await repo.updatePiece({ workspaceId: agency, pieceId: edited, title: "Título editado", assigneeId: U_EDITOR });
+      const dbRow = await db.prepare("SELECT status, version, client_approved FROM content_pieces WHERE id = ?")
+        .bind(edited).first<{ status: string; version: number; client_approved: number }>();
+      expect(updated?.status).toBe("revision");
+      expect(updated?.version).toBe(dbRow?.version);
+      expect(dbRow?.client_approved).toBe(0);
+      const editEvents = await repo.listPieceEvents(agency, edited);
+      expect(editEvents.some((e) => e.kind === "status" && e.actorId === "sistema:aprobacion_invalidada")).toBe(true);
+      expect(editEvents.some((e) => e.kind === "assigned" && e.to === U_EDITOR && e.actorId === U_OWNER)).toBe(true);
     });
 
     it("reprogramar no rompe, y la aprobación interna no se ve afectada", async () => {
