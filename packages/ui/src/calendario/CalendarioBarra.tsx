@@ -136,7 +136,7 @@ export function CalendarioBarra({
         </div>
         {exportar && (
           <Dropdown>
-            <Dropdown.Trigger aria-label="Exportar calendario" className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-(--border-control) bg-(--surface-raised) px-3 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)">
+            <Dropdown.Trigger aria-label="Exportar calendario" className="hubly-press flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-(--border-control) bg-(--surface-raised) px-3 text-sm font-semibold text-(--text-primary) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)">
               <Icon name="descargar" className="size-4" />
               <span>Exportar</span>
             </Dropdown.Trigger>
@@ -215,7 +215,7 @@ export function CalendarioBarra({
         })}
         {hayFiltros && <Button variant="ghost" size="sm" className="col-span-2 min-h-11 sm:col-span-1" onPress={onLimpiarFiltros}>Quitar filtros</Button>}
         {marcasHref && (
-          <a href={marcasHref} className="col-span-2 inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold text-(--accent-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) sm:col-span-1 sm:ml-auto">
+          <a href={marcasHref} className="hubly-press col-span-2 inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold text-(--accent-primary) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) sm:col-span-1 sm:ml-auto">
             {opciones.marca.length === 0 ? "Crear marca" : "Gestionar marcas"}
           </a>
         )}
@@ -230,7 +230,7 @@ export function CalendarioBarra({
               type="button"
               aria-pressed={soloAtrasadas}
               onClick={onToggleAtrasadas}
-              className={`hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
+              className={`hubly-press hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
                 soloAtrasadas
                   ? "bg-(--status-danger-text) text-(--surface-raised)"
                   : "bg-(--status-danger-bg) text-(--status-danger-text) hover:bg-(--hover-acento)"
@@ -247,7 +247,7 @@ export function CalendarioBarra({
                 type="button"
                 aria-pressed={activo}
                 onClick={() => onFiltro("estado", activo ? null : estado as CalendarioEstadoPieza)}
-                className={`hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
+                className={`hubly-press hubly-zona-tactil relative inline-flex cursor-pointer items-center rounded-full px-2.5 py-1 text-xs font-semibold focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${
                   activo
                     ? "bg-(--accent-primary) text-(--text-on-accent)"
                     : "bg-(--glass-hover) text-(--text-secondary) hover:bg-(--hover-acento) hover:text-(--text-primary)"

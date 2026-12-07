@@ -69,4 +69,11 @@ describe("Pantalla de Clientes (marcas del piloto)", () => {
   it("sin marcas archivadas no muestra el selector de pestañas", () => {
     expect(render({ marcas: [AURORA] })).not.toContain("Archivadas ·");
   });
+
+  it("muestra Hubi si todas las marcas están archivadas y aplica elevación acotada en tarjetas", () => {
+    const todasArchivadas = render({ marcas: [{ ...AURORA, archivada: true }] });
+    expect(todasArchivadas).toContain("Todas las marcas están archivadas");
+    expect(todasArchivadas).toContain("hubly-hubi");
+    expect(render({ marcas: [AURORA] })).toContain("hubly-card-hover");
+  });
 });

@@ -219,6 +219,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "mobile" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
   const [herramienta, setHerramienta] = useState<HerramientaId>(props.initialHerramienta ?? "hoy");
   const contenidoHerramientas = props.herramientas;
   const habilitadas = useMemo(
@@ -283,10 +284,27 @@ export function EspacioHoy(props: EspacioHoyProps) {
   }, [prefs.opacidad]);
 
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast((current) => (current?.id === toast.id ? null : current)), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
+    if (!toast || toastPaused) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined" && document.hidden) return;
+      timer = setTimeout(() => setToast((current) => (current?.id === toast.id ? null : current)), TOAST_MS);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer) { clearTimeout(timer); timer = null; }
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [toast, toastPaused]);
 
   const isDesktop = () => typeof window !== "undefined" && window.innerWidth >= DESKTOP_MIN_WIDTH;
   const focusCapture = useCallback(() => {
@@ -660,11 +678,22 @@ export function EspacioHoy(props: EspacioHoyProps) {
       </div>
 
       {herramienta !== "hoy" && toast && (
-        <div role="status" key={toast.id} className="hubly-pop hubly-pop-surface fixed bottom-36 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-(--text-primary) lg:bottom-28">
-          <span className="max-w-64 truncate">{toast.message}</span>
+        <div
+          role="status"
+          key={toast.id}
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocus={() => setToastPaused(true)}
+          onBlur={() => setToastPaused(false)}
+          className="hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs text-(--text-primary)"
+        >
+          <span className="min-w-0 py-1 break-words">{toast.message}</span>
           {toast.undo && (
-            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="text-(--accent-primary)">Deshacer</Button>
+            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs text-(--accent-primary)">Deshacer</Button>
           )}
+          <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar aviso" onPress={() => setToast(null)} className="hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-full">
+            <Icon name="cerrar" className="size-3.5" />
+          </Button>
         </div>
       )}
 

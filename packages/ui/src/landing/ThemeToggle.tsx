@@ -503,4 +503,9 @@ export function useHublyHud() {
 }
 
 // Al cargar en el navegador, el acento libre y la barra de estado móvil (theme-color) se ajustan al tema y estilo reales (issue 239).
-if (typeof window !== "undefined") queueMicrotask(() => { reajustarAcento(); syncThemeColor(); });
+if (typeof window !== "undefined") {
+  queueMicrotask(() => { reajustarAcento(); syncThemeColor(); });
+  if (typeof document !== "undefined" && document.readyState === "loading" && typeof document.addEventListener === "function") {
+    document.addEventListener("DOMContentLoaded", syncThemeColor, { once: true });
+  }
+}
