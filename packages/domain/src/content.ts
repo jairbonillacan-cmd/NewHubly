@@ -236,6 +236,7 @@ export interface ContentPiece {
   plannedTime: string | null;
   assigneeId: string | null;
   status: ContentPieceStatus;
+  clientApproved?: boolean | undefined;
   publishedDate: string | null;
   visibility: ContentItemVisibility;
   archivedAt: string | null;

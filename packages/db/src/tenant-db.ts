@@ -44,6 +44,114 @@ export function getTenantExecutor(tenant: TenantDb): TenantExecutor {
   return exec;
 }
 
+export interface PublicApprovalLinkScope {
+  readonly linkId: string;
+  readonly workspaceId: string;
+  readonly brandId: string | null;
+  readonly label: string | null;
+  readonly createdBy: string;
+  readonly expiresAt: string;
+}
+
+export interface PublicApprovalExecutor {
+  forLiveLinkByTokenHash<T>(
+    tokenHash: string,
+    fn: (scope: PublicApprovalLinkScope, binding: D1Database) => Promise<T>,
+  ): Promise<T | null>;
+  forLiveLinkById<T>(
+    linkId: string,
+    fn: (scope: PublicApprovalLinkScope, binding: D1Database) => Promise<T>,
+  ): Promise<T | null>;
+}
+
+const PUBLIC_APPROVAL_EXECUTORS = new WeakMap<PublicApprovalDb, PublicApprovalExecutor>();
+const PUBLIC_APPROVAL_TOKEN_HASH_RE = /^[0-9a-f]{64}$/;
+const PUBLIC_APPROVAL_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function getPublicApprovalExecutor(publicDb: PublicApprovalDb): PublicApprovalExecutor {
+  const exec = PUBLIC_APPROVAL_EXECUTORS.get(publicDb);
+  if (!exec) throw new TenantAccessError("Instancia de PublicApprovalDb inválida");
+  return exec;
+}
+
+/**
+ * Frontera cerrada para el portal público de aprobación del cliente sin cuenta (ADR 0018).
+ * Resuelve primero `(workspace_id, link_id)` desde `approval_links` vigente (sin revocar y sin caducar)
+ * con `PRAGMA foreign_keys = ON`; jamás exporta el binding D1 crudo fuera de `packages/db`.
+ */
+export class PublicApprovalDb {
+  readonly #binding: D1Database;
+  #fkReady = false;
+
+  constructor(binding: D1Database) {
+    if (!binding || typeof binding.prepare !== "function" || typeof binding.batch !== "function") {
+      throw new TenantAccessError("Binding de Cloudflare D1 inválido");
+    }
+    this.#binding = binding;
+    PUBLIC_APPROVAL_EXECUTORS.set(this, {
+      forLiveLinkByTokenHash: async (tokenHash, fn) => {
+        if (typeof tokenHash !== "string" || !PUBLIC_APPROVAL_TOKEN_HASH_RE.test(tokenHash)) return null;
+        await this.#ensureForeignKeys();
+        const row = await this.#binding
+          .prepare(
+            `SELECT id AS linkId, workspace_id AS workspaceId, brand_id AS brandId, label,
+                    created_by AS createdBy, expires_at AS expiresAt
+             FROM approval_links
+             WHERE token_hash = ? AND revoked_at IS NULL AND julianday(expires_at) > julianday('now')
+             LIMIT 1`,
+          )
+          .bind(tokenHash)
+          .first<PublicApprovalLinkScope>();
+        if (!row) return null;
+        return fn(
+          Object.freeze({
+            linkId: row.linkId,
+            workspaceId: row.workspaceId,
+            brandId: row.brandId ?? null,
+            label: row.label ?? null,
+            createdBy: row.createdBy,
+            expiresAt: row.expiresAt,
+          }),
+          this.#binding,
+        );
+      },
+      forLiveLinkById: async (linkId, fn) => {
+        if (typeof linkId !== "string" || !PUBLIC_APPROVAL_UUID_RE.test(linkId)) return null;
+        await this.#ensureForeignKeys();
+        const row = await this.#binding
+          .prepare(
+            `SELECT id AS linkId, workspace_id AS workspaceId, brand_id AS brandId, label,
+                    created_by AS createdBy, expires_at AS expiresAt
+             FROM approval_links
+             WHERE id = ? AND revoked_at IS NULL AND julianday(expires_at) > julianday('now')
+             LIMIT 1`,
+          )
+          .bind(linkId)
+          .first<PublicApprovalLinkScope>();
+        if (!row) return null;
+        return fn(
+          Object.freeze({
+            linkId: row.linkId,
+            workspaceId: row.workspaceId,
+            brandId: row.brandId ?? null,
+            label: row.label ?? null,
+            createdBy: row.createdBy,
+            expiresAt: row.expiresAt,
+          }),
+          this.#binding,
+        );
+      },
+    });
+    Object.freeze(this);
+  }
+
+  async #ensureForeignKeys(): Promise<void> {
+    if (this.#fkReady) return;
+    await ensureD1ForeignKeys(this.#binding);
+    this.#fkReady = true;
+  }
+}
+
 /**
  * Frontera cerrada multi-tenant sobre Cloudflare D1 (ADR 0015).
  * Encapsula el binding D1, el cliente Drizzle y `#resolveScope` en miembros `#private` + `WeakMap` + `Object.freeze(this)`:

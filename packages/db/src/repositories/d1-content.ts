@@ -94,6 +94,7 @@ type RawPieceRow = {
   plannedTime: string | null;
   assigneeId: string | null;
   status: ContentPieceStatus;
+  clientApproved: number;
   publishedDate: string | null;
   version: number;
   visibility: ItemVisibility;
@@ -145,7 +146,7 @@ type RawPieceMediaRow = {
 
 const BRAND_COLS = `id, workspace_id AS workspaceId, created_by AS createdBy, name, color, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
-const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
+const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, client_approved AS clientApproved, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
 const EVENT_COLS = `e.id, e.workspace_id AS workspaceId, e.piece_id AS pieceId, e.kind, e.from_value AS "from", e.to_value AS "to", e.actor_id AS actorId, e.at`;
 
@@ -189,6 +190,7 @@ const mapPiece = (r: RawPieceRow): ContentPiece => ({
   plannedTime: r.plannedTime ?? null,
   assigneeId: r.assigneeId ?? null,
   status: r.status,
+  clientApproved: Boolean(r.clientApproved),
   publishedDate: r.publishedDate ?? null,
   version: Number(r.version ?? 1),
   visibility: r.visibility,

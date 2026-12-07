@@ -588,6 +588,7 @@ export async function completeUserOnboarding(repo: UserPreferencesRepository, cl
 }
 
 
+export * from "./approval";
 export * from "./brand-media";
 export * from "./chat";
 export * from "./content";
