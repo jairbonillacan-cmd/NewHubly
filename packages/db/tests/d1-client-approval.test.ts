@@ -3,6 +3,7 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { D1WorkspaceRepository, TenantDb } from "../src/index";
 
 type TestEnv = { DB: D1Database; TEST_MIGRATIONS: D1Migration[] };
 const db = (env as unknown as TestEnv).DB;
@@ -48,8 +49,8 @@ async function newPiece(ws: string, opts: PieceOpts = {}): Promise<string> {
   return id;
 }
 
-const insertLink = (ws: string, linkId: string, opts: { brandId?: string | null; issuer?: string; ttlMs?: number; tokenHash?: string; revoked?: boolean } = {}) => {
-  const createdAt = iso();
+const insertLink = (ws: string, linkId: string, opts: { brandId?: string | null; issuer?: string; ttlMs?: number; tokenHash?: string; revoked?: boolean; createdOffsetMs?: number } = {}) => {
+  const createdAt = iso(opts.createdOffsetMs ?? 0);
   return db.prepare(
     "INSERT INTO approval_links (id, workspace_id, brand_id, token_hash, created_by, created_at, expires_at, revoked_at, revoked_by) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
   ).bind(
@@ -78,18 +79,18 @@ async function issue(ws: string, pieceIds: string[], opts: { brandId?: string | 
   return linkId;
 }
 
-/** Batch de decisión del cliente del ADR §3.5. */
-async function decide(ws: string, linkId: string, pieceId: string, decision: "aprobada" | "cambios", comment: string | null = null) {
+/**
+ * Batch de decisión del cliente: primero la decisión (sobre la fila pendiente de un enlace vivo) y luego la fila
+ * decidida. El trigger `trg_approval_link_pieces_apply_decision` mueve la pieza y deja el evento `cliente:<id>`.
+ */
+async function decide(ws: string, linkId: string, pieceId: string, decision: "aprobada" | "cambios", comment: string | null = null, reviewer = "Ana Cliente") {
   const decisionId = uuid();
   const at = iso();
   await db.batch([
+    db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, comment, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
+      .bind(decisionId, ws, linkId, pieceId, decision, reviewer, comment, at),
     db.prepare("UPDATE approval_link_pieces SET state = ?, decided_at = ? WHERE workspace_id = ? AND link_id = ? AND piece_id = ? AND state = 'pendiente'")
       .bind(decision, at, ws, linkId, pieceId),
-    db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, comment, created_at) VALUES (?, ?, ?, ?, ?, 'Ana Cliente', ?, ?)")
-      .bind(decisionId, ws, linkId, pieceId, decision, comment, at),
-    db.prepare("UPDATE content_pieces SET status = ?, published_date = NULL, version = version + 1 WHERE workspace_id = ? AND id = ?")
-      .bind(decision === "aprobada" ? "aprobada" : "borrador", ws, pieceId),
-    statusEvent(ws, pieceId, "aprobacion_cliente", decision === "aprobada" ? "aprobada" : "borrador", `cliente:${decisionId}`),
   ]);
   return decisionId;
 }
@@ -236,12 +237,37 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       for (const to of ["publicada", "idea", "programada"]) {
         await expect(db.prepare("UPDATE content_pieces SET status = ? WHERE id = ?").bind(to, piece).run()).rejects.toThrow(/client_approval_invalid_exit/);
       }
-      // Una decisión sin su fila decidida no se puede insertar.
+      // Decidir la fila sin decisión del cliente, o retirarla sin sacar la pieza, aborta.
       const linkId = (await db.prepare("SELECT link_id FROM approval_link_pieces WHERE piece_id = ?").bind(piece).first<{ link_id: string }>())!.link_id;
-      await expect(
-        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'X', ?)")
-          .bind(uuid(), agency, linkId, piece, iso()).run(),
-      ).rejects.toThrow(/approval_decision_without_link_piece/);
+      await expect(db.prepare("UPDATE approval_link_pieces SET state = 'aprobada', decided_at = ? WHERE link_id = ? AND piece_id = ?").bind(iso(), linkId, piece).run())
+        .rejects.toThrow(/client_decision_required/);
+      await expect(db.prepare("UPDATE approval_link_pieces SET state = 'retirada', decided_at = ? WHERE link_id = ? AND piece_id = ?").bind(iso(), linkId, piece).run())
+        .rejects.toThrow(/client_approval_withdraw_via_status/);
+      expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
+    });
+
+    it("regresión (revisión de #400): una decisión vieja no se reutiliza ni fijando el rowid", async () => {
+      const piece = await newPiece(agency);
+      const first = await issue(agency, [piece]);
+      await decide(agency, first, piece, "aprobada");
+      await db.batch([
+        db.prepare("UPDATE content_pieces SET status = 'revision' WHERE id = ?").bind(piece),
+        statusEvent(agency, piece, "aprobada", "revision", U_OWNER),
+      ]);
+      // Segundo ciclo con un rowid menor que el del primero.
+      const second = uuid();
+      await db.batch([
+        insertLink(agency, second),
+        db.prepare("INSERT INTO approval_link_pieces (rowid, workspace_id, link_id, piece_id) VALUES (-5, ?, ?, ?)").bind(agency, second, piece),
+        db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece),
+      ]);
+      await expect(db.prepare("UPDATE approval_link_pieces SET state = 'retirada', decided_at = ? WHERE link_id = ?").bind(iso(), second).run())
+        .rejects.toThrow(/client_approval_withdraw_via_status/);
+      await expect(db.prepare("UPDATE approval_link_pieces SET state = 'cambios', decided_at = ? WHERE link_id = ?").bind(iso(), second).run())
+        .rejects.toThrow(/client_decision_required/);
+      await expect(db.prepare("UPDATE content_pieces SET status = 'aprobada' WHERE id = ?").bind(piece).run())
+        .rejects.toThrow(/client_decision_required/);
+      expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
     });
 
     it("contenido congelado mientras el cliente decide; fecha y responsable sí cambian", async () => {
@@ -298,13 +324,10 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       const piece = await newPiece(agency);
       const linkId = await issue(agency, [piece]);
       await expect(decide(agency, linkId, piece, "cambios", "   ")).rejects.toThrow(/CHECK/);
-      const at = iso();
-      await expect(db.batch([
-        db.prepare("UPDATE approval_link_pieces SET state = 'aprobada', decided_at = ? WHERE link_id = ? AND piece_id = ?").bind(at, linkId, piece),
-        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', ?, ?)")
-          .bind(uuid(), agency, linkId, piece, "Ana\u001b[31m", at),
-      ])).rejects.toThrow(/CHECK/);
+      await expect(decide(agency, linkId, piece, "aprobada", null, "Ana\u001b[31m")).rejects.toThrow(/CHECK/);
+      await expect(decide(agency, linkId, piece, "aprobada", null, "   ")).rejects.toThrow(/CHECK/);
       expect(await linkPieceState(agency, linkId, piece)).toBe("pendiente");
+      expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
     });
 
     it("decidir dos veces deja una sola decisión y un solo evento", async () => {
@@ -323,6 +346,25 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       await db.prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = ? WHERE id = ?").bind(iso(), U_OWNER, linkId).run();
       await expect(decide(agency, linkId, piece, "aprobada")).rejects.toThrow(/approval_link_not_live/);
       expect(await count("SELECT count(*) AS n FROM approval_decisions WHERE piece_id = ?", piece)).toBe(0);
+      expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
+    });
+
+    it("regresión (revisión de #400): un enlace caducado no se salva con una fecha falsa", async () => {
+      const piece = await newPiece(agency);
+      const linkId = uuid();
+      await db.batch([
+        insertLink(agency, linkId, { createdOffsetMs: -10 * DAY_MS, ttlMs: 7 * DAY_MS }),
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece),
+        db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece),
+      ]);
+      await expect(
+        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', '2000-01-01T00:00:00.000Z')")
+          .bind(uuid(), agency, linkId, piece).run(),
+      ).rejects.toThrow(/approval_link_not_live/);
+      await expect(
+        db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', 'ayer')")
+          .bind(uuid(), agency, linkId, piece).run(),
+      ).rejects.toThrow(/CHECK|approval_link_not_live/);
       expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
     });
   });
@@ -404,6 +446,71 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       await db.prepare("DELETE FROM brands WHERE id = ?").bind(doneBrand).run();
       const link = await db.prepare("SELECT brand_id FROM approval_links WHERE id = ?").bind(linkId).first<{ brand_id: string | null }>();
       expect(link?.brand_id).toBeNull();
+    });
+
+    it("regresión (revisión de #400): privatizar la marca desvincula el enlace y NV-1 sigue funcionando", async () => {
+      const ws = await newWorkspace("agency", [[U_OWNER, "owner"], [U_ADMIN, "admin"]]);
+      const adminBrand = await newBrand(ws, U_ADMIN);
+      const piece = await newPiece(ws, { brandId: adminBrand, createdBy: U_ADMIN });
+      const linkId = await issue(ws, [piece], { brandId: adminBrand });
+      await decide(ws, linkId, piece, "cambios", "Otra foto");
+      await db.prepare("UPDATE brands SET visibility = 'private' WHERE id = ?").bind(adminBrand).run();
+      const link = await db.prepare("SELECT brand_id FROM approval_links WHERE id = ?").bind(linkId).first<{ brand_id: string | null }>();
+      expect(link?.brand_id).toBeNull();
+      // La salida del admin reubica su marca privada (NV-1) sin chocar con el enlace.
+      await new D1WorkspaceRepository(new TenantDb(db, { userId: U_OWNER, emailVerified: true })).removeMember(ws, U_ADMIN);
+      expect(await count("SELECT count(*) AS n FROM workspace_members WHERE workspace_id = ? AND user_id = ?", ws, U_ADMIN)).toBe(0);
+    });
+
+    it("regresión (revisión de #400): el enlace no puede llevar la marca privada de otro miembro", async () => {
+      const privateBrand = await newBrand(agency, U_ADMIN, "private");
+      await expect(insertLink(agency, uuid(), { brandId: privateBrand }).run()).rejects.toThrow(/approval_link_brand_invalid/);
+      const ownPrivate = await newBrand(agency, U_OWNER, "private");
+      await expect(insertLink(agency, uuid(), { brandId: ownPrivate }).run()).rejects.toThrow(/approval_link_brand_invalid/);
+      const personal = await newWorkspace("personal", [[U_SOLO, "owner"]]);
+      const soloBrand = await newBrand(personal, U_SOLO, "private");
+      await insertLink(personal, uuid(), { brandId: soloBrand, issuer: U_SOLO }).run();
+    });
+
+    it("borrar un medio usado por una pieza pendiente aborta (contenido congelado), también en el espacio personal", async () => {
+      const personal = await newWorkspace("personal", [[U_SOLO, "owner"]]);
+      const piece = await newPiece(personal, { visibility: "private", createdBy: U_SOLO });
+      const asset = uuid();
+      await db.batch([
+        db.prepare("INSERT INTO brand_media_assets (id, workspace_id, created_by, object_path, file_name, mime_type, byte_size) VALUES (?, ?, ?, ?, 'd.png', 'image/png', 10)")
+          .bind(asset, personal, U_SOLO, `media/${personal}/${asset}`),
+        db.prepare("INSERT INTO content_piece_media (workspace_id, piece_id, asset_id) VALUES (?, ?, ?)").bind(personal, piece, asset),
+      ]);
+      await issue(personal, [piece], { issuer: U_SOLO });
+      await expect(db.prepare("DELETE FROM brand_media_assets WHERE id = ?").bind(asset).run())
+        .rejects.toThrow(/client_decision_required|brand_media_asset_protected/);
+      expect(await pieceStatus(personal, piece)).toBe("aprobacion_cliente");
+    });
+
+    it("privatizar una marca con una pieza aprobada por el cliente rompe la aprobación sin abortar", async () => {
+      const sharedBrand = await newBrand(agency);
+      const piece = await newPiece(agency, { brandId: sharedBrand });
+      const linkId = await issue(agency, [piece], { brandId: sharedBrand });
+      await decide(agency, linkId, piece, "aprobada");
+      await db.prepare("UPDATE brands SET visibility = 'private' WHERE id = ?").bind(sharedBrand).run();
+      expect(await pieceStatus(agency, piece)).toBe("revision");
+      const link = await db.prepare("SELECT brand_id FROM approval_links WHERE id = ?").bind(linkId).first<{ brand_id: string | null }>();
+      expect(link?.brand_id).toBeNull();
+    });
+
+    it("se puede comentar una pieza pendiente y borrar una pieza con historial", async () => {
+      const pending = await newPiece(agency);
+      await issue(agency, [pending]);
+      await db.prepare("INSERT INTO content_piece_comments (id, workspace_id, piece_id, author_id, body) VALUES (?, ?, ?, ?, 'Revisar la foto')")
+        .bind(uuid(), agency, pending, U_EDITOR).run();
+      const decided = await newPiece(agency);
+      const linkId = await issue(agency, [decided]);
+      await decide(agency, linkId, decided, "cambios", "Más corto");
+      await db.prepare("DELETE FROM content_pieces WHERE id = ?").bind(decided).run();
+      await db.prepare("DELETE FROM content_pieces WHERE id = ?").bind(pending).run();
+      for (const table of ["approval_link_pieces", "approval_decisions"]) {
+        expect(await count(`SELECT count(*) AS n FROM ${table} WHERE piece_id IN (?, ?)`, decided, pending)).toBe(0);
+      }
     });
 
     it("borrar el espacio completo limpia enlaces, filas y decisiones sin abortar", async () => {
