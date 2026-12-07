@@ -370,7 +370,11 @@ export function findSqlReplaceViolations(files, options = {}) {
       .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
       .replace(/^[ \t]*\/\/.*$/gm, "");
     for (const match of stripped.matchAll(SQL_REPLACE_RE)) {
-      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      const before = stripped.slice(0, match.index ?? 0);
+      // Comentario al final de una línea de código (`foo(); // INSERT OR REPLACE ...`): no es SQL. Exige espacio o
+      // inicio antes de `//` para no confundirlo con una URL (`https://`) dentro de un string.
+      if (/(?:^|[\s;{}(),])\/\/[^\n]*$/.test(before.slice(before.lastIndexOf("\n") + 1))) continue;
+      const line = before.split("\n").length;
       violations.push(`${rel}:${line}: «${match[0]}» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)`);
     }
   }

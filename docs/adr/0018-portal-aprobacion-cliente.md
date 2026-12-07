@@ -136,6 +136,11 @@ En `personal` el único miembro es `owner` y aplica la fila de `owner`/`admin`.
    - En una agencia, una pieza con historial de aprobación no se puede privatizar (`piece_has_client_approval_history`). Si su autor saliera (NV-1), el `ON UPDATE CASCADE` rompería la clave hacia el enlace.
 
    Además, la base hace cumplir la máquina de estados (`client_approval_requires_link`, `client_decision_required`): sin decisión del cliente, ningún camino de escritura saca una pieza de `aprobacion_cliente` hacia `aprobada` o `borrador`.
+
+   Tras cuatro revisiones independientes de #400 se añadieron estas defensas:
+   - **Procedencia de los actores:** un evento `cliente:<id>` solo puede reflejar una decisión real ya aplicada, y uno `sistema:` solo una ruptura ya hecha (`client_actor_forged`).
+   - **Medios:** reordenarlos también rompe la aprobación.
+   - **Sin `INSERT OR REPLACE`:** se prohíbe en las tablas nuevas, porque D1 corre con `recursive_triggers` apagado y REPLACE no dispara `*_no_delete`. Se prohíbe también en todo el SQL de producción con la regla 7 de `boundaries-report.mjs`.
 4. **PR 4 (`riesgo:alto`):** servicios, endpoints públicos, acciones del equipo, cabeceras en el middleware, Turnstile, `APPROVAL_LIMITER`, medios firmados, regla de fronteras y exportación.
 5. **PR 5 (`riesgo:normal`):** UI del equipo («Enviar a aprobación», estado y revocación en `/contenido`, aviso de cambios pedidos en `/hub`) y página pública `/aprobar` móvil primero, con evidencia visual.
 

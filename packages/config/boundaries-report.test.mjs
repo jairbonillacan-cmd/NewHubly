@@ -453,9 +453,11 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { path: "packages/db/src/a.ts", content: 'db.prepare("INSERT OR REPLACE INTO approval_decisions (id) VALUES (?)");' },
         { path: "packages/db/src/b.ts", content: "\n\nconst sql = `replace into approval_links (id) values (?)`;" },
         { path: "apps/web/src/c.ts", content: 'run("UPDATE  OR  REPLACE approval_link_pieces SET state = ?")' },
+        { path: "apps/web/src/d.ts", content: 'fetch("https://x.test"); run("REPLACE INTO t VALUES (1)")' },
         // Permitidos: conflicto explícito, comentarios, pruebas y scripts.
         { path: "packages/db/src/ok.ts", content: 'db.prepare("INSERT INTO x (id) VALUES (?) ON CONFLICT (id) DO UPDATE SET v = excluded.v");' },
         { path: "packages/db/src/ok2.ts", content: "// INSERT OR REPLACE está prohibido" },
+        { path: "packages/db/src/ok3.ts", content: 'run(sql); // nunca INSERT OR REPLACE aquí' },
         { path: "packages/db/tests/x.test.ts", content: 'db.prepare("INSERT OR REPLACE INTO t VALUES (1)")' },
       ],
       { repoRoot: "" },
@@ -464,6 +466,7 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       "packages/db/src/a.ts:1: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "packages/db/src/b.ts:3: «replace into» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "apps/web/src/c.ts:1: «UPDATE  OR  REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "apps/web/src/d.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
     ]);
   });
 

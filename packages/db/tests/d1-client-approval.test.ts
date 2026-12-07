@@ -224,12 +224,12 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       await issue(agency, pieces.slice(0, 20));
       const [first] = pieces;
       // La pieza ya no está en `revision`, y aunque lo estuviera el índice parcial impide otra fila pendiente.
-      await expect(issue(agency, [first!])).rejects.toThrow(/approval_piece_not_eligible/);
+      await expect(issue(agency, [first!])).rejects.toThrow(/approval_piece_already_pending/);
       const linkId = uuid();
       await insertLink(agency, linkId).run();
       await expect(
         db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, first!).run(),
-      ).rejects.toThrow(/approval_piece_not_eligible|UNIQUE/);
+      ).rejects.toThrow(/approval_piece_already_pending/);
     });
   });
 
@@ -427,6 +427,49 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
         .rejects.toThrow(/client_approval_requires_link/);
     });
 
+    it("regresión (4.ª revisión de #400): nadie escribe a mano un evento cliente: ni sistema:", async () => {
+      const piece = await newPiece(agency);
+      const linkId = await issue(agency, [piece]);
+      const decisionId = await decide(agency, linkId, piece, "cambios", "Más corto");
+      // Aprobación interna con un copy nuevo y un evento falso a nombre del cliente.
+      await db.prepare("UPDATE content_pieces SET body = 'Copy que el cliente nunca vio', status = 'revision' WHERE id = ?").bind(piece).run();
+      await db.prepare("UPDATE content_pieces SET status = 'aprobada' WHERE id = ?").bind(piece).run();
+      for (const [from, to] of [["aprobacion_cliente", "aprobada"], ["aprobacion_cliente", "borrador"], ["revision", "aprobada"]] as const) {
+        await expect(statusEvent(agency, piece, from, to, `cliente:${decisionId}`).run()).rejects.toThrow(/client_actor_forged/);
+      }
+      await expect(statusEvent(agency, piece, "aprobacion_cliente", "aprobada", `cliente:${uuid()}`).run()).rejects.toThrow(/client_actor_forged/);
+      await expect(statusEvent(agency, piece, "aprobada", "revision", "sistema:aprobacion_invalidada").run()).rejects.toThrow(/client_actor_forged/);
+      await expect(statusEvent(agency, piece, "revision", "aprobada", "sistema:otro").run()).rejects.toThrow(/client_actor_forged/);
+      // Editar la pieza aprobada internamente no la rompe: la base no la considera aprobada por el cliente.
+      await db.prepare("UPDATE content_pieces SET title = 'Otro título' WHERE id = ?").bind(piece).run();
+      expect(await pieceStatus(agency, piece)).toBe("aprobada");
+    });
+
+    it("regresión (4.ª revisión de #400): una fila pendiente no se mueve ni se pierde con REPLACE o IGNORE", async () => {
+      const piece = await newPiece(agency);
+      const linkA = uuid();
+      const linkB = uuid();
+      await db.batch([
+        insertLink(agency, linkA),
+        insertLink(agency, linkB),
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkA, piece),
+      ]);
+      for (const verb of ["INSERT OR REPLACE", "INSERT OR IGNORE"]) {
+        await expect(
+          db.prepare(`${verb} INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)`).bind(agency, linkB, piece).run(),
+        ).rejects.toThrow(/approval_piece_already_pending/);
+      }
+      expect(await linkPieceState(agency, linkA, piece)).toBe("pendiente");
+    });
+
+    it("privatizar una marca con piezas pendientes aborta (contenido congelado)", async () => {
+      const sharedBrand = await newBrand(agency);
+      const piece = await newPiece(agency, { brandId: sharedBrand });
+      await issue(agency, [piece], { brandId: sharedBrand });
+      await expect(db.prepare("UPDATE brands SET visibility = 'private' WHERE id = ?").bind(sharedBrand).run())
+        .rejects.toThrow(/piece_awaiting_client_decision/);
+    });
+
     it("regresión (3.ª revisión de #400): al entrar a aprobacion_cliente se revalida la elegibilidad", async () => {
       const brandA = await newBrand(agency);
       const brandB = await newBrand(agency);
@@ -467,6 +510,28 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
         db.prepare("INSERT INTO brand_media_assets (id, workspace_id, created_by, object_path, file_name, mime_type, byte_size) VALUES (?, ?, ?, ?, 'c.png', 'image/png', 10)")
           .bind(asset, agency, U_OWNER, `media/${agency}/${asset}`),
         db.prepare("INSERT INTO content_piece_media (workspace_id, piece_id, asset_id) VALUES (?, ?, ?)").bind(agency, piece, asset),
+      ]);
+      expect(await pieceStatus(agency, piece)).toBe("revision");
+    });
+
+    it("regresión (4.ª revisión de #400): reordenar los medios de una pieza aprobada por el cliente la rompe", async () => {
+      const piece = await newPiece(agency);
+      const [a1, a2] = [uuid(), uuid()];
+      await db.batch([
+        ...[a1, a2].map((asset) =>
+          db.prepare("INSERT INTO brand_media_assets (id, workspace_id, created_by, object_path, file_name, mime_type, byte_size) VALUES (?, ?, ?, ?, 'e.png', 'image/png', 10)")
+            .bind(asset, agency, U_OWNER, `media/${agency}/${asset}`),
+        ),
+        db.prepare("INSERT INTO content_piece_media (workspace_id, piece_id, asset_id, position) VALUES (?, ?, ?, 0)").bind(agency, piece, a1),
+        db.prepare("INSERT INTO content_piece_media (workspace_id, piece_id, asset_id, position) VALUES (?, ?, ?, 1)").bind(agency, piece, a2),
+      ]);
+      const linkId = await issue(agency, [piece]);
+      await expect(db.prepare("UPDATE content_piece_media SET position = 5 WHERE piece_id = ? AND asset_id = ?").bind(piece, a1).run())
+        .rejects.toThrow(/piece_awaiting_client_decision/);
+      await decide(agency, linkId, piece, "aprobada");
+      await db.batch([
+        db.prepare("UPDATE content_piece_media SET position = 1 WHERE piece_id = ? AND asset_id = ?").bind(piece, a1),
+        db.prepare("UPDATE content_piece_media SET position = 0 WHERE piece_id = ? AND asset_id = ?").bind(piece, a2),
       ]);
       expect(await pieceStatus(agency, piece)).toBe("revision");
     });
