@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "pnpm --filter @hubly/web dev",
+    "dev:seed": "pnpm --filter @hubly/web dev:seed",
     "lint": "eslint . --max-warnings 0 && pnpm boundaries",
     "boundaries": "node packages/config/check-boundaries.mjs",
     "typecheck": "turbo run typecheck",
