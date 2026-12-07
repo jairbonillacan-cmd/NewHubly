@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { accionEstado, fechaPiezaValida, marcasDisponibles, responsablesDisponibles, type PiezaFormMarca } from "../index";
+import { accionEstado, debeAutoCerrarAviso, fechaPiezaValida, marcasDisponibles, responsablesDisponibles, type PiezaFormMarca } from "../index";
 
 const read = (name: string) => readFileSync(new URL(name, import.meta.url), "utf8");
 const ME = "yo";
@@ -46,5 +46,26 @@ describe("Diálogos de pieza del calendario (issue 196)", () => {
     expect(fechaPiezaValida("2026-02-30")).toBe(false);
     expect(fechaPiezaValida("2026-12")).toBe(false);
     expect(read("PiezaFormDialog.tsx")).toContain("fechaInvalida");
+  });
+
+  it("el detalle ofrece Duplicar, accesos rápidos de fecha, color de marca y metadatos sin recorte en móvil; el aviso pausa con modal o pestaña oculta", () => {
+    const detalle = read("PiezaDetalleDialog.tsx");
+    expect(detalle).toContain("Duplicar");
+    expect(detalle).toContain("Mañana");
+    expect(detalle).toContain("+1 semana");
+    expect(detalle).toContain("ESTADO_BADGE_CLASS");
+    expect(detalle).toContain("MARCA_COLOR_BG");
+    expect(detalle).toContain("grid-cols-1 gap-3 sm:grid-cols-2");
+    expect(detalle).toContain("fechaPiezaValida(destino)");
+
+    expect(debeAutoCerrarAviso("info", false, false)).toBe(true);
+    expect(debeAutoCerrarAviso("info", true, false)).toBe(false);
+    expect(debeAutoCerrarAviso("info", false, true)).toBe(false);
+    expect(debeAutoCerrarAviso("error", false, false)).toBe(false);
+
+    const aviso = read("CalendarioAviso.tsx");
+    expect(aviso).toContain("AUTO_CLOSE_INFO_MS");
+    expect(aviso).toContain("debeAutoCerrarAviso");
+    expect(aviso).toContain("visibilitychange");
   });
 });

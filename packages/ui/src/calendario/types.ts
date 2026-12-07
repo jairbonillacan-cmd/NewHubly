@@ -63,6 +63,17 @@ export const ESTADO_PIEZA_LABEL: Record<CalendarioEstadoPieza, string> = {
   medida: "Medida",
 };
 
+export const ESTADO_BADGE_CLASS: Record<CalendarioEstadoPieza, string> = {
+  idea: "bg-(--surface-raised) text-(--text-secondary)",
+  borrador: "bg-(--surface-raised) text-(--text-secondary)",
+  revision: "bg-(--status-warning-bg) text-(--status-warning-text)",
+  aprobacion_cliente: "bg-(--status-warning-bg) text-(--status-warning-text)",
+  programada: "bg-(--accent-primary-subtle) text-(--accent-primary)",
+  aprobada: "bg-(--accent-primary-subtle) text-(--accent-primary)",
+  publicada: "bg-(--status-success-bg) text-(--status-success-text)",
+  medida: "bg-(--status-success-bg) text-(--status-success-text)",
+};
+
 /** Construye la cuadrícula mensual con semana iniciando en lunes (es-MX) sobre @internationalized/date. */
 export function buildMonthGrid(anchorIsoDate: string, todayIsoDate: string = anchorIsoDate): CalendarioMonthCell[][] {
   const anchor: CalendarDate = parseDate(anchorIsoDate);
@@ -154,4 +165,78 @@ const CALENDARIO_ANCHO_ESCRITORIO = 1024;
 export function vistaCalendarioPorDefecto(): CalendarioVista {
   if (typeof window === "undefined" || typeof window.matchMedia !== "function") return "mes";
   return window.matchMedia(`(min-width: ${CALENDARIO_ANCHO_ESCRITORIO}px)`).matches ? "mes" : "lista";
+}
+
+const ORDEN_ESTADOS: readonly CalendarioEstadoPieza[] = [
+  "idea",
+  "borrador",
+  "revision",
+  "aprobacion_cliente",
+  "programada",
+  "aprobada",
+  "publicada",
+  "medida",
+];
+
+/** Una pieza está atrasada cuando su fecha planeada ya pasó y aún no llega a publicada ni medida. */
+export function esPiezaAtrasada(pieza: Pick<CalendarioPiezaItem, "fecha" | "estado">, todayDate: string): boolean {
+  return Boolean(todayDate) && pieza.fecha < todayDate && pieza.estado !== "publicada" && pieza.estado !== "medida";
+}
+
+export interface CalendarioResumenPeriodo {
+  total: number;
+  atrasadas: number;
+  porEstado: { estado: CalendarioEstadoPieza; cantidad: number }[];
+}
+
+/** Resume las piezas visibles del periodo por estado y cuántas están atrasadas, respondiendo «¿qué sigue?» de un vistazo. */
+export function resumenPeriodoCalendario(piezas: readonly CalendarioPiezaItem[], todayDate: string): CalendarioResumenPeriodo {
+  const cuentas = new Map<CalendarioEstadoPieza, number>();
+  let atrasadas = 0;
+  for (const pieza of piezas) {
+    cuentas.set(pieza.estado, (cuentas.get(pieza.estado) ?? 0) + 1);
+    if (esPiezaAtrasada(pieza, todayDate)) atrasadas += 1;
+  }
+  return {
+    total: piezas.length,
+    atrasadas,
+    porEstado: ORDEN_ESTADOS.flatMap((estado) => {
+      const cantidad = cuentas.get(estado) ?? 0;
+      return cantidad > 0 ? [{ estado, cantidad }] : [];
+    }),
+  };
+}
+
+const normalizarBusqueda = (texto: string) =>
+  texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+
+/** Filtra piezas en memoria sin latencia por título, marca, campaña, responsable, canal, estado o brief (sin distinción de tildes). */
+export function filtrarPiezasTexto(
+  piezas: readonly CalendarioPiezaItem[],
+  consulta: string,
+  briefs?: ReadonlyMap<string, string>,
+): CalendarioPiezaItem[] {
+  const aguja = normalizarBusqueda(consulta);
+  if (!aguja) return [...piezas];
+  return piezas.filter((pieza) => {
+    const pajar = normalizarBusqueda(
+      [
+        pieza.titulo,
+        pieza.marcaNombre,
+        pieza.campana,
+        pieza.responsableNombre,
+        CANAL_INFO[pieza.canal].label,
+        ESTADO_PIEZA_LABEL[pieza.estado],
+        briefs?.get(pieza.id),
+      ]
+        .filter(Boolean)
+        .join(" "),
+    );
+    return pajar.includes(aguja);
+  });
+}
+
+/** Suma `days` días de calendario a una fecha ISO `YYYY-MM-DD` (útil para accesos rápidos «Mañana» y «+1 semana»). */
+export function sumarDiasIso(isoDate: string, days: number): string {
+  return parseDate(isoDate).add({ days }).toString();
 }

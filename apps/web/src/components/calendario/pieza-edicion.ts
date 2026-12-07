@@ -1,10 +1,58 @@
-import type { ContentPiece, ContentPieceEvent } from "@hubly/application";
-import type { CreateContentPieceInput, RescheduleContentPieceInput, UpdateContentPieceInput } from "@hubly/contracts";
-import { ESTADO_PIEZA_LABEL, formatCalendarioDateLong, type CalendarioEstadoPieza, type PiezaFormValores, type PiezaHistorialEntrada } from "@hubly/ui";
+import type { Brand, ContentPiece, ContentPieceEvent } from "@hubly/application";
+import { contentChannelSchema, type CreateContentPieceInput, type RescheduleContentPieceInput, type UpdateContentPieceInput } from "@hubly/contracts";
+import {
+  ESTADO_PIEZA_LABEL,
+  formatCalendarioDateLong,
+  type CalendarioEstadoPieza,
+  type CalendarioFiltros,
+  type PiezaFormValores,
+  type PiezaHistorialEntrada,
+} from "@hubly/ui";
 
 /** Valores de una pieza nueva: privada, sin marca y con quien la crea como responsable. */
 export function valoresNuevaPieza(fecha: string, usuarioId: string): PiezaFormValores {
   return { titulo: "", fecha, hora: "", canal: "instagram", marcaId: null, campana: "", responsableId: usuarioId, compartida: false, brief: "" };
+}
+
+/** Prellena una pieza nueva con los filtros activos del calendario sin cambiar el valor privado por defecto (ADR 0007, #228). */
+export function valoresNuevaPiezaDesdeFiltros(
+  fecha: string,
+  usuarioId: string,
+  filtros: CalendarioFiltros,
+  marcas: ReadonlyMap<string, Brand>,
+): PiezaFormValores {
+  const base = valoresNuevaPieza(fecha, usuarioId);
+  const canal = filtros.canal ? contentChannelSchema.safeParse(filtros.canal) : null;
+  const marca = filtros.marca ? marcas.get(filtros.marca) : undefined;
+  const marcaActiva = marca && !marca.archivedAt ? marca.id : null;
+  return {
+    ...base,
+    canal: canal?.success ? canal.data : base.canal,
+    marcaId: marcaActiva,
+    campana: filtros.campana?.trim() ?? "",
+  };
+}
+
+/** Prepara una copia en borrador/idea de una pieza existente, omitiendo marcas archivadas para respetar el trigger D1 (#354). */
+export function valoresDuplicarPieza(
+  piece: ContentPiece,
+  todayDate: string,
+  usuarioId: string,
+  marcas: ReadonlyMap<string, Brand>,
+): PiezaFormValores {
+  const marca = piece.brandId ? marcas.get(piece.brandId) : undefined;
+  const marcaActiva = marca && !marca.archivedAt ? marca.id : null;
+  return {
+    titulo: piece.title,
+    fecha: piece.plannedDate >= todayDate ? piece.plannedDate : todayDate,
+    hora: piece.plannedTime?.slice(0, 5) ?? "",
+    canal: piece.channel,
+    marcaId: marcaActiva,
+    campana: piece.campaign,
+    responsableId: usuarioId,
+    compartida: false,
+    brief: piece.brief,
+  };
 }
 
 export function valoresDesdePieza(piece: ContentPiece): PiezaFormValores {

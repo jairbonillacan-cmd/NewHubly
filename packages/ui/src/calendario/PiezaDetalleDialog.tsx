@@ -1,10 +1,21 @@
 "use client";
 
 import { Button, Input, Label, TextField } from "@heroui/react";
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { Icon } from "../espacio/icons";
-import { CALENDARIO_LOCALE, CANAL_INFO, ESTADO_PIEZA_LABEL, formatCalendarioDateLong, type CalendarioEstadoPieza, type CalendarioPiezaItem } from "./types";
+import { fechaPiezaValida } from "./PiezaFormDialog";
+import {
+  CALENDARIO_LOCALE,
+  CANAL_INFO,
+  ESTADO_BADGE_CLASS,
+  ESTADO_PIEZA_LABEL,
+  MARCA_COLOR_BG,
+  formatCalendarioDateLong,
+  sumarDiasIso,
+  type CalendarioEstadoPieza,
+  type CalendarioPiezaItem,
+} from "./types";
 
 export interface PiezaHistorialEntrada { id: string; texto: string; momento: string }
 
@@ -21,8 +32,14 @@ export interface PiezaDetalleDialogProps {
   puedeEliminar: boolean;
   ocupado: boolean;
   error: string | null;
+  /** Hoy en la zona local, para el acceso rápido «Mañana» en «Mover a». */
+  todayDate?: string | undefined;
+  /** Fecha pasada sin publicar ni medir: muestra aviso semántico en la cabecera. */
+  atrasada?: boolean | undefined;
   onCambiarEstado: (estado: CalendarioEstadoPieza) => void;
   onEditar: () => void;
+  /** Abre «Nueva pieza» precargada con esta pieza (solo cuando la persona puede crear). */
+  onDuplicar?: (() => void) | undefined;
   onEliminar: () => void;
   /** Reprogramar sin arrastrar (WCAG 2.5.7): sin él no se ofrece. */
   onMover?: ((fecha: string) => void) | undefined;
@@ -49,18 +66,19 @@ export function accionEstado(estado: CalendarioEstadoPieza): string {
   return ACCION_ESTADO[estado] ?? `Pasar a ${ESTADO_PIEZA_LABEL[estado].toLowerCase()}`;
 }
 
-function Dato({ etiqueta, valor }: { etiqueta: string; valor: string }) {
+function Dato({ etiqueta, valor }: { etiqueta: string; valor: ReactNode }) {
   return (
     <div className="flex min-w-0 flex-col gap-0.5">
       <dt className="text-xs text-(--text-secondary)">{etiqueta}</dt>
-      <dd className="m-0 truncate text-sm font-semibold">{valor}</dd>
+      <dd className="m-0 text-sm font-semibold break-words">{valor}</dd>
     </div>
   );
 }
 
 /** Detalle de una pieza: datos, avance en el flujo editorial, historial y acciones según los permisos. */
 export function PiezaDetalleDialog({
-  pieza, historial, siguientesEstados, puedeEditar, puedeEliminar, ocupado, error, onCambiarEstado, onEditar, onEliminar, onMover, onCerrar,
+  pieza, historial, siguientesEstados, puedeEditar, puedeEliminar, ocupado, error, todayDate, atrasada = false,
+  onCambiarEstado, onEditar, onDuplicar, onEliminar, onMover, onCerrar,
 }: PiezaDetalleDialogProps) {
   const [confirmando, setConfirmando] = useState(false);
   const piezaId = pieza?.id;
@@ -69,6 +87,11 @@ export function PiezaDetalleDialog({
   useEffect(() => setConfirmando(false), [piezaId]);
   useEffect(() => setDestino(piezaFecha), [piezaId, piezaFecha]);
 
+  const destinoValido = fechaPiezaValida(destino) && destino !== piezaFecha;
+  const manana = todayDate && fechaPiezaValida(todayDate) ? sumarDiasIso(todayDate, 1) : null;
+  const proximaSemana = piezaFecha && fechaPiezaValida(piezaFecha) ? sumarDiasIso(piezaFecha, 7) : null;
+  const hayPie = puedeEditar || puedeEliminar || Boolean(onDuplicar);
+
   return (
     <ModalOverlay isOpen={pieza !== null} onOpenChange={(open) => { if (!open && !ocupado) onCerrar(); }} isDismissable={!ocupado} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-lg">
@@ -76,19 +99,35 @@ export function PiezaDetalleDialog({
           {pieza && (
             <>
               <div className="flex shrink-0 items-start gap-2.5 border-b border-(--glass-line) px-4 py-3">
-                <div className="flex min-w-0 grow flex-col gap-1">
+                <div className="flex min-w-0 grow flex-col gap-1.5">
                   <Heading slot="title" className="m-0 text-base font-semibold break-words">{pieza.titulo}</Heading>
-                  <span className="text-xs text-(--text-secondary)">
-                    {ESTADO_PIEZA_LABEL[pieza.estado]}{pieza.visibilidad === "private" ? " · Solo tú la ves" : ""}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 text-xs text-(--text-secondary)">
+                    <span className={`inline-flex items-center rounded-md px-2 py-0.5 font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+                      {ESTADO_PIEZA_LABEL[pieza.estado]}
+                    </span>
+                    {atrasada && (
+                      <span className="rounded-md bg-(--status-danger-bg) px-2 py-0.5 font-semibold text-(--status-danger-text)">
+                        Atrasada
+                      </span>
+                    )}
+                    {pieza.visibilidad === "private" && <span>Solo tú la ves</span>}
+                  </div>
                 </div>
                 <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" isDisabled={ocupado} onPress={onCerrar}><Icon name="cerrar" /></Button>
               </div>
               <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-4 py-5">
-                <dl className="m-0 grid grid-cols-2 gap-3">
+                <dl className="m-0 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Dato etiqueta="Fecha" valor={`${formatCalendarioDateLong(pieza.fecha)}${pieza.hora ? ` · ${pieza.hora.slice(0, 5)}` : ""}`} />
                   <Dato etiqueta="Canal" valor={CANAL_INFO[pieza.canal].label} />
-                  <Dato etiqueta="Marca" valor={pieza.marcaNombre?.trim() || "Sin marca"} />
+                  <Dato
+                    etiqueta="Marca"
+                    valor={(
+                      <span className="inline-flex items-center gap-1.5">
+                        {pieza.marcaColor && <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />}
+                        <span>{pieza.marcaNombre?.trim() || "Sin marca"}</span>
+                      </span>
+                    )}
+                  />
                   <Dato etiqueta="Responsable" valor={pieza.responsableNombre ?? "Sin responsable"} />
                   {pieza.campana && <Dato etiqueta="Campaña" valor={pieza.campana} />}
                 </dl>
@@ -103,16 +142,32 @@ export function PiezaDetalleDialog({
                   </div>
                 )}
                 {puedeEditar && onMover && (
-                  <form
-                    className="flex items-end gap-2"
-                    onSubmit={(event) => { event.preventDefault(); if (destino && destino !== pieza.fecha) onMover(destino); }}
-                  >
-                    <TextField value={destino} onChange={setDestino} className="grow">
-                      <Label>Mover a</Label>
-                      <Input type="date" className="min-h-11" />
-                    </TextField>
-                    <Button type="submit" variant="outline" className="min-h-11" isDisabled={ocupado || !destino || destino === pieza.fecha}>Mover</Button>
-                  </form>
+                  <div className="flex flex-col gap-2">
+                    <form
+                      className="flex items-end gap-2"
+                      onSubmit={(event) => { event.preventDefault(); if (destinoValido) onMover(destino); }}
+                    >
+                      <TextField value={destino} onChange={setDestino} className="grow">
+                        <Label>Mover a</Label>
+                        <Input type="date" className="min-h-11" />
+                      </TextField>
+                      <Button type="submit" variant="outline" className="min-h-11" isDisabled={ocupado || !destinoValido}>Mover</Button>
+                    </form>
+                    {(manana || proximaSemana) && (
+                      <div className="flex flex-wrap gap-1.5">
+                        {manana && manana !== pieza.fecha && (
+                          <Button size="sm" variant="ghost" className="min-h-9 text-xs" isDisabled={ocupado} onPress={() => onMover(manana)}>
+                            Mañana
+                          </Button>
+                        )}
+                        {proximaSemana && proximaSemana !== pieza.fecha && (
+                          <Button size="sm" variant="ghost" className="min-h-9 text-xs" isDisabled={ocupado} onPress={() => onMover(proximaSemana)}>
+                            +1 semana
+                          </Button>
+                        )}
+                      </div>
+                    )}
+                  </div>
                 )}
                 <section aria-labelledby="pieza-historial" className="flex flex-col gap-2">
                   <h3 id="pieza-historial" className="m-0 text-sm font-semibold">Historial</h3>
@@ -135,7 +190,7 @@ export function PiezaDetalleDialog({
                 </section>
                 {error && <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{error}</p>}
               </div>
-              {(puedeEditar || puedeEliminar) && (
+              {hayPie && (
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-(--glass-line) px-4 py-3">
                   {confirmando ? (
                     <>
@@ -146,6 +201,7 @@ export function PiezaDetalleDialog({
                   ) : (
                     <>
                       {puedeEliminar && <Button variant="danger-soft" className="mr-auto min-h-11" isDisabled={ocupado} onPress={() => setConfirmando(true)}>Eliminar</Button>}
+                      {onDuplicar && <Button variant="outline" className="min-h-11" isDisabled={ocupado} onPress={onDuplicar}>Duplicar</Button>}
                       {puedeEditar && <Button variant="primary" className="min-h-11" isDisabled={ocupado} onPress={onEditar}>Editar</Button>}
                     </>
                   )}

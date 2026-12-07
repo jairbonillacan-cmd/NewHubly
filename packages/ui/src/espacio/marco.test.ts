@@ -82,6 +82,14 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     const cero = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 0 } });
     expect(cero).toContain("Sin piezas esta semana");
   });
+
+  it("muestra los atajos del calendario en Ayuda cuando la herramienta calendario está abierta", () => {
+    const enCalendario = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } });
+    // TopBar usa Popover (contenido lazy en cliente); validamos la configuración en EspacioHoy.tsx y que el render no rompa.
+    expect(enCalendario).toContain('aria-label="Ayuda y atajos"');
+    const source = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
+    expect(source).toContain("calendarHelpShortcuts");
+  });
 });
 
 describe("Carril de herramientas", () => {

@@ -2,8 +2,8 @@
 import { contentPiecePermissions, getNextContentStatuses, type Brand, type ContentPiece, type ContentPieceEvent, type ContentWorkspaceSnapshot } from "@hubly/application";
 import { contentChannelSchema, contentV1StatusSchema } from "@hubly/contracts";
 import {
-  CANAL_INFO, CalendarioAviso, ROLE_LABEL, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, formatCalendarioDateLong, moverAnclaCalendario,
-  tituloPeriodoCalendario, vistaCalendarioPorDefecto,
+  CANAL_INFO, CalendarioAviso, ROLE_LABEL, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, esPiezaAtrasada, filtrarPiezasTexto, formatCalendarioDateLong, moverAnclaCalendario,
+  resumenPeriodoCalendario, tituloPeriodoCalendario, vistaCalendarioPorDefecto,
   type CalendarioAvisoProps, type CalendarioEstadoPieza, type CalendarioExportUrls, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -16,7 +16,7 @@ import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
 import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
 import { createCambiosPieza } from "./cambios-pieza";
-import { crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresNuevaPieza } from "./pieza-edicion";
+import { crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresDuplicarPieza, valoresNuevaPieza, valoresNuevaPiezaDesdeFiltros } from "./pieza-edicion";
 
 export interface CalendarioScreenProps {
   workspaceId: string;
@@ -59,6 +59,35 @@ export function mergeKnownBrands(
   for (const brand of incoming) next.set(brand.id, brand);
   return next;
 }
+/** Atajos de teclado del calendario (sin animar acciones repetitivas): N, H, M/S/L y [/]. Ignora campos editables y menús/modales. */
+export type CalendarioAtajo = "nueva" | "hoy" | "mes" | "semana" | "lista" | "anterior" | "siguiente";
+
+export function resolverAtajoCalendario(
+  event: Pick<KeyboardEvent, "key" | "defaultPrevented" | "repeat" | "isComposing" | "ctrlKey" | "metaKey" | "altKey" | "target">,
+  estado: { puedeCrear: boolean; modalAbierto: boolean },
+): CalendarioAtajo | null {
+  if (estado.modalAbierto || event.defaultPrevented || event.repeat || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) {
+    return null;
+  }
+  const target = event.target as { tagName?: string; isContentEditable?: boolean; closest?: (s: string) => unknown } | null;
+  if (
+    target?.isContentEditable
+    || ["INPUT", "TEXTAREA", "SELECT"].includes((target?.tagName ?? "").toUpperCase())
+    || Boolean(target?.closest?.('[role="dialog"], [role="menu"], [role="listbox"]'))
+  ) {
+    return null;
+  }
+  const key = event.key.toLowerCase();
+  if (key === "n") return estado.puedeCrear ? "nueva" : null;
+  if (key === "h") return "hoy";
+  if (key === "m") return "mes";
+  if (key === "s") return "semana";
+  if (key === "l") return "lista";
+  if (key === "[") return "anterior";
+  if (key === "]") return "siguiente";
+  return null;
+}
+
 /** Actualiza una pieza en el rango visible: la reemplaza o reincorpora si cae dentro, o la retira si salió del periodo. */
 export function upsertPieceInRange(
   pieces: readonly ContentPiece[],
@@ -139,6 +168,8 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const [accionError, setAccionError] = useState<string | null>(null);
   const detalleLatest = useRef(createLatestWins());
   const [aviso, setAviso] = useState<Omit<CalendarioAvisoProps, "onCerrar"> | null>(null);
+  const [busqueda, setBusqueda] = useState("");
+  const [soloAtrasadas, setSoloAtrasadas] = useState(false);
   /** Pieza a la que se refiere el aviso: si cambia por otra vía, su «Deshacer» ya no vale. */
   const avisoPieza = useRef<string | null>(null);
   const cambiosPieza = useRef(createCambiosPieza());
@@ -233,8 +264,48 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const piezaDetalle = detalle?.piece.id === detalleId ? detalle?.piece : snapshot?.pieces.find((piece) => piece.id === detalleId);
   const permisos = piezaDetalle ? contentPiecePermissions(piezaDetalle, actor) : null;
 
-  const abrirCrear = (fecha: string = todayDate) => { setAccionError(null); setFormulario({ modo: "crear", valores: valoresNuevaPieza(fecha, currentUserId) }); };
+  const briefs = useMemo(() => new Map((snapshot?.pieces ?? []).map((piece) => [piece.id, piece.brief])), [snapshot]);
+  const piezasBuscadas = useMemo(() => filtrarPiezasTexto(piezas, busqueda, briefs), [piezas, busqueda, briefs]);
+  const resumen = useMemo(() => resumenPeriodoCalendario(piezasBuscadas, todayDate), [piezasBuscadas, todayDate]);
+  const piezasVisibles = useMemo(
+    () => (soloAtrasadas ? piezasBuscadas.filter((pieza) => esPiezaAtrasada(pieza, todayDate)) : piezasBuscadas),
+    [piezasBuscadas, soloAtrasadas, todayDate],
+  );
+
+  const abrirCrear = useCallback((fecha: string = todayDate) => {
+    setAccionError(null);
+    setFormulario({ modo: "crear", valores: valoresNuevaPiezaDesdeFiltros(fecha, currentUserId, url.filtros, brands) });
+  }, [todayDate, currentUserId, url.filtros, brands]);
   const abrirEditar = (piece: ContentPiece) => { setAccionError(null); setDetalleId(null); setFormulario({ modo: "editar", valores: valoresDesdePieza(piece), piece }); };
+  const abrirDuplicar = (piece: ContentPiece) => {
+    setAccionError(null);
+    setDetalleId(null);
+    setFormulario({ modo: "crear", valores: valoresDuplicarPieza(piece, todayDate, currentUserId, brands) });
+  };
+  const limpiarTodosFiltros = useCallback(() => {
+    setBusqueda("");
+    setSoloAtrasadas(false);
+    navegar({ ...url, filtros: {} });
+  }, [navegar, url]);
+
+  const atajoHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    atajoHandlerRef.current = (event: KeyboardEvent) => {
+      const atajo = resolverAtajoCalendario(event, { puedeCrear, modalAbierto: detalleId !== null || formulario !== null });
+      if (!atajo) return;
+      event.preventDefault();
+      if (atajo === "nueva") abrirCrear(url.fecha ?? todayDate);
+      else if (atajo === "hoy") navegar({ ...url, fecha: null });
+      else if (atajo === "mes" || atajo === "semana" || atajo === "lista") navegar({ ...url, vista: atajo });
+      else if (atajo === "anterior") navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, -1) });
+      else if (atajo === "siguiente") navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, 1) });
+    };
+  }, [puedeCrear, detalleId, formulario, abrirCrear, navegar, url, todayDate, ancla]);
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => atajoHandlerRef.current(event);
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const ejecutar = async (tarea: () => Promise<string | null>) => {
     setOcupado(true);
@@ -376,11 +447,12 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   })), [brands]);
   const personasFormulario = useMemo(() => (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })), [snapshot, nombres]);
 
-  const vacio = snapshot !== null && piezas.length === 0;
-  const hayFiltros = Object.values(url.filtros).some(Boolean);
+  const vacio = snapshot !== null && piezasVisibles.length === 0;
+  const hayFiltrosUrl = Object.values(url.filtros).some(Boolean);
+  const hayFiltros = hayFiltrosUrl || Boolean(busqueda.trim()) || soloAtrasadas;
   const exportar = useMemo(
-    () => buildCalendarioExportUrls(workspaceId, filtro, hayFiltros),
-    [workspaceId, filtro, hayFiltros],
+    () => buildCalendarioExportUrls(workspaceId, filtro, hayFiltrosUrl),
+    [workspaceId, filtro, hayFiltrosUrl],
   );
 
   return (
@@ -394,12 +466,17 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         cargando={indicador}
         exportar={exportar}
         marcasHref="/clientes"
+        busqueda={busqueda}
+        onBusqueda={setBusqueda}
+        resumen={snapshot !== null ? resumen : undefined}
+        soloAtrasadas={soloAtrasadas}
+        onToggleAtrasadas={() => setSoloAtrasadas((prev) => !prev)}
         onVista={(vista: CalendarioVista) => navegar({ ...url, vista })}
         onAnterior={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, -1) })}
         onSiguiente={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, 1) })}
         onHoy={() => navegar({ ...url, fecha: null })}
         onFiltro={(clave, valor) => navegar({ ...url, filtros: { ...url.filtros, [clave]: valor ?? undefined } })}
-        onLimpiarFiltros={() => navegar({ ...url, filtros: {} })}
+        onLimpiarFiltros={limpiarTodosFiltros}
         onNuevaPieza={puedeCrear ? () => abrirCrear(url.fecha ?? todayDate) : undefined}
       />
       {error && (
@@ -420,24 +497,32 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         )
       ) : url.vista === "lista" ? (
         <CalendarioLista
-          piezas={piezas}
+          piezas={piezasVisibles}
           todayDate={todayDate}
           canEdit={puedeCrear}
           selectedPiezaId={detalleId}
           onSelectPieza={abrirDetalle}
           onCreatePieza={(fecha) => abrirCrear(fecha)}
+          onClearFilters={hayFiltros ? limpiarTodosFiltros : undefined}
           emptyTitle={hayFiltros ? "Ninguna pieza coincide con los filtros" : "Sin piezas en estas fechas"}
-          emptyMessage={hayFiltros ? "Prueba con otros filtros o quítalos para ver todo el periodo." : "Las piezas que planees para este periodo aparecerán aquí."}
+          emptyMessage={hayFiltros ? "Prueba con otra búsqueda o quita los filtros para ver todo el periodo." : "Las piezas que planees para este periodo aparecerán aquí."}
         />
       ) : url.vista === "semana" ? (
-        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
+        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezasVisibles} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       ) : (
-        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
+        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezasVisibles} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       )}
       {vacio && url.vista !== "lista" && (
-        <p role="status" className="m-0 text-center text-sm text-(--text-secondary)">
-          {hayFiltros ? "Ninguna pieza coincide con los filtros en este periodo." : "Sin piezas en este periodo."}
-        </p>
+        <div role="status" className="flex flex-wrap items-center justify-center gap-3 text-center text-sm text-(--text-secondary)">
+          <p className="m-0">
+            {hayFiltros ? "Ninguna pieza coincide con los filtros en este periodo." : "Sin piezas en este periodo."}
+          </p>
+          {hayFiltros && (
+            <button type="button" onClick={limpiarTodosFiltros} className="min-h-11 cursor-pointer rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)">
+              Quitar filtros
+            </button>
+          )}
+        </div>
       )}
       <PiezaDetalleDialog
         pieza={piezaDetalle ? { ...toPiezaItem(piezaDetalle, brands, nombres), brief: piezaDetalle.brief } : null}
@@ -447,8 +532,11 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         puedeEliminar={permisos?.canDelete ?? false}
         ocupado={ocupado}
         error={formulario ? null : accionError}
+        todayDate={todayDate}
+        atrasada={piezaDetalle ? esPiezaAtrasada({ fecha: piezaDetalle.plannedDate, estado: piezaDetalle.status }, todayDate) : false}
         onCambiarEstado={cambiarEstado}
         onEditar={() => piezaDetalle && abrirEditar(piezaDetalle)}
+        onDuplicar={puedeCrear && piezaDetalle ? () => abrirDuplicar(piezaDetalle) : undefined}
         onEliminar={eliminar}
         onMover={moverDesdeDetalle}
         onCerrar={cerrarDetalle}
@@ -467,7 +555,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         onGuardar={guardar}
         onCerrar={() => { setFormulario(null); setAccionError(null); }}
       />
-      {aviso && <CalendarioAviso {...aviso} onCerrar={() => { avisoPieza.current = null; setAviso(null); }} />}
+      {aviso && <CalendarioAviso {...aviso} pausado={detalleId !== null || formulario !== null} onCerrar={() => { avisoPieza.current = null; setAviso(null); }} />}
     </section>
   );
 }

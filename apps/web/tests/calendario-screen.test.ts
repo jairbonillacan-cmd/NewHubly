@@ -1,8 +1,17 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/actions/content", () => ({ loadContentSnapshotAction: vi.fn() }));
 
-import { buildCalendarioExportUrls, datosVisibles, memberNames, mergeKnownBrands, toPiezaItem, upsertPieceInRange } from "../src/components/calendario/CalendarioScreen";
+import {
+  buildCalendarioExportUrls,
+  datosVisibles,
+  memberNames,
+  mergeKnownBrands,
+  resolverAtajoCalendario,
+  toPiezaItem,
+  upsertPieceInRange,
+} from "../src/components/calendario/CalendarioScreen";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -86,5 +95,31 @@ describe("Piezas del servicio editorial en el calendario (issue 196)", () => {
     const trasMover = mergeKnownBrands(inicial, [{ ...activa, name: "Café Aurora MX" }]);
     expect(trasMover.get(MARCA)?.name).toBe("Lumen Estudio");
     expect(trasMover.get(activa.id)?.name).toBe("Café Aurora MX");
+  });
+
+  it("resuelve atajos N/H/M/S/L/[/] solo fuera de campos, modales y menús, y respeta permisos de creación", () => {
+    const ev = (key: string, extra: Partial<KeyboardEvent> = {}) => ({
+      key, defaultPrevented: false, repeat: false, isComposing: false, ctrlKey: false, metaKey: false, altKey: false,
+      target: { tagName: "DIV", isContentEditable: false, closest: () => null } as unknown as EventTarget,
+      ...extra,
+    });
+    expect(resolverAtajoCalendario(ev("n"), { puedeCrear: true, modalAbierto: false })).toBe("nueva");
+    expect(resolverAtajoCalendario(ev("n"), { puedeCrear: false, modalAbierto: false })).toBeNull();
+    expect(resolverAtajoCalendario(ev("H"), { puedeCrear: false, modalAbierto: false })).toBe("hoy");
+    expect(resolverAtajoCalendario(ev("m"), { puedeCrear: true, modalAbierto: false })).toBe("mes");
+    expect(resolverAtajoCalendario(ev("s"), { puedeCrear: true, modalAbierto: false })).toBe("semana");
+    expect(resolverAtajoCalendario(ev("l"), { puedeCrear: true, modalAbierto: false })).toBe("lista");
+    expect(resolverAtajoCalendario(ev("["), { puedeCrear: true, modalAbierto: false })).toBe("anterior");
+    expect(resolverAtajoCalendario(ev("]"), { puedeCrear: true, modalAbierto: false })).toBe("siguiente");
+
+    expect(resolverAtajoCalendario(ev("n"), { puedeCrear: true, modalAbierto: true })).toBeNull();
+    expect(resolverAtajoCalendario(ev("n", { ctrlKey: true }), { puedeCrear: true, modalAbierto: false })).toBeNull();
+    expect(resolverAtajoCalendario(ev("h", { target: { tagName: "INPUT" } as unknown as EventTarget }), { puedeCrear: true, modalAbierto: false })).toBeNull();
+    expect(resolverAtajoCalendario(ev("s", { target: { tagName: "DIV", closest: () => ({}) } as unknown as EventTarget }), { puedeCrear: true, modalAbierto: false })).toBeNull();
+  });
+
+  it("pausa el autocierre de CalendarioAviso mientras haya un modal abierto para no perder Deshacer", () => {
+    const source = readFileSync(new URL("../src/components/calendario/CalendarioScreen.tsx", import.meta.url), "utf8");
+    expect(source).toContain("pausado={detalleId !== null || formulario !== null}");
   });
 });

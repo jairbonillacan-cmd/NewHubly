@@ -3,11 +3,11 @@
 import type { DragEvent } from "react";
 import {
   CANAL_INFO,
+  ESTADO_BADGE_CLASS,
   ESTADO_PIEZA_LABEL,
   MARCA_COLOR_BG,
   MARCA_COLOR_TOKEN,
   type CalendarioCanal,
-  type CalendarioEstadoPieza,
   type CalendarioPiezaItem,
 } from "./types";
 
@@ -23,17 +23,6 @@ const CANAL_SVG_PATH: Record<CalendarioCanal, string> = {
   otro: "M12 3l2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4L12 3z",
 };
 
-const ESTADO_BADGE_CLASS: Record<CalendarioEstadoPieza, string> = {
-  idea: "bg-(--surface-raised) text-(--text-secondary)",
-  borrador: "bg-(--surface-raised) text-(--text-secondary)",
-  revision: "bg-(--status-warning-bg) text-(--status-warning-text)",
-  aprobacion_cliente: "bg-(--status-warning-bg) text-(--status-warning-text)",
-  programada: "bg-(--accent-primary-subtle) text-(--accent-primary)",
-  aprobada: "bg-(--accent-primary-subtle) text-(--accent-primary)",
-  publicada: "bg-(--status-success-bg) text-(--status-success-text)",
-  medida: "bg-(--status-success-bg) text-(--status-success-text)",
-};
-
 export interface PiezaChipProps {
   pieza: CalendarioPiezaItem;
   onSelect?: ((piezaId: string) => void) | undefined;
@@ -42,11 +31,13 @@ export interface PiezaChipProps {
   onDragPieceEnd?: (() => void) | undefined;
   compact?: boolean | undefined;
   selected?: boolean | undefined;
+  /** Fecha pasada sin publicar ni medir: muestra aviso semántico sin colores sueltos. */
+  atrasada?: boolean | undefined;
   className?: string | undefined;
 }
 
 /** Ficha compacta de una pieza editorial con tinte de marca (o neutro si no tiene marca), canal, hora opcional y estado. */
-export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart, onDragPieceEnd, compact = false, selected, className }: PiezaChipProps) {
+export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart, onDragPieceEnd, compact = false, selected, atrasada = false, className }: PiezaChipProps) {
   const canal = CANAL_INFO[pieza.canal];
   const estadoLabel = ESTADO_PIEZA_LABEL[pieza.estado];
   const hora = pieza.hora ? pieza.hora.slice(0, 5) : null;
@@ -58,6 +49,7 @@ export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart
     marcaNombre,
     canal.label,
     estadoLabel,
+    atrasada ? "Atrasada" : null,
     hora,
     pieza.campana ? `Campaña ${pieza.campana}` : null,
     pieza.responsableNombre ? `Responsable ${pieza.responsableNombre}` : null,
@@ -67,9 +59,9 @@ export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart
 
   const content = (
     <>
-      {/* Si no cabe todo en una línea, el estado baja a la siguiente: la hora nunca se recorta. */}
+      {/* Si no cabe todo en una línea, el estado baja a la siguiente: ni el canal ni la hora se recortan. */}
       <span className="flex w-full flex-wrap items-center justify-between gap-x-1.5 gap-y-1">
-        <span className="inline-flex max-w-full min-w-0 items-center gap-1 overflow-hidden text-xs font-semibold text-(--text-secondary)">
+        <span className="inline-flex max-w-full min-w-0 items-center gap-1 text-xs font-semibold text-(--text-secondary)">
           <svg
             viewBox="0 0 24 24"
             fill="none"
@@ -82,11 +74,18 @@ export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart
           >
             <path d={CANAL_SVG_PATH[pieza.canal]} />
           </svg>
-          <span className="min-w-0 truncate">{canal.abbr}</span>
+          <span className="shrink-0">{canal.abbr}</span>
           {hora && <span className="shrink-0 font-mono text-(--text-secondary)">· {hora}</span>}
         </span>
-        <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
-          {estadoLabel}
+        <span className="inline-flex flex-wrap items-center gap-1">
+          {atrasada && (
+            <span className="shrink-0 rounded-md bg-(--status-danger-bg) px-1.5 py-0.5 text-xs font-semibold text-(--status-danger-text)">
+              Atrasada
+            </span>
+          )}
+          <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+            {estadoLabel}
+          </span>
         </span>
       </span>
       <span className="w-full truncate text-xs font-semibold text-(--text-primary)">{pieza.titulo}</span>
