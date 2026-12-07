@@ -17,7 +17,7 @@ import {
   toggleTodoUseCase, TURNSTILE_ERROR_MESSAGE, updateNoteUseCase, updateTodoUseCase, verifyTurnstileForAction, type AcceptInvitationResult, type UserWorkspaceSummary, type WorkspaceInvitationRecord,
 } from "../server/composition";
 
-import { composeChatService, isChatEnabled } from "../server/composition/chat";
+import { composeChatService, isChatEnabledInRuntime } from "../server/composition/chat";
 import { composeContentService, isContentEnabledInRuntime } from "../server/composition/content";
 
 export type WorkspaceNote = Awaited<ReturnType<ReturnType<typeof listNotesUseCase>>>[number];
@@ -64,7 +64,7 @@ const autosaveNoteSchema = updateNoteSchema.required({ expectedVersion: true });
 export async function loadWorkspaceDashboardAction(workspaceId?: string): Promise<WorkspaceDashboardData> {
   const ctx = await ensureAuthenticatedWorkspace(workspaceId);
   const activeWorkspace: WorkspaceSummary = { id: ctx.workspaceId, name: ctx.workspaceName, slug: ctx.workspaceSlug ?? ctx.workspaceId, kind: ctx.workspaceKind, role: ctx.role };
-  const chatEnabled = activeWorkspace.kind === "agency" && isChatEnabled(activeWorkspace.id);
+  const chatEnabled = activeWorkspace.kind === "agency" && await isChatEnabledInRuntime(activeWorkspace.id);
   const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat, contentSummary] = await Promise.all([
     listNotesUseCase(ctx)({ limit: DEFAULT_NOTES_PAGE_LIMIT + 1, offset: 0 }),
     listDashboardTodosUseCase(ctx)(),
@@ -74,7 +74,7 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
     getUserPreferencesUseCase(ctx)(),
     loadUserProfile(ctx.userId, ctx.userDisplayName),
     chatEnabled
-      ? composeChatService(activeWorkspace, ctx.tenant).list(activeWorkspace.id)
+      ? composeChatService(activeWorkspace, ctx.tenant, true).list(activeWorkspace.id)
         .then((conversations) => ({ unread: conversations.filter((item) => item.unread).length }), () => ({ unread: null }))
       : Promise.resolve(null),
     isContentEnabledInRuntime(activeWorkspace.id).then(async (enabled) => {

@@ -1,8 +1,9 @@
 import { ChatAccessError } from "@hubly/application";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionExpiredError, getVerifiedServerClaims, getVerifiedServerSession } from "../src/server/composition/auth";
-import { getChatService, isChatEnabled } from "../src/server/composition/chat";
+import { getChatService, isChatEnabled, isChatEnabledInRuntime } from "../src/server/composition/chat";
 import { setD1DatabaseForTests } from "../src/server/composition/d1-runtime";
+import { setCloudflareEnvForTests } from "../src/server/composition";
 import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 vi.mock("server-only", () => ({}));
@@ -102,6 +103,26 @@ describe("Composición autenticada del chat sobre D1 (ADR 0015)", () => {
     // Revertir es quitar la variable.
     vi.stubEnv("HUBLY_CHAT_ROLLOUT", "");
     await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
+  });
+
+  it("lee la bandera del binding del Worker aunque process.env no la tenga (sin depender de nodejs_compat)", async () => {
+    vi.stubEnv("HUBLY_CHAT_PILOT_WORKSPACE_IDS", "");
+    vi.mocked(getVerifiedServerSession).mockResolvedValue(session);
+    try {
+      setCloudflareEnvForTests({ HUBLY_CHAT_PILOT_WORKSPACE_IDS: agency });
+      expect(await isChatEnabledInRuntime(agency)).toBe(true);
+      await expect(getChatService(agency)).resolves.toBeTruthy();
+
+      setCloudflareEnvForTests({ HUBLY_CHAT_ROLLOUT: "general" });
+      expect(await isChatEnabledInRuntime(agency)).toBe(true);
+      await expect(getChatService(personal)).rejects.toBeInstanceOf(ChatAccessError);
+
+      setCloudflareEnvForTests(null);
+      expect(await isChatEnabledInRuntime(agency)).toBe(false);
+      await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
+    } finally {
+      setCloudflareEnvForTests(null);
+    }
   });
 
   it("compone el servicio con el rol que viene de la membresía real en D1", async () => {
