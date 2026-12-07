@@ -105,7 +105,7 @@ describe("Clientes: montaje con acciones", () => {
     actions.updateBrandAction.mockResolvedValueOnce({ ok: true, data: { ...vieja, archivedAt: null } });
     await mount();
 
-    const archivadas = Array.from(container!.querySelectorAll("label")).find((l) => l.textContent?.startsWith("Archivadas"))!;
+    const archivadas = Array.from(container!.querySelectorAll<HTMLElement>('[role="tab"]')).find((t) => t.textContent?.startsWith("Archivadas"))!;
     await act(async () => { archivadas.click(); });
     await act(async () => { container!.querySelector<HTMLButtonElement>('button[aria-label="Restaurar Norte"]')!.click(); });
     await flush();

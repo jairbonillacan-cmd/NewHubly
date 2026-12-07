@@ -12,7 +12,7 @@ import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
 import { BackgroundPicker, CaptureField, Dock, DockMore, DockStatus, type WallpaperImageControls } from "./Dock";
 import { captureChips, createShortcutRegistry, createTodayDock, findNoteByQuery, type DockSuggestion } from "./dockConfig";
 import { Carril, Proximamente, resumenSemana } from "./Carril";
-import { herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
+import { HerramientaIcono, herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
@@ -145,6 +145,12 @@ export function selectorDeFondo(origen: "dock" | "arriba", { escritorio, hayDock
   if (!hayDock) return "arriba";
   if (origen === "arriba") return escritorio ? "arriba" : "mobile";
   return escritorio ? "desktop" : "mobile";
+}
+
+/** Columnas exactas de la barra inferior móvil según elementos visibles, evitando huecos vacíos fuera del Hub. */
+export function mobileNavGridClass(hasChat: boolean, hasDock: boolean): "grid-cols-2" | "grid-cols-3" | "grid-cols-4" | "grid-cols-5" {
+  if (hasDock) return hasChat ? "grid-cols-5" : "grid-cols-4";
+  return hasChat ? "grid-cols-3" : "grid-cols-2";
 }
 
 function useIsDesktop() {
@@ -654,15 +660,37 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
       <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--glass-radius-access-card) p-2 lg:hidden">
         {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
-        <nav aria-label="Navegación del espacio" className={`grid ${chat ? dock ? "grid-cols-5" : "grid-cols-3" : "grid-cols-4"}`}>
-          <Button variant="ghost" className="min-h-11" {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})} onPress={() => {
-            selectHerramienta("hoy");
-            document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}>{herramientaPorId("hoy").nombre}</Button>
-          {chat && <a href={chat.href} aria-current={chat.active ? "page" : undefined}
-            className="flex min-h-11 items-center justify-center rounded-xl text-sm font-semibold hover:bg-(--hover-acento)">Chat</a>}
+        <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
+          <Button
+            variant="ghost"
+            className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+            {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})}
+            onPress={() => {
+              selectHerramienta("hoy");
+              document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          >
+            <HerramientaIcono id="hoy" className="size-4" />
+            <span>{herramientaPorId("hoy").nombre}</span>
+          </Button>
+          {chat && (
+            <a
+              href={chat.href}
+              aria-current={chat.active ? "page" : undefined}
+              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) hover:bg-(--hover-acento) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+            >
+              <Icon name="chat" className="size-4" />
+              <span>Chat</span>
+            </a>
+          )}
           <Dropdown>
-            <Dropdown.Trigger className="min-h-11 px-1 text-xs">Herramientas</Dropdown.Trigger>
+            <Dropdown.Trigger
+              data-activo={!chat?.active && herramienta !== "hoy" ? "true" : undefined}
+              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) data-[activo=true]:border-(--accent-primary) data-[activo=true]:bg-(--accent-primary-subtle) data-[activo=true]:font-semibold data-[activo=true]:text-(--accent-primary)"
+            >
+              <Icon name="paneles" className="size-4" />
+              <span>{!chat?.active && herramienta !== "hoy" ? herramientaPorId(herramienta).nombre : "Herramientas"}</span>
+            </Dropdown.Trigger>
             <Dropdown.Popover placement="top" className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1">
               <Dropdown.Menu aria-label="Herramientas" onAction={(id) => { if (typeof id === "string" && isHerramientaId(id)) selectHerramienta(id); }}>
                 {herramientasMenu.map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.disponible ? tool.nombre : `${tool.nombre} · Pronto`}</Dropdown.Item>)}
@@ -670,8 +698,15 @@ export function EspacioHoy(props: EspacioHoyProps) {
             </Dropdown.Popover>
           </Dropdown>
           {dock && <>
-            <BackgroundPicker imagen={imagenControls} prefs={prefs} onChange={setPrefs} isOpen={pickerOpen === "mobile"}
-              onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)} triggerLabel="Apariencia" triggerClassName="min-h-11 w-full" />
+            <BackgroundPicker
+              imagen={imagenControls}
+              prefs={prefs}
+              onChange={setPrefs}
+              isOpen={pickerOpen === "mobile"}
+              onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)}
+              triggerLabel="Apariencia"
+              triggerClassName="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"
+            />
             <DockMore config={dock} extra={<Button variant="ghost" className="min-h-11" onPress={() => document.getElementById("panel-notas")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Notas</Button>} />
           </>}
         </nav>

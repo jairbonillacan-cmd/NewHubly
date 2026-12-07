@@ -31,9 +31,9 @@ export const PLANES: readonly Plan[] = [
     precio: { mensual: null, anual: null },
     incluye: [
       { texto: "Todo lo de Personal", estado: "disponible" },
-      { texto: "Tu agencia con tu equipo dentro", estado: "pronto" },
-      { texto: "Quién edita y quién solo ve", estado: "pronto" },
-      { texto: "Notas compartidas con la agencia", estado: "pronto" },
+      { texto: "Tu agencia con tu equipo dentro", estado: "disponible" },
+      { texto: "Quién edita y quién solo ve", estado: "disponible" },
+      { texto: "Notas compartidas con la agencia", estado: "disponible" },
     ],
     cta: { href: "/registro", label: "Empieza con Personal" },
   },
@@ -41,7 +41,7 @@ export const PLANES: readonly Plan[] = [
     id: "agencia", nombre: "Agencia", para: "Para agencias con varios clientes.",
     precio: { mensual: null, anual: null },
     incluye: [
-      { texto: "Todo lo de Equipo", estado: "pronto" },
+      { texto: "Todo lo de Equipo", estado: "disponible" },
       { texto: "Cada cliente con su estrategia y su voz", estado: "proximamente" },
       { texto: "Calendario y contenido por cliente", estado: "proximamente" },
       { texto: "El cliente aprueba con un enlace", estado: "proximamente" },

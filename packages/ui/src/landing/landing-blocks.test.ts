@@ -154,7 +154,10 @@ describe("Bloques de la landing de marketing (@hubly/ui, issue 101)", () => {
   it("los precios salen en «Próximamente» y se muestran en pesos en cuanto se pongan (issue 129)", () => {
     expect(PLANES.map((plan) => plan.id)).toEqual(["personal", "equipo", "agencia"]);
     for (const plan of PLANES) expect(formatPrecio(plan, "mensual").monto).toBe("Próximamente");
-    const conPrecio = { ...PLANES[1]!, precio: { mensual: 499, anual: 399 } };
+    // Agencias, roles y notas compartidas ya operan en producción (PRD §2): el plan Equipo refleja disponibilidad real.
+    const equipo = PLANES.find((plan) => plan.id === "equipo")!;
+    expect(equipo.incluye.every((item) => item.estado === "disponible")).toBe(true);
+    const conPrecio = { ...equipo, precio: { mensual: 499, anual: 399 } };
     expect(formatPrecio(conPrecio, "mensual").monto).toMatch(/^\$\s?499 \/mes$/);
     expect(formatPrecio(conPrecio, "anual")).toEqual({ monto: expect.stringMatching(/399 \/mes$/), detalle: "Se paga una vez al año" });
     const html = render(PricingSection);

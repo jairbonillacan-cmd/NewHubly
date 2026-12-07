@@ -2,7 +2,7 @@
 
 import { Button, Chip, Input, Label, Switch, TextField } from "@heroui/react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
-import { Dialog, Heading, Modal, ModalOverlay, Radio, RadioGroup } from "react-aria-components";
+import { Dialog, Heading, Modal, ModalOverlay, Radio, RadioGroup, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Hubi } from "../components/brand/Hubi";
 import { MARCA_COLOR_BG, type CalendarioColorMarca } from "../calendario/types";
 import { Icon } from "../espacio/icons";
@@ -109,25 +109,40 @@ export function ClientesPanel(props: ClientesPanelProps) {
         <SinMarcas puedeGestionar={puedeGestionar} onCrear={() => setFormulario({ modo: "crear" })} />
       ) : (
         <>
-          {archivadas.length > 0 && (
-            <RadioGroup aria-label="Mostrar marcas" orientation="horizontal" value={pestanaVisible} onChange={(v) => setPestana(v as Pestana)} className="flex gap-1 self-start rounded-xl bg-(--glass-hover) p-1">
-              {([["activas", `Activas · ${activas.length}`], ["archivadas", `Archivadas · ${archivadas.length}`]] as const).map(([id, texto]) => (
-                <Radio key={id} value={id} className={({ isSelected, isFocusVisible }) => `hubly-press flex min-h-11 cursor-pointer items-center rounded-lg px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--bento-card-shadow)" : "text-(--text-secondary) hover:text-(--text-primary)"}`}>
-                  {texto}
-                </Radio>
-              ))}
-            </RadioGroup>
-          )}
-          {visibles.length === 0 ? (
-            <div role="status" className="hubly-ui-enter flex grow flex-col items-center justify-center gap-3 py-8 text-center">
-              <Hubi pose="comunidad" tamano={96} decorativo />
-              <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
-                {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
-              </p>
-            </div>
+          {archivadas.length > 0 ? (
+            <Tabs selectedKey={pestanaVisible} onSelectionChange={(key) => setPestana(key as Pestana)} className="flex grow flex-col gap-4">
+              <TabList aria-label="Mostrar marcas" className="flex flex-nowrap gap-1 self-start overflow-x-auto rounded-xl bg-(--glass-hover) p-1">
+                {([["activas", `Activas · ${activas.length}`], ["archivadas", `Archivadas · ${archivadas.length}`]] as const).map(([id, texto]) => (
+                  <Tab
+                    key={id}
+                    id={id}
+                    className={({ isSelected, isFocusVisible }) => `hubly-press flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg border px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary) bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--bento-card-shadow)" : "border-transparent text-(--text-secondary) hover:text-(--text-primary)"}`}
+                  >
+                    {texto}
+                  </Tab>
+                ))}
+              </TabList>
+              <TabPanel id={pestanaVisible} className="flex grow flex-col outline-none">
+                {visibles.length === 0 ? (
+                  <div role="status" className="hubly-ui-enter flex grow flex-col items-center justify-center gap-3 py-8 text-center">
+                    <Hubi pose="comunidad" tamano={96} decorativo />
+                    <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
+                      {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
+                    </p>
+                  </div>
+                ) : (
+                  <ul aria-label={pestanaVisible === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
+                    {visibles.map((marca) => (
+                      <MarcaTarjeta key={marca.id} marca={marca} puedeGestionar={puedeGestionar} puedeCompartir={props.puedeCompartir} calendarioHref={props.calendarioHref(marca.id)}
+                        onEditar={() => setFormulario({ modo: "editar", marca })} onArchivar={() => props.onArchivar(marca.id, !marca.archivada)} />
+                    ))}
+                  </ul>
+                )}
+              </TabPanel>
+            </Tabs>
           ) : (
-            <ul aria-label={pestanaVisible === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
-              {visibles.map((marca) => (
+            <ul aria-label="Marcas activas" className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
+              {activas.map((marca) => (
                 <MarcaTarjeta key={marca.id} marca={marca} puedeGestionar={puedeGestionar} puedeCompartir={props.puedeCompartir} calendarioHref={props.calendarioHref(marca.id)}
                   onEditar={() => setFormulario({ modo: "editar", marca })} onArchivar={() => props.onArchivar(marca.id, !marca.archivada)} />
               ))}

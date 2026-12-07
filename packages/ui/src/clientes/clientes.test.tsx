@@ -14,12 +14,16 @@ const render = (props: Partial<ClientesPanelProps>) => renderToStaticMarkup(crea
 }));
 
 describe("Pantalla de Clientes (marcas del piloto)", () => {
-  it("owner/admin ven las marcas activas con sus acciones y el acceso a archivadas", () => {
+  it("owner/admin ven las marcas activas con sus acciones y pestañas accesibles hacia archivadas", () => {
     const html = render({});
     expect(html).toContain("Nueva marca");
     expect(html).toContain("Café Aurora");
     expect(html).toContain("Lumen");
-    // La pestaña inicial es «Activas»: la archivada no aparece hasta cambiar, pero sí su conteo.
+    // La pestaña inicial es «Activas»: usa role="tablist"/role="tab"/role="tabpanel" y la archivada no aparece hasta cambiar.
+    expect(html).toContain('role="tablist"');
+    expect(html).toContain('role="tab"');
+    expect(html).toContain('role="tabpanel"');
+    expect(html).toContain('aria-selected="true"');
     expect(html).not.toContain(">Norte<");
     expect(html).toContain("Activas · 2");
     expect(html).toContain("Archivadas · 1");
