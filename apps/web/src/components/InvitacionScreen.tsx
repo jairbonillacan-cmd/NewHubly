@@ -62,7 +62,7 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, 
       token,
       ...(turnstileToken ? { turnstileToken } : {}),
     }).catch(() => null);
-    if (res?.ok) { navigate("/hub"); return; }
+    if (res?.ok) { navigate("/hub?bienvenida=invitacion"); return; }
     if (turnstileSiteKey) {
       setTurnstileToken("");
       setTurnstileResetKey((prev) => prev + 1);

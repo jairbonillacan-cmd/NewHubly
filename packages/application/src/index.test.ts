@@ -157,19 +157,43 @@ describe('Application: Use cases', () => {
   });
 });
 
-describe('Preferencias por persona (#83)', () => {
-  it('devuelve los valores por defecto sin registro y guarda cambios parciales sobre lo existente', async () => {
-    const { getUserPreferences, saveUserPreferences } = await import('./index.js');
+describe('Preferencias por persona (#83 y #387)', () => {
+  it('devuelve los valores por defecto sin registro, guarda cambios parciales y marca onboardingCompletedAt de forma monotónica', async () => {
+    const { completeUserOnboarding, getUserPreferences, saveUserPreferences } = await import('./index.js');
     const store = new Map<string, unknown>();
     const repo = {
       get: async (userId: string) => (store.get(userId) as never) ?? null,
       upsert: async (userId: string, prefs: never) => { store.set(userId, prefs); return prefs; },
     };
-    expect(await getUserPreferences(repo, { userId: 'u-1' })).toEqual({ wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light' });
+    const clk1 = { now: () => new Date('2026-12-07T18:00:00.000Z'), todayString: () => '2026-12-07' };
+    const clk2 = { now: () => new Date('2026-12-08T10:00:00.000Z'), todayString: () => '2026-12-08' };
+    expect(await getUserPreferences(repo, { userId: 'u-1' })).toEqual({
+      wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light', onboardingCompletedAt: null,
+    });
     await saveUserPreferences(repo, { wallpaper: 'tinta', panelOpacity: 64 }, { userId: 'u-1' });
-    const saved = await saveUserPreferences(repo, { theme: 'dark' }, { userId: 'u-1' });
-    expect(saved).toMatchObject({ wallpaper: 'tinta', panelOpacity: 64, theme: 'dark', layoutMode: 'free' });
-    expect(await getUserPreferences(repo, { userId: 'u-2' })).toMatchObject({ wallpaper: 'contornos' });
+    const done1 = await completeUserOnboarding(repo, clk1, { userId: 'u-1' });
+    expect(done1.onboardingCompletedAt).toBe('2026-12-07T18:00:00.000Z');
+    // Llamada repetida es idempotente y no sobreescribe la primera marca temporal.
+    expect((await completeUserOnboarding(repo, clk2, { userId: 'u-1' })).onboardingCompletedAt).toBe('2026-12-07T18:00:00.000Z');
+    // Un cambio posterior de tema conserva onboardingCompletedAt y tampoco acepta falsificarlo en el patch.
+    const saved = await saveUserPreferences(repo, { theme: 'dark', onboardingCompletedAt: null } as never, { userId: 'u-1' });
+    expect(saved).toMatchObject({ wallpaper: 'tinta', panelOpacity: 64, theme: 'dark', layoutMode: 'free', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
+    // Si el repositorio implementa markOnboardingCompleted atómico, completeUserOnboarding lo usa directamente sin read-modify-write.
+    let atomicCalled = 0;
+    const atomicRepo = {
+      ...repo,
+      markOnboardingCompleted: async (userId: string, at: string) => {
+        atomicCalled += 1;
+        const cur = (store.get(userId) as Record<string, unknown> | undefined) ?? {
+          wallpaper: 'tinta', panelOpacity: 64, layoutMode: 'free', visiblePanels: ['today'], theme: 'dark',
+        };
+        return { ...cur, onboardingCompletedAt: (cur.onboardingCompletedAt as string | null) ?? at } as never;
+      },
+    };
+    const atomicRes = await completeUserOnboarding(atomicRepo, clk2, { userId: 'u-1' });
+    expect(atomicCalled).toBe(1);
+    expect(atomicRes).toMatchObject({ theme: 'dark', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
+    expect(await getUserPreferences(repo, { userId: 'u-2' })).toMatchObject({ wallpaper: 'contornos', onboardingCompletedAt: null });
     await expect(saveUserPreferences(repo, { panelOpacity: 20 }, { userId: 'u-1' })).rejects.toThrow();
   });
 

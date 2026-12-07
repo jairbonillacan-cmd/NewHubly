@@ -136,15 +136,32 @@ export const preferencePanelSchema = z.enum(['today', 'open_note', 'pinned_notes
 export const presenceStatusSchema = z.enum(['online', 'away', 'dnd'] as const, { message: 'Estado inválido' });
 export type PresenceStatus = z.infer<typeof presenceStatusSchema>;
 export const themePreferenceSchema = z.enum(['light', 'dark', 'system'] as const, { message: 'Tema inválido' });
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+export const onboardingCompletedAtSchema = z
+  .string()
+  .regex(ISO_UTC_RE, 'Fecha de onboarding inválida')
+  .refine((v) => {
+    const parsed = new Date(v);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(v.slice(0, 19));
+  }, 'Fecha de onboarding inválida')
+  .nullable();
 export const userPreferencesSchema = z.object({
   wallpaper: wallpaperSchema,
   panelOpacity: z.number().int('La opacidad debe ser un número entero').min(60, 'La opacidad mínima es 60').max(98, 'La opacidad máxima es 98'),
   layoutMode: layoutModeSchema,
   visiblePanels: z.array(preferencePanelSchema).max(3).refine((panels) => new Set(panels).size === panels.length, 'Paneles repetidos'),
   theme: themePreferenceSchema,
+  onboardingCompletedAt: onboardingCompletedAtSchema.optional(),
 });
-export const updateUserPreferencesSchema = userPreferencesSchema.partial().refine((patch) => Object.keys(patch).length > 0, 'No hay preferencias que guardar');
-export const DEFAULT_USER_PREFERENCES: UserPreferences = { wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light' };
+// Solo preferencias visuales son editables libremente; `onboardingCompletedAt` es monotónico vía reloj del servidor (Issue #387).
+export const updateUserPreferencesSchema = userPreferencesSchema
+  .omit({ onboardingCompletedAt: true })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'No hay preferencias que guardar');
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light',
+  onboardingCompletedAt: null,
+};
 
 export type CreateNoteInput = z.input<typeof createNoteSchema>; export type UpdateNoteInput = z.input<typeof updateNoteSchema>;
 export type CreateTodoInput = z.input<typeof createTodoSchema>; export type UpdateTodoInput = z.input<typeof updateTodoSchema>;

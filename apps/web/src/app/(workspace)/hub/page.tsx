@@ -1,4 +1,4 @@
-import { type HerramientaId } from "@hubly/ui";
+import { type BienvenidaVariante, type HerramientaId } from "@hubly/ui";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { loadWorkspaceDashboardAction } from "../../../actions";
 import { WorkspaceScreen } from "../../../components/WorkspaceScreen";
@@ -6,13 +6,25 @@ import { WorkspaceScreen } from "../../../components/WorkspaceScreen";
 export const dynamic = "force-dynamic";
 
 // El espacio activo sale de la cookie httpOnly «hubly_ws», no de la URL (#212): las rutas quedan limpias.
-export async function HoyPage({ todayDate, showWelcome = false, herramienta, chatMode = false, initiallyUnread = false }: {
-  todayDate?: string; showWelcome?: boolean; herramienta?: HerramientaId; chatMode?: boolean; initiallyUnread?: boolean;
+export async function HoyPage({ todayDate, showWelcome = false, welcomeVariant, herramienta, chatMode = false, initiallyUnread = false }: {
+  todayDate?: string; showWelcome?: boolean; welcomeVariant?: BienvenidaVariante | undefined; herramienta?: HerramientaId; chatMode?: boolean; initiallyUnread?: boolean;
 } = {}) {
   try {
     const data = await loadWorkspaceDashboardAction();
     // El espacio sale de la cookie: al volver atrás o recargar /chat tras cambiar a un espacio sin chat, se va a Hoy en vez de dar 404.
     if (chatMode && !data.chat) redirect("/hub");
+    // Persistencia en user_preferences (#387):
+    // - ?bienvenida=invitacion solo se abre en espacios de agencia (incluso para cuentas ya registradas que aceptan una nueva invitación).
+    // - ?bienvenida=1 se abre únicamente mientras `onboardingCompletedAt` siga vacío (recargar nunca lo reabre).
+    const isInviteWelcome = welcomeVariant === "invitacion";
+    const shouldShowWelcome = isInviteWelcome
+      ? showWelcome && data.activeWorkspace.kind === "agency"
+      : showWelcome && !data.preferences.onboardingCompletedAt;
+    const effectiveVariant: BienvenidaVariante = isInviteWelcome
+      ? "invitacion"
+      : data.activeWorkspace.kind === "agency" && data.activeWorkspace.role !== "owner"
+        ? "invitacion"
+        : "nuevo";
     return (
       <WorkspaceScreen
         initialChat={data.chat ?? null}
@@ -25,7 +37,7 @@ export async function HoyPage({ todayDate, showWelcome = false, herramienta, cha
         initialStatus="ready" todayDate={todayDate ?? data.todayDate} initialTimezone={data.timezone}
         initialNotes={data.notes} initialHasMoreNotes={data.hasMoreNotes} initialTodos={data.todos} currentUserId={data.currentUserId}
         initialActiveWorkspace={data.activeWorkspace} initialWorkspaces={data.workspaces}
-        initialMembers={data.members} initialPendingInvitations={data.pendingInvitations} initialPreferences={data.preferences} initialWallpaperImageUrl={data.wallpaperImageUrl} showWelcome={showWelcome} currentUserEmail={data.currentUserEmail} currentUserName={data.currentUserName} initialAvatarUrl={data.avatarUrl} initialPresence={data.presence} {...(herramienta ? { initialHerramienta: herramienta } : {})}
+        initialMembers={data.members} initialPendingInvitations={data.pendingInvitations} initialPreferences={data.preferences} initialWallpaperImageUrl={data.wallpaperImageUrl} showWelcome={shouldShowWelcome} welcomeVariant={effectiveVariant} currentUserEmail={data.currentUserEmail} currentUserName={data.currentUserName} initialAvatarUrl={data.avatarUrl} initialPresence={data.presence} {...(herramienta ? { initialHerramienta: herramienta } : {})}
       />
     );
   } catch (err) {
@@ -41,5 +53,9 @@ export async function HoyPage({ todayDate, showWelcome = false, herramienta, cha
 
 export default async function WorkspaceTodayPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const params = await searchParams;
-  return HoyPage({ showWelcome: params.bienvenida === "1" });
+  const bienvenida = params.bienvenida;
+  if (bienvenida === "invitacion") {
+    return HoyPage({ showWelcome: true, welcomeVariant: "invitacion" });
+  }
+  return HoyPage({ showWelcome: bienvenida === "1" });
 }

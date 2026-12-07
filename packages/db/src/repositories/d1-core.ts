@@ -893,6 +893,9 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
   }
 }
 
+const normalizeOnboardingAt = (value: string | null | undefined): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+
 export class D1UserPreferencesRepository implements UserPreferencesRepository {
   constructor(private readonly tenant: TenantDb) {}
 
@@ -904,6 +907,7 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
       return {
         wallpaper: row.wallpaper, panelOpacity: row.panelOpacity, layoutMode: row.layoutMode,
         visiblePanels: JSON.parse(row.visiblePanels), theme: row.theme,
+        onboardingCompletedAt: normalizeOnboardingAt(row.onboardingCompletedAt),
       } as StoredPreferences;
     });
   }
@@ -912,14 +916,64 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
       if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
       const panels = JSON.stringify(prefs.visiblePanels), ts = nowIso();
+      const onboardingAt = normalizeOnboardingAt(prefs.onboardingCompletedAt);
       await db.insert(userPreferences).values({
         userId: session.userId, wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity,
-        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts,
+        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme,
+        onboardingCompletedAt: onboardingAt, updatedAt: ts,
       }).onConflictDoUpdate({
         target: userPreferences.userId,
-        set: { wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts },
+        set: {
+          wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode,
+          visiblePanels: panels, theme: prefs.theme,
+          // Monotónico: una vez completado el onboarding, nunca vuelve a null por escrituras concurrentes.
+          onboardingCompletedAt: sql`COALESCE(NULLIF(trim(${userPreferences.onboardingCompletedAt}), ''), ${onboardingAt})`,
+          updatedAt: ts,
+        },
       });
-      return prefs;
+      const [saved] = await db.select({ onboardingCompletedAt: userPreferences.onboardingCompletedAt })
+        .from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
+      return { ...prefs, onboardingCompletedAt: normalizeOnboardingAt(saved?.onboardingCompletedAt) ?? onboardingAt };
+    });
+  }
+
+  /** Actualización atómica exclusiva de `onboarding_completed_at` sin sobrescribir preferencias visuales concurrentes (P1-2, #387). */
+  async markOnboardingCompleted(userId: string, completedAt: string): Promise<StoredPreferences> {
+    const cleanAt = normalizeOnboardingAt(completedAt);
+    if (!cleanAt) throw new Error("Fecha de onboarding inválida");
+    return getTenantExecutor(this.tenant).forUser(async (db, session) => {
+      if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
+      const ts = nowIso();
+      const defaultPanels = JSON.stringify(["today", "open_note", "pinned_notes"]);
+      await db.insert(userPreferences).values({
+        userId: session.userId,
+        wallpaper: "contornos",
+        panelOpacity: 80,
+        layoutMode: "free",
+        visiblePanels: defaultPanels,
+        theme: "light",
+        onboardingCompletedAt: cleanAt,
+        updatedAt: ts,
+      }).onConflictDoUpdate({
+        target: userPreferences.userId,
+        set: {
+          onboardingCompletedAt: sql`COALESCE(NULLIF(trim(${userPreferences.onboardingCompletedAt}), ''), ${cleanAt})`,
+          updatedAt: ts,
+        },
+      });
+      const [row] = await db.select().from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
+      if (!row) {
+        return {
+          wallpaper: "contornos", panelOpacity: 80, layoutMode: "free",
+          visiblePanels: ["today", "open_note", "pinned_notes"], theme: "light",
+          onboardingCompletedAt: cleanAt,
+        };
+      }
+      return {
+        wallpaper: row.wallpaper, panelOpacity: row.panelOpacity, layoutMode: row.layoutMode,
+        visiblePanels: JSON.parse(row.visiblePanels), theme: row.theme,
+        onboardingCompletedAt: normalizeOnboardingAt(row.onboardingCompletedAt) ?? cleanAt,
+      } as StoredPreferences;
     });
   }
 }
