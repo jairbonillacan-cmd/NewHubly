@@ -91,7 +91,7 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     );
     expect(semanaHtml).toContain('aria-label="Calendario semanal"');
     expect(semanaHtml).toContain("Sin entregas");
-    expect(semanaHtml).toContain('aria-label="Crear pieza el 2026-11-06"');
+    expect(semanaHtml).toContain('aria-label="Crear pieza el viernes, 6 de noviembre"');
 
     const listaHtml = renderToStaticMarkup(
       createElement(CalendarioLista, { todayDate: TODAY, piezas: PIEZAS.slice(0, 2), onCreatePieza: vi.fn() }),
@@ -99,7 +99,16 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     expect(listaHtml).toContain('aria-label="Agenda editorial"');
     expect(listaHtml).toContain("2 piezas");
     expect(listaHtml).toContain(">Hoy<");
-    expect(listaHtml).toContain('aria-label="Crear pieza el 2026-11-06"');
+    expect(listaHtml).toContain('aria-label="Crear pieza el viernes, 6 de noviembre"');
+
+    // Regresión: ninguna etiqueta accesible de las tres vistas lee una fecha ISO («2026-11-06») en voz alta.
+    const mesHtml = renderToStaticMarkup(
+      createElement(CalendarioMes, { anchorDate: TODAY, todayDate: TODAY, piezas: PIEZAS, onCreateOnDate: vi.fn() }),
+    );
+    for (const html of [semanaHtml, listaHtml, mesHtml]) {
+      expect(html).not.toMatch(/aria-label="[^"]*\d{4}-\d{2}-\d{2}[^"]*"/);
+    }
+    expect(mesHtml).toContain('aria-label="Crear pieza el lunes, 2 de noviembre"');
 
     const vaciaHtml = renderToStaticMarkup(
       createElement(CalendarioLista, { todayDate: TODAY, piezas: [], onCreatePieza: vi.fn(), onClearFilters: vi.fn() }),

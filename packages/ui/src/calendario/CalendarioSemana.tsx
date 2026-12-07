@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PiezaChip } from "./PiezaChip";
-import { buildWeekDays, esPiezaAtrasada, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
+import { buildWeekDays, esPiezaAtrasada, etiquetaCrearPieza, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
 
 export interface CalendarioSemanaProps {
   anchorDate: string;
@@ -87,7 +87,7 @@ export function CalendarioSemana({
               {canEdit && onCreateOnDate && (
                 <button
                   type="button"
-                  aria-label={`Crear pieza el ${day.date}`}
+                  aria-label={etiquetaCrearPieza(day.date)}
                   onClick={() => onCreateOnDate(day.date)}
                   className="inline-flex min-h-6 min-w-6 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer items-center justify-center rounded-md text-xs font-bold text-(--text-secondary) hover:bg-(--surface-interactive) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                 >
