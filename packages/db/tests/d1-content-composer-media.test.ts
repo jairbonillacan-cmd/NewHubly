@@ -641,4 +641,117 @@ describe("ADR 0017 D1: compositor /contenido, biblioteca de medios privada, NV-1
         .run(),
     ).rejects.toThrow(/todo_brand_link_invalid/);
   });
+
+  it("cierra regresiones de revisión PR #382: usageCount tras privatizar, pieceIds vacíos en TenantDb, tope 500, commit caducado/MIME/degradado y bloqueo private->workspace", async () => {
+    const ws = await createSeededAgency("Agencia Regresiones 382");
+    const ownerContent = contentSvcOf(U_OWNER, ws, "owner");
+    const ownerMedia = mediaSvcOf(U_OWNER, ws, "owner");
+
+    // 1. P1: `updateAsset` al privatizar activo `workspace` ligado a pieza `workspace` en borrador devuelve `usageCount === 0`
+    //    (y `1` cuando además está ligado a una pieza `private` propia).
+    const asset1 = await uploadMediaAsset(U_OWNER, ws, "owner", { visibility: "workspace", byteSize: 1024 });
+    const wsDraft = await ownerContent.createPiece({ title: "Borrador agencia", plannedDate: "2026-12-18", visibility: "workspace" });
+    await ownerMedia.attachToPiece({ pieceId: wsDraft.id, assetId: asset1.id });
+    const priv1 = await ownerMedia.updateAsset({ assetId: asset1.id, visibility: "private" });
+    expect(priv1.usageCount).toBe(0);
+
+    const asset2 = await uploadMediaAsset(U_OWNER, ws, "owner", { visibility: "workspace", byteSize: 1024 });
+    const ownPrivDraft = await ownerContent.createPiece({ title: "Borrador propio", plannedDate: "2026-12-18", visibility: "private" });
+    await ownerMedia.attachToPiece({ pieceId: wsDraft.id, assetId: asset2.id });
+    await ownerMedia.attachToPiece({ pieceId: ownPrivDraft.id, assetId: asset2.id });
+    const priv2 = await ownerMedia.updateAsset({ assetId: asset2.id, visibility: "private" });
+    expect(priv2.usageCount).toBe(1);
+
+    // 2. P2: `listMediaForPieces` y `listCommentsForPieces` con array vacío validan pertenencia al workspace en TenantDb.
+    await expect(mediaRepoOf(U_OUTSIDER).listMediaForPieces(ws, [])).rejects.toThrow(TenantAccessError);
+    await expect(contentRepoOf(U_OUTSIDER).listCommentsForPieces(ws, [])).rejects.toThrow(TenantAccessError);
+    expect(await mediaRepoOf(U_OWNER).listMediaForPieces(ws, [])).toEqual({});
+    expect(await contentRepoOf(U_OWNER).listCommentsForPieces(ws, [])).toEqual({});
+
+    // 3. P2: bloqueo de DELETE sobre activo `private` ligado a pieza `private` propia protegida,
+    //    y bloqueo al compartir (`private -> workspace`) una pieza `aprobada` que dependía de un medio `private`.
+    await ownerContent.transitionPieceStatus({ pieceId: ownPrivDraft.id, status: "borrador" });
+    await ownerContent.transitionPieceStatus({ pieceId: ownPrivDraft.id, status: "revision" });
+    await ownerContent.transitionPieceStatus({ pieceId: ownPrivDraft.id, status: "aprobada" });
+    await expect(ownerMedia.deleteAsset({ assetId: asset2.id })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(ownerContent.updatePiece({ pieceId: ownPrivDraft.id, visibility: "workspace" })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(ownerContent.updatePiece({ pieceId: ownPrivDraft.id, visibility: "workspace", body: "" })).rejects.toMatchObject({ code: "CONFLICT" });
+
+    // 4. P2: `commitAsset` rechaza reserva caducada (NOT_FOUND), MIME distinto (VALIDATION) y degradación concurrente a viewer (FORBIDDEN).
+    const rExpired = await ownerMedia.reserveUpload({ brandId: null, visibility: "workspace", fileName: "exp.png", mimeType: "image/png", byteSize: 2048 });
+    await testEnv.DB.prepare("UPDATE brand_media_reservations SET expires_at = '2020-01-01T00:00:00.000Z', created_at = '2019-12-31T23:45:00.000Z' WHERE id = ?").bind(rExpired.id).run();
+    await expect(
+      ownerMedia.commitUpload({ reservationId: rExpired.id, fileName: "exp.png", mimeType: "image/png", byteSize: 2048, width: 100, height: 100, tags: [] }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+
+    const rMime = await ownerMedia.reserveUpload({ brandId: null, visibility: "workspace", fileName: "m.png", mimeType: "image/png", byteSize: 2048 });
+    await expect(
+      ownerMedia.commitUpload({ reservationId: rMime.id, fileName: "m.mp4", mimeType: "video/mp4", byteSize: 2048, width: null, height: null, tags: [] }),
+    ).rejects.toMatchObject({ code: "VALIDATION" });
+
+    const rDemote = await mediaSvcOf(U_EDITOR, ws, "editor").reserveUpload({ brandId: null, visibility: "workspace", fileName: "d.png", mimeType: "image/png", byteSize: 2048 });
+    await new D1WorkspaceRepository(tenantOf(U_OWNER)).updateMemberRole(ws, U_EDITOR, "viewer");
+    // Incluso llamando directamente al repositorio con el rol previo en caché del servicio, SQL vivo rechaza con FORBIDDEN.
+    await expect(
+      mediaSvcOf(U_EDITOR, ws, "editor").commitUpload({ reservationId: rDemote.id, fileName: "d.png", mimeType: "image/png", byteSize: 2048, width: 100, height: 100, tags: [] }),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+
+    // 5. P2: tope de 500 activos (incluyendo activos archivados y reservas activas).
+    const countWs = await createSeededAgency("Agencia Tope 500");
+    const tsNow = new Date().toISOString();
+    // Insertamos 499 activos (100 archivados + 399 activos) en lotes de 100.
+    for (let batchStart = 0; batchStart < 499; batchStart += 100) {
+      const chunkLen = Math.min(100, 499 - batchStart);
+      await testEnv.DB.batch(
+        Array.from({ length: chunkLen }, (_, offset) => {
+          const idx = batchStart + offset;
+          const id = crypto.randomUUID();
+          return testEnv.DB
+            .prepare(
+              "INSERT INTO brand_media_assets (id, workspace_id, created_by, visibility, object_path, file_name, mime_type, byte_size, archived_at, created_at, updated_at) VALUES (?, ?, ?, 'workspace', ?, ?, 'image/png', 100, ?, ?, ?)",
+            )
+            .bind(id, countWs, U_OWNER, `media/${countWs}/${id}`, `f-${idx}.png`, idx < 100 ? tsNow : null, tsNow, tsNow);
+        }),
+      );
+    }
+    // La reserva #500 entra; la #501 debe fallar con CONFLICT (brand_media_quota_exceeded).
+    const r500 = await mediaSvcOf(U_OWNER, countWs, "owner").reserveUpload({
+      brandId: null,
+      visibility: "workspace",
+      fileName: "500.png",
+      mimeType: "image/png",
+      byteSize: 100,
+    });
+    await expect(
+      mediaSvcOf(U_OWNER, countWs, "owner").reserveUpload({
+        brandId: null,
+        visibility: "workspace",
+        fileName: "501.png",
+        mimeType: "image/png",
+        byteSize: 100,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    // Confirmar la reserva #500 excluyéndose a sí misma sí pasa, y al llegar a 500 activos ya no cabe ninguna reserva más.
+    await expect(
+      mediaSvcOf(U_OWNER, countWs, "owner").commitUpload({
+        reservationId: r500.id,
+        fileName: "500.png",
+        mimeType: "image/png",
+        byteSize: 100,
+        width: 10,
+        height: 10,
+        tags: [],
+      }),
+    ).resolves.toMatchObject({ id: r500.id });
+    expect((await mediaSvcOf(U_OWNER, countWs, "owner").getWorkspaceUsage()).assetCount).toBe(500);
+    await expect(
+      mediaSvcOf(U_OWNER, countWs, "owner").reserveUpload({
+        brandId: null,
+        visibility: "workspace",
+        fileName: "502.png",
+        mimeType: "image/png",
+        byteSize: 100,
+      }),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+  });
 });

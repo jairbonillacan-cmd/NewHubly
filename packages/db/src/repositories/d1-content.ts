@@ -1016,9 +1016,9 @@ export class D1ContentRepository implements ContentRepository {
   }
 
   async listCommentsForPieces(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ContentPieceComment[]>> {
-    const uniqueIds = [...new Set(pieceIds)];
-    if (uniqueIds.length === 0) return {};
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const uniqueIds = [...new Set(pieceIds)];
+      if (uniqueIds.length === 0) return {};
       const stmts: D1PreparedStatement[] = [];
       for (let i = 0; i < uniqueIds.length; i += COMMENT_CHUNK_SIZE) {
         const chunk = uniqueIds.slice(i, i + COMMENT_CHUNK_SIZE);

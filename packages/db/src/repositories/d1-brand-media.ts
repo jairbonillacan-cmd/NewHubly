@@ -606,17 +606,27 @@ export class D1BrandMediaRepository implements BrandMediaRepository {
         whereBinds.push(input.visibility, scope.userId);
       }
 
-      const res = await binding
-        .prepare(
-          `UPDATE brand_media_assets
-           SET ${setClauses.join(", ")}
-           WHERE ${whereClauses.join(" AND ")}
-           RETURNING ${ASSET_SELECT_COLS("brand_media_assets")}, ${VISIBLE_USED_COUNT_SQL("brand_media_assets")} AS usageCount`,
-        )
-        .bind(...setBinds, ...whereBinds, scope.userId)
-        .all<RawAssetRow>();
-      const row = res.results[0];
-      if (!row) {
+      // `UPDATE ... RETURNING` corre antes de los triggers `AFTER UPDATE` en SQLite; leemos el activo y `usageCount`
+      // en la segunda sentencia del mismo `binding.batch()` para reflejar desvinculaciones al privatizar (revisión PR #382).
+      const [updRes, selectRes] = await binding.batch([
+        binding
+          .prepare(
+            `UPDATE brand_media_assets
+             SET ${setClauses.join(", ")}
+             WHERE ${whereClauses.join(" AND ")}
+             RETURNING id`,
+          )
+          .bind(...setBinds, ...whereBinds),
+        binding
+          .prepare(
+            `SELECT ${ASSET_SELECT_COLS("a")}, ${VISIBLE_USED_COUNT_SQL("a")} AS usageCount
+             FROM brand_media_assets a
+             WHERE a.workspace_id = ? AND a.id = ? AND (a.visibility = 'workspace' OR a.created_by = ?)
+             LIMIT 1`,
+          )
+          .bind(scope.userId, scope.workspaceId, input.assetId, scope.userId),
+      ]);
+      if (!updRes?.results?.length) {
         const liveRole = await binding
           .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")
           .bind(scope.workspaceId, scope.userId)
@@ -626,7 +636,8 @@ export class D1BrandMediaRepository implements BrandMediaRepository {
         }
         return null;
       }
-      return mapAsset(row);
+      const row = (selectRes?.results?.[0] ?? null) as RawAssetRow | null;
+      return row ? mapAsset(row) : null;
     });
   }
 
@@ -716,9 +727,9 @@ export class D1BrandMediaRepository implements BrandMediaRepository {
   }
 
   async listMediaForPieces(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ContentPieceMediaLink[]>> {
-    const uniqueIds = [...new Set(pieceIds)];
-    if (uniqueIds.length === 0) return {};
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      const uniqueIds = [...new Set(pieceIds)];
+      if (uniqueIds.length === 0) return {};
       const stmts: D1PreparedStatement[] = [];
       for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
         const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
