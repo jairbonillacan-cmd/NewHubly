@@ -23,6 +23,35 @@ export interface StorageObjectBody extends StorageObjectHead {
   bytes: Uint8Array;
 }
 
+export interface StorageByteRange {
+  offset: number;
+  length?: number | undefined;
+}
+
+/** Interfaz estructural compatible con Web `ReadableStream<Uint8Array>` sin acoplar `@hubly/application` al DOM ni a Node. */
+export interface StorageReadableStreamReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array | undefined }>;
+  releaseLock(): void;
+  cancel(reason?: unknown): Promise<void>;
+}
+
+export interface StorageReadableStream {
+  readonly locked: boolean;
+  cancel(reason?: unknown): Promise<void>;
+  getReader(options?: never): StorageReadableStreamReader;
+}
+
+export interface StorageObjectStream extends StorageObjectHead {
+  body: StorageReadableStream;
+  /** Rango efectivamente entregado cuando se solicitó `range`. */
+  range?: { offset: number; length: number } | undefined;
+}
+
+export type ParsedHttpByteRange =
+  | { kind: "none" }
+  | { kind: "valid"; start: number; end: number; offset: number; length: number }
+  | { kind: "unsatisfiable" };
+
 export interface StoragePutOptions {
   contentType: string;
   cacheControl?: string;
@@ -57,6 +86,7 @@ export interface PresignedUrlResult {
 export interface StoragePort {
   put(key: string, body: Uint8Array, options: StoragePutOptions): Promise<StorageObjectHead>;
   get(key: string): Promise<StorageObjectBody | null>;
+  getStream(key: string, range?: StorageByteRange): Promise<StorageObjectStream | null>;
   head(key: string): Promise<StorageObjectHead | null>;
   delete(key: string): Promise<void>;
   deleteMany(keys: readonly string[]): Promise<{ deleted: string[]; failed: string[] }>;
@@ -177,6 +207,56 @@ export function userAvatarKey(userId: string): string {
 
 export function userWallpaperKey(userId: string): string {
   return `wallpapers/${assertUuid(userId, "userId")}/fondo`;
+}
+
+/** Prefijo de cuarentena para biblioteca de medios por marca, cubierto por la Object Lifecycle Rule de 24 h (ADR 0015, ADR 0017). */
+export function brandMediaQuarantineKey(workspaceId: string, assetId: string): string {
+  const ws = assertUuid(workspaceId, "workspaceId");
+  const id = assertUuid(assetId, "assetId");
+  return `${QUARANTINE_KEY_PREFIX}${ws}/media/${id}`;
+}
+
+/** Clave definitiva de activo de medio por marca en R2 (ADR 0017 §2). */
+export function brandMediaFinalKey(workspaceId: string, assetId: string): string {
+  const ws = assertUuid(workspaceId, "workspaceId");
+  const id = assertUuid(assetId, "assetId");
+  return `media/${ws}/${id}`;
+}
+
+/** Valida `StorageByteRange` antes de pedir un tramo a R2 o memoria. */
+export function assertValidStorageByteRange(range: StorageByteRange): { offset: number; length?: number } {
+  if (!Number.isSafeInteger(range.offset) || range.offset < 0) {
+    throw new StorageValidationError("El desplazamiento de rango (offset) debe ser un entero >= 0");
+  }
+  if (range.length !== undefined && (!Number.isSafeInteger(range.length) || range.length < 1)) {
+    throw new StorageValidationError("La longitud de rango (length) debe ser un entero >= 1");
+  }
+  return range.length !== undefined ? { offset: range.offset, length: range.length } : { offset: range.offset };
+}
+
+/**
+ * Parsea una cabecera HTTP `Range` de un solo rango (`bytes=start-end`, `bytes=start-`, `bytes=-suffix`) conforme a RFC 9110.
+ * Rechaza multi-rangos o formatos inválidos devolviendo `unsatisfiable` para fallar cerrado con `416`.
+ */
+export function parseHttpByteRange(header: string | null | undefined, totalSize: number): ParsedHttpByteRange {
+  if (header === null || header === undefined || header.trim() === "") return { kind: "none" };
+  if (!Number.isSafeInteger(totalSize) || totalSize <= 0) return { kind: "unsatisfiable" };
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(header.trim());
+  if (!match) return { kind: "unsatisfiable" };
+  const [, rawStart = "", rawEnd = ""] = match;
+  if (!rawStart && !rawEnd) return { kind: "unsatisfiable" };
+  if (!rawStart) {
+    const suffix = Number(rawEnd);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return { kind: "unsatisfiable" };
+    const start = Math.max(0, totalSize - suffix);
+    const end = totalSize - 1;
+    return { kind: "valid", start, end, offset: start, length: end - start + 1 };
+  }
+  const start = Number(rawStart);
+  if (!Number.isSafeInteger(start) || start < 0 || start >= totalSize) return { kind: "unsatisfiable" };
+  const end = rawEnd ? Math.min(Number(rawEnd), totalSize - 1) : totalSize - 1;
+  if (!Number.isSafeInteger(end) || end < start) return { kind: "unsatisfiable" };
+  return { kind: "valid", start, end, offset: start, length: end - start + 1 };
 }
 
 export function isQuarantineKey(key: string): boolean {

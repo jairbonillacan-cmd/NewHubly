@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import {
   calendarDateSchema,
+  commitBrandMediaSchema,
   contentExportQuerySchema,
   contentRangeFilterSchema,
   createBrandSchema,
+  createContentCommentSchema,
   createContentPieceSchema,
+  createTodoSchema,
+  reserveBrandMediaSchema,
   timeOfDaySchema,
   transitionContentPieceStatusSchema,
   updateContentPieceSchema,
@@ -71,5 +75,35 @@ describe('Contratos Zod del calendario editorial (ADR 0011, #192, #228)', () => 
     expect(contentRangeFilterSchema.safeParse({ from: '2026-12-01', to: '2026-12-31', limit: 100, offset: 0 }).success).toBe(true);
     expect(contentRangeFilterSchema.safeParse({ limit: 501 }).success).toBe(false);
     expect(contentExportQuerySchema.parse({ from: '2026-12-01', to: '2026-12-31' }).format).toBe('json');
+  });
+
+  it('valida contratos del compositor /contenido, comentarios, biblioteca de medios y todos vinculados (ADR 0017)', () => {
+    expect(createContentPieceSchema.parse({ title: 'Post', plannedDate: '2026-12-10', body: 'Texto principal' }).body).toBe('Texto principal');
+    expect(updateContentPieceSchema.parse({ pieceId: PIECE_ID, body: 'Nuevo copy', expectedVersion: 2 }).expectedVersion).toBe(2);
+    expect(updateContentPieceSchema.safeParse({ pieceId: PIECE_ID, expectedVersion: 0 }).success).toBe(false);
+
+    expect(createContentCommentSchema.safeParse({ pieceId: PIECE_ID, body: '   ' }).success).toBe(false);
+    expect(createContentCommentSchema.parse({ pieceId: PIECE_ID, body: '  @Ana revisa el cierre  ' }).body).toBe('@Ana revisa el cierre');
+
+    // Límites por MIME: imagen <= 10 MiB, video/mp4 <= 15 MiB.
+    expect(reserveBrandMediaSchema.safeParse({ fileName: 'foto.jpg', mimeType: 'image/jpeg', byteSize: 10 * 1024 * 1024 + 1 }).success).toBe(false);
+    expect(reserveBrandMediaSchema.safeParse({ fileName: 'reel.mp4', mimeType: 'video/mp4', byteSize: 15 * 1024 * 1024 }).success).toBe(true);
+    expect(reserveBrandMediaSchema.safeParse({ fileName: 'reel.mp4', mimeType: 'video/mp4', byteSize: 15 * 1024 * 1024 + 1 }).success).toBe(false);
+    expect(reserveBrandMediaSchema.safeParse({ fileName: 'doc.pdf', mimeType: 'application/pdf', byteSize: 100 }).success).toBe(false);
+
+    const committed = commitBrandMediaSchema.parse({
+      reservationId: PIECE_ID,
+      fileName: 'hero.webp',
+      mimeType: 'image/webp',
+      byteSize: 2048,
+      width: 1080,
+      height: 1080,
+      tags: [' Producto ', 'producto', 'Invierno'],
+    });
+    expect(committed.tags).toEqual(['Producto', 'Invierno']);
+
+    const todo = createTodoSchema.parse({ title: 'Revisar video', brandId: BRAND_ID, pieceId: PIECE_ID });
+    expect(todo.brandId).toBe(BRAND_ID);
+    expect(todo.pieceId).toBe(PIECE_ID);
   });
 });

@@ -92,15 +92,24 @@ class FakeR2Bucket implements R2BucketBinding {
     };
   }
 
-  async get(key: string): Promise<R2ObjectBodyLike | null> {
+  async get(key: string, options?: { range?: { offset?: number; length?: number } }): Promise<R2ObjectBodyLike | null> {
     const head = await this.head(key);
     const item = this.store.get(key);
     if (!head || !item) return null;
+    const offset = options?.range?.offset ?? 0;
+    const end = options?.range?.length !== undefined ? Math.min(offset + options.range.length, item.bytes.byteLength) : item.bytes.byteLength;
+    const sliced = item.bytes.slice(Math.min(offset, item.bytes.byteLength), end);
     return {
       ...head,
+      body: new ReadableStream<Uint8Array>({
+        start(controller) {
+          if (sliced.byteLength > 0) controller.enqueue(sliced);
+          controller.close();
+        },
+      }),
       async arrayBuffer() {
-        const copy = new Uint8Array(item.bytes.byteLength);
-        copy.set(item.bytes);
+        const copy = new Uint8Array(sliced.byteLength);
+        copy.set(sliced);
         return copy.buffer;
       },
     };
@@ -648,5 +657,49 @@ describe("Integrations: R2StorageAdapter, firma AWS SigV4 e InMemoryStorageAdapt
     expect(createStorageAdapter({ provider: "r2", r2Bucket: new FakeR2Bucket() })).toBeInstanceOf(R2StorageAdapter);
     expect(() => createStorageAdapter({ provider: "r2" })).toThrow(/r2Bucket/i);
     expect(() => createStorageAdapter({ provider: "s3" as unknown as "memory" })).toThrow(/no soportado/i);
+  });
+
+  it("soporta getStream completo y parcial (Range) en R2StorageAdapter e InMemoryStorageAdapter (ADR 0017)", async () => {
+    const readAll = async (stream: { getReader(): { read(): Promise<{ done: boolean; value?: Uint8Array | undefined }> } }): Promise<Uint8Array> => {
+      const reader = stream.getReader();
+      const chunks: Uint8Array[] = [];
+      let total = 0;
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          chunks.push(value);
+          total += value.byteLength;
+        }
+      }
+      const out = new Uint8Array(total);
+      let off = 0;
+      for (const c of chunks) {
+        out.set(c, off);
+        off += c.byteLength;
+      }
+      return out;
+    };
+
+    const payload = Uint8Array.from([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    const key = `media/${WS_ID}/${ATT_ID}`;
+
+    const mem = new InMemoryStorageAdapter();
+    await mem.put(key, payload, { contentType: "video/mp4" });
+    const fullMem = await mem.getStream(key);
+    expect(fullMem?.size).toBe(10);
+    expect(await readAll(fullMem!.body)).toEqual(payload);
+    const rangeMem = await mem.getStream(key, { offset: 2, length: 4 });
+    expect(rangeMem?.range).toEqual({ offset: 2, length: 4 });
+    expect(await readAll(rangeMem!.body)).toEqual(Uint8Array.from([2, 3, 4, 5]));
+
+    const bucket = new FakeR2Bucket();
+    const r2 = new R2StorageAdapter({ bucket });
+    await r2.put(key, payload, { contentType: "video/mp4" });
+    const rangeR2 = await r2.getStream(key, { offset: 6, length: 10 });
+    expect(rangeR2?.size).toBe(10);
+    expect(rangeR2?.range).toEqual({ offset: 6, length: 4 });
+    expect(await readAll(rangeR2!.body)).toEqual(Uint8Array.from([6, 7, 8, 9]));
+    await expect(r2.getStream(key, { offset: -1 })).rejects.toThrow(StorageValidationError);
   });
 });

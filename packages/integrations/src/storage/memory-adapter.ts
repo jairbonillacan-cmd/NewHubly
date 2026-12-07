@@ -7,13 +7,16 @@ import {
   assertValidContentLength,
   assertValidContentType,
   assertValidPresignExpiresIn,
+  assertValidStorageByteRange,
   assertValidStorageKey,
   isValidStorageKey,
   type PresignedDownloadInput,
   type PresignedUploadInput,
   type PresignedUrlResult,
+  type StorageByteRange,
   type StorageObjectBody,
   type StorageObjectHead,
+  type StorageObjectStream,
   type StoragePort,
   type StoragePutOptions,
 } from "@hubly/application";
@@ -157,6 +160,37 @@ export class InMemoryStorageAdapter implements StoragePort {
     const copy = new Uint8Array(entry.bytes.byteLength);
     copy.set(entry.bytes);
     return { ...this.#toHead(entry), bytes: copy };
+  }
+
+  async getStream(key: string, range?: StorageByteRange): Promise<StorageObjectStream | null> {
+    const validKey = assertValidStorageKey(key);
+    const validRange = range !== undefined ? assertValidStorageByteRange(range) : undefined;
+    const entry = this.#objects.get(validKey);
+    if (!entry) return null;
+    const head = this.#toHead(entry);
+    let slice: Uint8Array;
+    let effectiveRange: { offset: number; length: number } | undefined;
+    if (validRange !== undefined) {
+      const start = Math.min(validRange.offset, entry.bytes.byteLength);
+      const end = validRange.length !== undefined
+        ? Math.min(start + validRange.length, entry.bytes.byteLength)
+        : entry.bytes.byteLength;
+      slice = entry.bytes.slice(start, end);
+      effectiveRange = { offset: start, length: slice.byteLength };
+    } else {
+      slice = entry.bytes.slice();
+    }
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (slice.byteLength > 0) controller.enqueue(slice);
+        controller.close();
+      },
+    });
+    return {
+      ...head,
+      body,
+      ...(effectiveRange !== undefined ? { range: effectiveRange } : {}),
+    };
   }
 
   async head(key: string): Promise<StorageObjectHead | null> {
