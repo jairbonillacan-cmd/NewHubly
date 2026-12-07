@@ -61,6 +61,10 @@
       "workers_dev": false,
       "preview_urls": false,
       "routes": [{ "pattern": "hubly.mx", "custom_domain": true }],
+      // Conserva las variables de texto puestas en el panel (`HUBLY_*_PILOT_WORKSPACE_IDS`, `HUBLY_*_ROLLOUT`): sin esto,
+      // cada `wrangler deploy` las reemplazaría por las de `vars` y cerraría los pilotos. Las de `vars` siguen mandando
+      // sobre el panel; quitar una de aquí no la borra en producción (hazlo en el panel). Runbook §7.
+      "keep_vars": true,
       "d1_databases": [
         {
           "binding": "DB",
