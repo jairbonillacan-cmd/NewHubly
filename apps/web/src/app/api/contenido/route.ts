@@ -8,7 +8,7 @@ import {
 } from "@hubly/application";
 import { contentExportQuerySchema, safeIdentifierSchema } from "@hubly/contracts";
 import { SessionExpiredError } from "../../../server/composition/auth";
-import { getContentService } from "../../../server/composition/content";
+import { getContentExportContext, type getContentService } from "../../../server/composition/content";
 
 export const dynamic = "force-dynamic";
 
@@ -160,7 +160,7 @@ export async function GET(request: Request): Promise<Response> {
   const requestHeaders = request.headers.has("cookie") ? request.headers : undefined;
 
   try {
-    const service = await getContentService(scope.data, { readOnly: false, requestHeaders });
+    const { service, loadExtras } = await getContentExportContext(scope.data, requestHeaders);
     const { snapshot, truncated, nextOffset } = await collectExportSnapshot(service, filter);
     const exportedAt = new Date().toISOString();
     const continuationHeaders: Record<string, string> = truncated && nextOffset !== null
@@ -168,7 +168,14 @@ export async function GET(request: Request): Promise<Response> {
       : {};
 
     if (format === "md") {
-      const body = formatContentMarkdown({ brands: snapshot.brands, pieces: snapshot.pieces, exportedAt });
+      const extras = await loadExtras(snapshot.pieces.map((p) => p.id));
+      const body = formatContentMarkdown({
+        brands: snapshot.brands,
+        pieces: snapshot.pieces,
+        exportedAt,
+        mediaByPiece: extras.mediaByPiece,
+        commentsByPiece: extras.commentsByPiece,
+      });
       return new Response(body, {
         status: 200,
         headers: {
@@ -193,6 +200,7 @@ export async function GET(request: Request): Promise<Response> {
       });
     }
 
+    const extras = await loadExtras(snapshot.pieces.map((p) => p.id));
     const payload = JSON.stringify(
       {
         version: 1,
@@ -201,6 +209,8 @@ export async function GET(request: Request): Promise<Response> {
         brands: snapshot.brands,
         pieces: snapshot.pieces,
         campaigns: snapshot.campaigns,
+        mediaByPiece: extras.mediaByPiece,
+        commentsByPiece: extras.commentsByPiece,
         ...(truncated && nextOffset !== null ? { truncated: true, nextOffset } : {}),
       },
       null,

@@ -9,8 +9,6 @@ import {
   updateBrandMediaSchema,
 } from '@hubly/contracts';
 import {
-  canLinkMediaToBrand,
-  canLinkMediaToPiece,
   canRoleWrite,
   type BrandMediaAsset,
   type BrandMediaMimeType,
@@ -291,4 +289,17 @@ export function createBrandMediaService(ctx: BrandMediaServiceContext, repo: Bra
   };
 }
 
-export { canLinkMediaToBrand, canLinkMediaToPiece };
+export {
+  BRAND_MEDIA_IMAGE_MAX_BYTES,
+  BRAND_MEDIA_MIME_TYPES,
+  BRAND_MEDIA_VIDEO_MAX_BYTES,
+  BRAND_MEDIA_WORKSPACE_MAX_BYTES,
+  BRAND_MEDIA_WORKSPACE_MAX_COUNT,
+  MAX_BRAND_MEDIA_TAGS,
+  MAX_MEDIA_PER_PIECE,
+  canDeleteBrandMediaAsset,
+  canLinkMediaToBrand,
+  canLinkMediaToPiece,
+  canRoleWrite,
+  maxBytesForBrandMediaMime,
+} from '@hubly/domain';

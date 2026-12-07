@@ -255,7 +255,17 @@ const guarded = <T>(run: () => Promise<T>) => run().catch(translate);
 const stripUndefined = <T extends Record<string, unknown>>(obj: T) =>
   Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined));
 
-export { getNextContentStatuses } from '@hubly/domain';
+export {
+  CONTENT_BODY_MAX,
+  CONTENT_CHANNEL_COPY_LIMITS,
+  CONTENT_COMMENT_MAX,
+  canDeleteContentComment,
+  canKeepPieceContentState,
+  canTransitionPieceWithContent,
+  getChannelCopyLimit,
+  getNextContentStatuses,
+  isCopyOverChannelLimit,
+} from '@hubly/domain';
 
 /**
  * Qué puede hacer una persona con una pieza que ya ve. Es la misma regla que aplica el servicio en cada caso de uso;

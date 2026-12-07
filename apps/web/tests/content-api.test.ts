@@ -4,10 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { GET } from "../src/app/api/contenido/route";
 import { buildContentExportUrl, CONTENT_EXPORT_API_PATH } from "../src/lib/content-export";
 import { SessionExpiredError } from "../src/server/composition/auth";
-import { getContentService } from "../src/server/composition/content";
+import { getContentExportContext } from "../src/server/composition/content";
 
 vi.mock("server-only", () => ({}));
-vi.mock("../src/server/composition/content", () => ({ getContentService: vi.fn() }));
+vi.mock("../src/server/composition/content", () => ({
+  getContentExportContext: vi.fn(),
+}));
 
 const host = "https://hubly.test";
 const workspaceId = randomUUID();
@@ -38,6 +40,8 @@ const sampleSnapshot = {
       createdBy: userId,
       title: "Reel de temporada",
       brief: "Grabar en barra principal",
+      body: "Descubre el nuevo espresso de temporada.",
+      version: 2,
       campaign: "Invierno",
       channel: "instagram" as const,
       plannedDate: "2026-12-20",
@@ -59,7 +63,9 @@ const makeGet = (query: string, cookie?: string) =>
   new Request(`${host}/api/contenido?${query}`, cookie ? { headers: { cookie } } : undefined);
 
 describe("API privada /api/contenido y helper de exportación (ADR 0011)", () => {
-  beforeEach(() => vi.resetAllMocks());
+  beforeEach(() => {
+    vi.resetAllMocks();
+  });
 
   it("construye URLs limpias de exportación con buildContentExportUrl", () => {
     expect(CONTENT_EXPORT_API_PATH).toBe("/api/contenido");
@@ -99,11 +105,11 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       expect(res.headers.get("pragma")).toBe("no-cache");
       expect(res.headers.get("x-content-type-options")).toBe("nosniff");
     }
-    expect(getContentService).not.toHaveBeenCalled();
+    expect(getContentExportContext).not.toHaveBeenCalled();
   });
 
   it("mapea sesión caducada (401), piloto/not-found sin oráculo (404), permisos (403) y conflictos (409)", async () => {
-    vi.mocked(getContentService)
+    vi.mocked(getContentExportContext)
       .mockRejectedValueOnce(new SessionExpiredError())
       .mockRejectedValueOnce(new ContentAccessError("PILOT_DISABLED"))
       .mockRejectedValueOnce(new ContentAccessError("NOT_FOUND"))
@@ -122,9 +128,47 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect((await GET(makeGet(`workspaceId=${workspaceId}`))).status).toBe(409);
   });
 
-  it("exporta JSON (sin miembros), Markdown y RFC 5545 ICS con cabeceras privadas y validación de sesión completa", async () => {
+  it("exporta JSON (sin miembros ni objectPath), Markdown (con copy, medios y comentarios) y RFC 5545 ICS con cabeceras privadas", async () => {
     const getSnapshot = vi.fn().mockResolvedValue(sampleSnapshot);
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    const loadExtras = vi.fn().mockResolvedValue({
+      mediaByPiece: {
+        [pieceId]: [
+          {
+            id: randomUUID(),
+            workspaceId,
+            brandId,
+            createdBy: userId,
+            visibility: "workspace",
+            fileName: "portada.png",
+            mimeType: "image/png",
+            byteSize: 4096,
+            width: 1080,
+            height: 1080,
+            tags: ["invierno"],
+            usageCount: 1,
+            archivedAt: null,
+            createdAt: "2026-12-01T10:02:00.000Z",
+            updatedAt: "2026-12-01T10:02:00.000Z",
+          },
+        ],
+      },
+      commentsByPiece: {
+        [pieceId]: [
+          {
+            id: randomUUID(),
+            workspaceId,
+            pieceId,
+            authorId: userId,
+            body: "Aprobado por dirección creativa.",
+            createdAt: "2026-12-01T11:00:00.000Z",
+          },
+        ],
+      },
+    });
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras,
+    });
 
     // JSON
     const jsonRes = await GET(
@@ -139,10 +183,7 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect(jsonRes.headers.get("cache-control")).toBe("private, no-store");
     expect(jsonRes.headers.get("pragma")).toBe("no-cache");
     expect(jsonRes.headers.get("x-content-type-options")).toBe("nosniff");
-    expect(getContentService).toHaveBeenLastCalledWith(
-      workspaceId,
-      expect.objectContaining({ readOnly: false, requestHeaders: expect.any(Headers) }),
-    );
+    expect(getContentExportContext).toHaveBeenLastCalledWith(workspaceId, expect.any(Headers));
     expect(getSnapshot).toHaveBeenLastCalledWith(
       expect.objectContaining({
         from: "2026-12-01",
@@ -165,6 +206,9 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       campaigns: ["Invierno"],
     });
     expect(jsonBody).not.toHaveProperty("members");
+    expect(JSON.stringify(jsonBody)).not.toContain("objectPath");
+    expect((jsonBody.mediaByPiece as Record<string, unknown[]>)[pieceId]).toHaveLength(1);
+    expect((jsonBody.commentsByPiece as Record<string, unknown[]>)[pieceId]).toHaveLength(1);
 
     // Markdown
     const mdRes = await GET(makeGet(`workspaceId=${workspaceId}&format=md`));
@@ -175,7 +219,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
     expect(mdText).toContain("# Calendario editorial");
     expect(mdText).toContain("**Café Aurora** (arena)");
     expect(mdText).toContain("### Reel de temporada");
+    expect(mdText).toContain("Descubre el nuevo espresso de temporada.");
     expect(mdText).toContain("    Grabar en barra principal");
+    expect(mdText).toContain("portada.png (image/png, 4096 B · invierno)");
+    expect(mdText).toContain("Aprobado por dirección creativa.");
 
     // ICS
     const icsRes = await GET(makeGet(`workspaceId=${workspaceId}&format=ics`));
@@ -205,7 +252,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       .fn()
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page1, campaigns: ["Lanzamiento"] })
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: page2, campaigns: ["Seguimiento"] });
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras: vi.fn().mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} }),
+    });
 
     const fullRes = await GET(makeGet(`workspaceId=${workspaceId}&format=json`));
     expect(fullRes.status).toBe(200);
@@ -222,7 +272,10 @@ describe("API privada /api/contenido y helper de exportación (ADR 0011)", () =>
       .fn()
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(1), makePiece(2)] })
       .mockResolvedValueOnce({ ...sampleSnapshot, pieces: [makePiece(3)] });
-    vi.mocked(getContentService).mockResolvedValue({ getSnapshot: pagedSnapshot } as unknown as Awaited<ReturnType<typeof getContentService>>);
+    vi.mocked(getContentExportContext).mockResolvedValue({
+      service: { getSnapshot: pagedSnapshot } as unknown as Awaited<ReturnType<typeof getContentExportContext>>["service"],
+      loadExtras: vi.fn().mockResolvedValue({ mediaByPiece: {}, commentsByPiece: {} }),
+    });
 
     const partialRes = await GET(makeGet(`workspaceId=${workspaceId}&format=ics&limit=2&offset=0`));
     expect(partialRes.status).toBe(200);

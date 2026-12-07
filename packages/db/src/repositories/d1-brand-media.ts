@@ -275,16 +275,18 @@ export class D1BrandMediaRepository implements BrandMediaRepository {
 
   async listExpiredReservationPaths(workspaceId: string): Promise<string[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      // Solo devuelve claves en cuarentena (`quarantine/...`): nunca `final_path` para impedir cualquier TOCTOU
+      // que borrara en R2 un activo ya promovido en `brand_media_assets` (revisión PR #385).
       const isAdmin = scope.role === "owner" || scope.role === "admin";
       const res = await binding
         .prepare(
-          `SELECT quarantine_path AS quarantinePath, final_path AS finalPath
+          `SELECT quarantine_path AS quarantinePath
            FROM brand_media_reservations
            WHERE workspace_id = ? AND expires_at <= ? ${isAdmin ? "" : "AND author_id = ?"}`,
         )
         .bind(...(isAdmin ? [scope.workspaceId, nowIso()] : [scope.workspaceId, nowIso(), scope.userId]))
-        .all<{ quarantinePath: string; finalPath: string }>();
-      return [...new Set(res.results.flatMap((r) => [r.quarantinePath, r.finalPath]))];
+        .all<{ quarantinePath: string }>();
+      return [...new Set(res.results.map((r) => r.quarantinePath))];
     });
   }
 

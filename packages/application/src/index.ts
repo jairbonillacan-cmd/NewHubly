@@ -339,10 +339,10 @@ export async function listTodosByView(repo: TodoRepository, clock: Clock, view: 
   return sortTodosForView(filtered, view, ref);
 }
 
-export async function createTodoFromNote(tRepo: TodoRepository, nRepo: NoteRepository, c: Clock, idGen: IdGenerator, noteId: string, input: Omit<CreateTodoInput, 'noteId'>, ctx: AppContext): Promise<Todo> {
+export async function createTodoFromNote(tRepo: TodoRepository, nRepo: NoteRepository, c: Clock, idGen: IdGenerator, noteId: string, input: Omit<CreateTodoInput, 'noteId'>, ctx: AppContext, contentLinks?: TodoContentLinkOptions): Promise<Todo> {
   const note = await nRepo.findById(noteId), role = roleOf(ctx);
   if (!note || note.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, note)) throw new NoteNotFoundError(noteId);
-  return createTodo(tRepo, c, idGen, { ...input, noteId }, ctx, nRepo);
+  return createTodo(tRepo, c, idGen, { ...input, noteId }, ctx, nRepo, contentLinks);
 }
 
 async function collectOwnItemsPaginated<T extends { id: string; createdBy: string }>(
