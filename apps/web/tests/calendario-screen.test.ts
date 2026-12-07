@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/actions/content", () => ({ loadContentSnapshotAction: vi.fn() }));
 
-import { datosVisibles, memberNames, toPiezaItem } from "../src/components/calendario/CalendarioScreen";
+import { buildCalendarioExportUrls, datosVisibles, memberNames, toPiezaItem, upsertPieceInRange } from "../src/components/calendario/CalendarioScreen";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -49,5 +49,32 @@ describe("Piezas del servicio editorial en el calendario (issue 196)", () => {
     expect(datosVisibles(datos, "marzo", "abril", true)).toBe(datos);
     expect(datosVisibles(datos, "marzo", "abril", false)).toBeNull();
     expect(datosVisibles(null, null, "abril", true)).toBeNull();
+  });
+
+  it("construye URLs de exportación de vista filtrada y de todo el calendario sobre /api/contenido", () => {
+    const urls = buildCalendarioExportUrls(
+      "ws-1",
+      { from: "2026-12-01", to: "2026-12-31", brandId: MARCA, channel: "instagram" },
+      true,
+    );
+    expect(urls.filtrado).toBe(true);
+    expect(urls.vista.ics).toContain("/api/contenido?workspaceId=ws-1&format=ics&from=2026-12-01&to=2026-12-31");
+    expect(urls.vista.ics).toContain(`brandId=${MARCA}`);
+    expect(urls.vista.md).toContain("format=md");
+    expect(urls.todo.json).toBe("/api/contenido?workspaceId=ws-1&format=json");
+    expect(urls.todo.ics).toBe("/api/contenido?workspaceId=ws-1&format=ics");
+  });
+
+  it("retira una pieza al moverla fuera del rango visible y la reincorpora al deshacer (issue 196)", () => {
+    const pieza = {
+      id: "p1", workspaceId: "w", brandId: null, createdBy: ME, title: "Reel", brief: "", campaign: "", channel: "instagram" as const,
+      plannedDate: "2026-12-10", plannedTime: null, assigneeId: ME, status: "idea" as const, publishedDate: null, visibility: "private" as const,
+      archivedAt: null, createdAt: "", updatedAt: "",
+    };
+    const rango = { from: "2026-12-01", to: "2026-12-31" };
+    const movidaFuera = upsertPieceInRange([pieza], { ...pieza, plannedDate: "2027-01-15" }, rango);
+    expect(movidaFuera).toEqual([]);
+    const deshecha = upsertPieceInRange(movidaFuera, pieza, rango);
+    expect(deshecha).toEqual([pieza]);
   });
 });

@@ -1,11 +1,28 @@
 "use client";
 
-import { Button, ListBox, Select } from "@heroui/react";
+import { Button, Dropdown, ListBox, Select } from "@heroui/react";
+import type { Key } from "react-aria-components";
+import { Icon } from "../espacio/icons";
 import type { CalendarioVista } from "./types";
 
 export type CalendarioFiltroClave = "marca" | "canal" | "estado" | "responsable" | "campana";
 export type CalendarioFiltros = Partial<Record<CalendarioFiltroClave, string>>;
 export interface CalendarioFiltroOpcion { id: string; nombre: string }
+
+export interface CalendarioExportFormatos {
+  json: string;
+  md: string;
+  ics: string;
+}
+
+export interface CalendarioExportUrls {
+  /** Exporta las piezas del periodo visible (y filtros activos, si los hay). */
+  vista: CalendarioExportFormatos;
+  /** Exporta todo el calendario del espacio, sin recorte por periodo ni filtros. */
+  todo: CalendarioExportFormatos;
+  /** Indica si la vista actual tiene algún filtro aplicado para etiquetar la sección con claridad. */
+  filtrado: boolean;
+}
 
 export interface CalendarioBarraProps {
   titulo: string;
@@ -14,6 +31,10 @@ export interface CalendarioBarraProps {
   opciones: Record<CalendarioFiltroClave, readonly CalendarioFiltroOpcion[]>;
   /** Hay datos en camino: el indicador aparece tras la espera mínima (movimiento.md, regla 4). */
   cargando?: boolean | undefined;
+  /** Enlaces autenticados a `/api/contenido` (JSON, Markdown e .ics); sin ellos no se ofrece exportar. */
+  exportar?: CalendarioExportUrls | undefined;
+  /** Enlace a la pantalla de Clientes/Marcas del espacio (`/clientes`). */
+  marcasHref?: string | undefined;
   onVista: (vista: CalendarioVista) => void;
   onAnterior: () => void;
   onSiguiente: () => void;
@@ -39,6 +60,36 @@ const FILTROS: readonly { clave: CalendarioFiltroClave; etiqueta: string; todas:
 ];
 
 const TODAS = "__todas";
+const EXPORT_MENU = "hubly-pop-surface hubly-popover-scroll min-w-56 rounded-xl p-1.5 text-(--text-primary)";
+const EXPORT_ITEM = "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none data-[focused]:bg-(--hover-acento)";
+
+/** Traduce la acción del menú de exportación a su URL autenticada en `/api/contenido`. */
+export function exportUrlForAction(exportar: CalendarioExportUrls, key: Key): string | null {
+  if (typeof key !== "string") return null;
+  const [alcance, formato] = key.split(":");
+  if ((alcance !== "vista" && alcance !== "todo") || (formato !== "json" && formato !== "md" && formato !== "ics")) return null;
+  return exportar[alcance][formato];
+}
+
+/** Asegura que un filtro activo en la URL siempre tenga opción visible en el selector aunque el periodo actual no tenga coincidencias. */
+export function opcionesFiltroConActivo(
+  clave: CalendarioFiltroClave,
+  lista: readonly CalendarioFiltroOpcion[],
+  activo: string | undefined,
+): CalendarioFiltroOpcion[] {
+  if (!activo || lista.some((opcion) => opcion.id === activo)) return [...lista];
+  return [...lista, { id: activo, nombre: clave === "campana" ? activo : "Filtro activo" }];
+}
+
+function descargarUrl(url: string) {
+  if (typeof document === "undefined") return;
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
 
 /** Flecha de navegación de trazo simple (currentColor): se lee igual en claro, oscuro y a cualquier ancho. */
 function Flecha({ atras = false }: { atras?: boolean }) {
@@ -49,8 +100,11 @@ function Flecha({ atras = false }: { atras?: boolean }) {
   );
 }
 
-/** Barra del calendario editorial: periodo visible, navegación, vista y filtros (que la pantalla guarda en la URL). */
-export function CalendarioBarra({ titulo, vista, filtros, opciones, cargando = false, onVista, onAnterior, onSiguiente, onHoy, onFiltro, onLimpiarFiltros, onNuevaPieza }: CalendarioBarraProps) {
+/** Barra del calendario editorial: periodo visible, navegación, vista, exportación y filtros (que la pantalla guarda en la URL). */
+export function CalendarioBarra({
+  titulo, vista, filtros, opciones, cargando = false, exportar, marcasHref,
+  onVista, onAnterior, onSiguiente, onHoy, onFiltro, onLimpiarFiltros, onNuevaPieza,
+}: CalendarioBarraProps) {
   const hayFiltros = FILTROS.some(({ clave }) => Boolean(filtros[clave]));
   return (
     <div className="flex flex-col gap-3">
@@ -73,23 +127,68 @@ export function CalendarioBarra({ titulo, vista, filtros, opciones, cargando = f
             </Button>
           ))}
         </div>
+        {exportar && (
+          <Dropdown>
+            <Dropdown.Trigger aria-label="Exportar calendario" className="flex min-h-11 cursor-pointer items-center gap-1.5 rounded-xl border border-(--border-control) bg-(--surface-raised) px-3 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)">
+              <Icon name="descargar" className="size-4" />
+              <span>Exportar</span>
+            </Dropdown.Trigger>
+            <Dropdown.Popover placement="bottom end" className={EXPORT_MENU}>
+              <Dropdown.Menu aria-label="Exportar calendario" className="hubly-sin-anillo" onAction={(key) => { const url = exportUrlForAction(exportar, key); if (url) descargarUrl(url); }}>
+                <Dropdown.Section aria-label={exportar.filtrado ? "Periodo y filtros actuales" : "Periodo visible"} className="border-b border-(--glass-line) pb-1.5">
+                  <Dropdown.Item id="vista:ics" textValue="Exportar periodo en calendario .ics" className={EXPORT_ITEM}>
+                    <span className="grow">Calendario (.ics)</span>
+                    <span className="text-xs text-(--text-muted)">{exportar.filtrado ? "Filtrado" : "Periodo"}</span>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="vista:md" textValue="Exportar periodo en Markdown" className={EXPORT_ITEM}>
+                    <span className="grow">Markdown (.md)</span>
+                    <span className="text-xs text-(--text-muted)">{exportar.filtrado ? "Filtrado" : "Periodo"}</span>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="vista:json" textValue="Exportar periodo en JSON" className={EXPORT_ITEM}>
+                    <span className="grow">JSON (.json)</span>
+                    <span className="text-xs text-(--text-muted)">{exportar.filtrado ? "Filtrado" : "Periodo"}</span>
+                  </Dropdown.Item>
+                </Dropdown.Section>
+                <Dropdown.Section aria-label="Todo el calendario" className="pt-1.5">
+                  <Dropdown.Item id="todo:ics" textValue="Exportar todo el calendario en .ics" className={EXPORT_ITEM}>
+                    <span className="grow">Todo el calendario (.ics)</span>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="todo:md" textValue="Exportar todo el calendario en Markdown" className={EXPORT_ITEM}>
+                    <span className="grow">Todo el calendario (.md)</span>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="todo:json" textValue="Exportar todo el calendario en JSON" className={EXPORT_ITEM}>
+                    <span className="grow">Todo el calendario (.json)</span>
+                  </Dropdown.Item>
+                </Dropdown.Section>
+              </Dropdown.Menu>
+            </Dropdown.Popover>
+          </Dropdown>
+        )}
         {onNuevaPieza && <Button variant="primary" className="min-h-11" onPress={onNuevaPieza}>Nueva pieza</Button>}
       </div>
       <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-end" role="group" aria-label="Filtros del calendario">
-        {FILTROS.filter(({ clave }) => opciones[clave].length > 0 || filtros[clave]).map(({ clave, etiqueta, todas }) => (
-          <Select key={clave} aria-label={etiqueta} selectedKey={filtros[clave] ?? TODAS} className="w-full min-w-0 sm:w-44"
-            onSelectionChange={(key) => onFiltro(clave, key === null || key === TODAS ? null : String(key))}>
-            <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-            <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
-              <ListBox>
-                {[{ id: TODAS, nombre: todas }, ...opciones[clave]].map((opcion) => (
-                  <ListBox.Item key={opcion.id} id={opcion.id} textValue={opcion.nombre}>{opcion.nombre}<ListBox.ItemIndicator /></ListBox.Item>
-                ))}
-              </ListBox>
-            </Select.Popover>
-          </Select>
-        ))}
+        {FILTROS.filter(({ clave }) => opciones[clave].length > 0 || filtros[clave]).map(({ clave, etiqueta, todas }) => {
+          const items = opcionesFiltroConActivo(clave, opciones[clave], filtros[clave]);
+          return (
+            <Select key={clave} aria-label={etiqueta} selectedKey={filtros[clave] ?? TODAS} className="w-full min-w-0 sm:w-44"
+              onSelectionChange={(key) => onFiltro(clave, key === null || key === TODAS ? null : String(key))}>
+              <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+                <ListBox>
+                  {[{ id: TODAS, nombre: todas }, ...items].map((opcion) => (
+                    <ListBox.Item key={opcion.id} id={opcion.id} textValue={opcion.nombre}>{opcion.nombre}<ListBox.ItemIndicator /></ListBox.Item>
+                  ))}
+                </ListBox>
+              </Select.Popover>
+            </Select>
+          );
+        })}
         {hayFiltros && <Button variant="ghost" size="sm" className="col-span-2 min-h-11 sm:col-span-1" onPress={onLimpiarFiltros}>Quitar filtros</Button>}
+        {marcasHref && (
+          <a href={marcasHref} className="col-span-2 inline-flex min-h-11 items-center justify-center rounded-xl px-3 text-sm font-semibold text-(--accent-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) sm:col-span-1 sm:ml-auto">
+            {opciones.marca.length === 0 ? "Crear marca" : "Gestionar marcas"}
+          </a>
+        )}
       </div>
     </div>
   );

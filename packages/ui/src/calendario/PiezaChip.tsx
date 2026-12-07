@@ -38,13 +38,15 @@ export interface PiezaChipProps {
   pieza: CalendarioPiezaItem;
   onSelect?: ((piezaId: string) => void) | undefined;
   draggable?: boolean | undefined;
+  onDragPieceStart?: ((pieza: CalendarioPiezaItem) => void) | undefined;
+  onDragPieceEnd?: (() => void) | undefined;
   compact?: boolean | undefined;
   selected?: boolean | undefined;
   className?: string | undefined;
 }
 
 /** Ficha compacta de una pieza editorial con tinte de marca (o neutro si no tiene marca), canal, hora opcional y estado. */
-export function PiezaChip({ pieza, onSelect, draggable = false, compact = false, selected, className }: PiezaChipProps) {
+export function PiezaChip({ pieza, onSelect, draggable = false, onDragPieceStart, onDragPieceEnd, compact = false, selected, className }: PiezaChipProps) {
   const canal = CANAL_INFO[pieza.canal];
   const estadoLabel = ESTADO_PIEZA_LABEL[pieza.estado];
   const hora = pieza.hora ? pieza.hora.slice(0, 5) : null;
@@ -106,7 +108,13 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
       if (draggable) {
         e.dataTransfer.setData("text/plain", pieza.id);
         e.dataTransfer.effectAllowed = "move";
+        e.currentTarget.dataset.dragging = "true";
+        onDragPieceStart?.(pieza);
       }
+    },
+    onDragEnd: (e: DragEvent<HTMLElement>) => {
+      delete e.currentTarget.dataset.dragging;
+      onDragPieceEnd?.();
     },
     style: { backgroundColor: bgToken },
   };
@@ -115,7 +123,7 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
     return (
       <div
         {...sharedDataProps}
-        className={`flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
+        className={`flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) data-[dragging=true]:opacity-55 ${draggable ? "cursor-grab active:cursor-grabbing" : ""} ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
       >
         {content}
       </div>
@@ -129,7 +137,7 @@ export function PiezaChip({ pieza, onSelect, draggable = false, compact = false,
       {...(selected !== undefined ? { "aria-pressed": selected } : {})}
       aria-label={accessibleName}
       onClick={() => onSelect(pieza.id)}
-      className={`group flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) transition-colors hover:border-(--border-control) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
+      className={`group flex min-h-11 w-full min-w-0 flex-col gap-1 rounded-lg border border-(--border-default) p-2 text-left text-(--text-primary) transition-[border-color,background-color,transform,opacity] duration-(--motion-fast) ease-(--motion-ease) hover:border-(--border-control) active:scale-98 motion-reduce:transform-none data-[dragging=true]:opacity-55 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${draggable ? "cursor-grab active:cursor-grabbing" : "cursor-pointer"} ${bgClass} ${selected ? "ring-2 ring-(--accent-primary)" : ""} ${className ?? ""}`}
     >
       {content}
     </button>

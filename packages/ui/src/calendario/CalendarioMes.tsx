@@ -37,13 +37,18 @@ export function CalendarioMes({
   const weeks = buildMonthGrid(anchorDate, todayDate);
   const [expandedDates, setExpandedDates] = useState<ReadonlySet<string>>(() => new Set(defaultExpandedDates));
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [draggingFromDate, setDraggingFromDate] = useState<string | null>(null);
   const byDate = new Map<string, CalendarioPiezaItem[]>();
   for (const pieza of piezas) {
     byDate.set(pieza.fecha, [...(byDate.get(pieza.fecha) ?? []), pieza]);
   }
+  const limpiarArrastre = () => {
+    setDragOverDate(null);
+    setDraggingFromDate(null);
+  };
 
   return (
-    <section className={`flex flex-col gap-2 ${className ?? ""}`}>
+    <section className={`flex flex-col gap-2 ${className ?? ""}`} onDragEnd={limpiarArrastre}>
       <div role="grid" aria-label="Calendario mensual" className="flex flex-col gap-2">
         <div role="row" className="grid grid-cols-7 gap-2 px-1 text-center text-xs font-semibold text-(--text-secondary)">
           {CALENDARIO_WEEKDAYS_SHORT.map((day) => (
@@ -69,7 +74,7 @@ export function CalendarioMes({
                     onDragOver={(e) => {
                       if (canEdit && onDropPieceOnDate) {
                         e.preventDefault();
-                        setDragOverDate(cell.date);
+                        setDragOverDate(draggingFromDate === cell.date ? null : cell.date);
                       }
                     }}
                     onDragLeave={(e) => {
@@ -80,7 +85,7 @@ export function CalendarioMes({
                     onDrop={(e) => {
                       if (!canEdit || !onDropPieceOnDate) return;
                       e.preventDefault();
-                      setDragOverDate(null);
+                      limpiarArrastre();
                       const id = e.dataTransfer?.getData("text/plain");
                       if (id) onDropPieceOnDate(id, cell.date);
                     }}
@@ -122,6 +127,8 @@ export function CalendarioMes({
                           pieza={pieza}
                           compact
                           draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
+                          onDragPieceStart={(item) => setDraggingFromDate(item.fecha)}
+                          onDragPieceEnd={limpiarArrastre}
                           selected={selectedPiezaId === pieza.id}
                           onSelect={onSelectPieza}
                         />

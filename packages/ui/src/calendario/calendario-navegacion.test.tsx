@@ -3,7 +3,16 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Carril } from "../espacio/Carril";
 import { HERRAMIENTAS, herramientasDisponibles } from "../espacio/herramientas";
-import { CalendarioBarra, calendarioRango, moverAnclaCalendario, tituloPeriodoCalendario, type CalendarioBarraProps } from "../index";
+import {
+  CalendarioBarra,
+  calendarioRango,
+  exportUrlForAction,
+  moverAnclaCalendario,
+  opcionesFiltroConActivo,
+  tituloPeriodoCalendario,
+  type CalendarioBarraProps,
+  type CalendarioExportUrls,
+} from "../index";
 
 describe("Navegación del calendario editorial (issue 196)", () => {
   it("cada vista pide exactamente el rango que dibuja, de lunes a domingo", () => {
@@ -63,5 +72,41 @@ describe("Navegación del calendario editorial (issue 196)", () => {
     const filtrado = renderToStaticMarkup(createElement(CalendarioBarra, { ...base, filtros: { canal: "instagram" }, cargando: true }));
     expect(filtrado).toContain("Quitar filtros");
     expect(filtrado).toContain("Actualizando");
+  });
+
+  it("ofrece exportar (.ics, .md, .json), enlace a marcas y conserva filtros activos sin opción en el periodo", () => {
+    const exportar: CalendarioExportUrls = {
+      vista: { json: "/api/contenido?format=json&from=2026-12-01", md: "/api/contenido?format=md&from=2026-12-01", ics: "/api/contenido?format=ics&from=2026-12-01" },
+      todo: { json: "/api/contenido?format=json", md: "/api/contenido?format=md", ics: "/api/contenido?format=ics" },
+      filtrado: true,
+    };
+    expect(exportUrlForAction(exportar, "vista:ics")).toBe(exportar.vista.ics);
+    expect(exportUrlForAction(exportar, "todo:md")).toBe(exportar.todo.md);
+    expect(exportUrlForAction(exportar, "todo:json")).toBe(exportar.todo.json);
+    expect(exportUrlForAction(exportar, "invalida")).toBeNull();
+
+    expect(opcionesFiltroConActivo("campana", [], "Navidad")).toEqual([{ id: "Navidad", nombre: "Navidad" }]);
+    expect(opcionesFiltroConActivo("marca", [{ id: "m1", nombre: "Lumen" }], "m2")).toEqual([
+      { id: "m1", nombre: "Lumen" },
+      { id: "m2", nombre: "Filtro activo" },
+    ]);
+
+    const base: CalendarioBarraProps = {
+      titulo: "Diciembre de 2026", vista: "mes", filtros: { campana: "Navidad" },
+      opciones: { marca: [], canal: [], estado: [], responsable: [], campana: [] },
+      exportar, marcasHref: "/clientes",
+      onVista: vi.fn(), onAnterior: vi.fn(), onSiguiente: vi.fn(), onHoy: vi.fn(), onFiltro: vi.fn(), onLimpiarFiltros: vi.fn(),
+    };
+    const sinMarcas = renderToStaticMarkup(createElement(CalendarioBarra, base));
+    expect(sinMarcas).toContain('aria-label="Exportar calendario"');
+    expect(sinMarcas).toContain('href="/clientes"');
+    expect(sinMarcas).toContain("Crear marca");
+    expect(sinMarcas).toContain("Navidad");
+
+    const conMarcas = renderToStaticMarkup(createElement(CalendarioBarra, {
+      ...base,
+      opciones: { ...base.opciones, marca: [{ id: "m1", nombre: "Lumen" }] },
+    }));
+    expect(conMarcas).toContain("Gestionar marcas");
   });
 });

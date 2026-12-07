@@ -4,13 +4,14 @@ import { contentChannelSchema, contentV1StatusSchema } from "@hubly/contracts";
 import {
   CANAL_INFO, CalendarioAviso, ROLE_LABEL, CalendarioBarra, CalendarioLista, CalendarioMes, CalendarioSemana, ESTADO_PIEZA_LABEL, PiezaDetalleDialog, PiezaFormDialog, calendarioRango, formatCalendarioDateLong, moverAnclaCalendario,
   tituloPeriodoCalendario, vistaCalendarioPorDefecto,
-  type CalendarioAvisoProps, type CalendarioEstadoPieza, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
+  type CalendarioAvisoProps, type CalendarioEstadoPieza, type CalendarioExportUrls, type CalendarioFiltroClave, type CalendarioFiltroOpcion, type CalendarioPiezaItem, type CalendarioVista, type PiezaFormValores,
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   createContentPieceAction, deleteContentPieceAction, loadContentPieceDetailAction, loadContentSnapshotAction, rescheduleContentPieceAction,
   transitionContentPieceStatusAction, updateContentPieceAction, type ContentActionResult,
 } from "../../actions/content";
+import { buildContentExportUrl } from "../../lib/content-export";
 import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
 import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
@@ -24,6 +25,41 @@ export interface CalendarioScreenProps {
   currentUserId: string;
   /** Solo en una agencia se puede compartir una pieza con el equipo. */
   workspaceKind: "personal" | "agency";
+  /** Avisa al contenedor del espacio para mantener al día el chip «N piezas esta semana» de Hoy. */
+  onSemanaCambio?: (() => void) | undefined;
+}
+
+/** Construye los enlaces autenticados a `/api/contenido` para exportar la vista actual o todo el calendario (ADR 0011). */
+export function buildCalendarioExportUrls(
+  workspaceId: string,
+  filtro: ReturnType<typeof toContentFilter>,
+  filtrado: boolean,
+): CalendarioExportUrls {
+  return {
+    vista: {
+      json: buildContentExportUrl({ workspaceId, format: "json", ...filtro }),
+      md: buildContentExportUrl({ workspaceId, format: "md", ...filtro }),
+      ics: buildContentExportUrl({ workspaceId, format: "ics", ...filtro }),
+    },
+    todo: {
+      json: buildContentExportUrl({ workspaceId, format: "json" }),
+      md: buildContentExportUrl({ workspaceId, format: "md" }),
+      ics: buildContentExportUrl({ workspaceId, format: "ics" }),
+    },
+    filtrado,
+  };
+}
+
+/** Actualiza una pieza en el rango visible: la reemplaza o reincorpora si cae dentro, o la retira si salió del periodo. */
+export function upsertPieceInRange(
+  pieces: readonly ContentPiece[],
+  pieza: ContentPiece,
+  rango: { from: string; to: string },
+): ContentPiece[] {
+  const enRango = pieza.plannedDate >= rango.from && pieza.plannedDate <= rango.to;
+  const existe = pieces.some((p) => p.id === pieza.id);
+  if (!enRango) return existe ? pieces.filter((p) => p.id !== pieza.id) : [...pieces];
+  return existe ? pieces.map((p) => (p.id === pieza.id ? pieza : p)) : [...pieces, pieza];
 }
 
 type Formulario = { modo: "crear"; valores: PiezaFormValores } | { modo: "editar"; valores: PiezaFormValores; piece: ContentPiece };
@@ -75,7 +111,7 @@ export function memberNames(members: ContentWorkspaceSnapshot["members"], curren
  * Calendario editorial del piloto (ADR 0011, #196): mes, semana o lista con filtros en la URL.
  * Lee con `loadContentSnapshotAction`; si el espacio cambia, el componente se monta de nuevo (key) y nunca muestra datos del anterior.
  */
-export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind }: CalendarioScreenProps) {
+export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind, onSemanaCambio }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
   const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
   const [claveGuardado, setClaveGuardado] = useState<string | null>(null);
@@ -146,13 +182,19 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     }));
   }, [snapshot, brands, nombres, currentUserId]);
 
-  const opciones = useMemo<Record<CalendarioFiltroClave, CalendarioFiltroOpcion[]>>(() => ({
-    marca: (snapshot?.brands ?? []).filter((brand) => !brand.archivedAt).map((brand) => ({ id: brand.id, nombre: brand.name })),
-    canal: contentChannelSchema.options.map((canal) => ({ id: canal, nombre: CANAL_INFO[canal].label })),
-    estado: contentV1StatusSchema.options.map((estado) => ({ id: estado, nombre: ESTADO_PIEZA_LABEL[estado] })),
-    responsable: (snapshot?.members ?? []).length > 1 ? (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })) : [],
-    campana: (snapshot?.campaigns ?? []).map((campana) => ({ id: campana, nombre: campana })),
-  }), [snapshot, nombres]);
+  const opciones = useMemo<Record<CalendarioFiltroClave, CalendarioFiltroOpcion[]>>(() => {
+    const marcaActiva = url.filtros.marca;
+    const marcasFiltro = (snapshot?.brands ?? [])
+      .filter((brand) => !brand.archivedAt || brand.id === marcaActiva)
+      .map((brand) => ({ id: brand.id, nombre: brand.archivedAt ? `${brand.name} (archivada)` : brand.name }));
+    return {
+      marca: marcasFiltro,
+      canal: contentChannelSchema.options.map((canal) => ({ id: canal, nombre: CANAL_INFO[canal].label })),
+      estado: contentV1StatusSchema.options.map((estado) => ({ id: estado, nombre: ESTADO_PIEZA_LABEL[estado] })),
+      responsable: (snapshot?.members ?? []).length > 1 ? (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })) : [],
+      campana: (snapshot?.campaigns ?? []).map((campana) => ({ id: campana, nombre: campana })),
+    };
+  }, [snapshot, nombres, url.filtros.marca]);
 
   const rol = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
   const actor = { userId: currentUserId, role: rol };
@@ -202,6 +244,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
       const result = await intentar(createContentPieceAction(workspaceId, crearPiezaInput(valores)));
       if (!result.ok) return result.message;
       setFormulario(null);
+      onSemanaCambio?.();
       // Si la pieza cae fuera del periodo visible, el calendario va a su fecha para que se vea dónde quedó.
       if (valores.fecha < rango.from || valores.fecha > rango.to) navegar({ ...url, fecha: valores.fecha });
       else recargar();
@@ -218,6 +261,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
       return fallo;
     }
     setFormulario(null);
+    onSemanaCambio?.();
     recargar();
     abrirDetalle(fresca.id, fresca);
     return null;
@@ -239,28 +283,38 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
    * Reprograma al instante (movimiento.md, regla 1): la ficha cambia de día antes de que responda el servidor; si falla,
    * vuelve a su fecha y el aviso ofrece reintentar. Mantiene la hora. `desdeDetalle` deja el error al diálogo.
    */
-  const moverPieza = async (pieceId: string, fecha: string, opciones: { deshaciendo?: boolean; desdeDetalle?: boolean } = {}): Promise<ContentActionResult<ContentPiece> | null> => {
+  const moverPieza = async (
+    pieceId: string,
+    fecha: string,
+    opciones: { deshaciendo?: boolean; desdeDetalle?: boolean; piezaConocida?: ContentPiece } = {},
+  ): Promise<ContentActionResult<ContentPiece> | null> => {
     const actual = snapshotRef.current;
-    const original = actual?.pieces.find((piece) => piece.id === pieceId);
+    const original = actual?.pieces.find((piece) => piece.id === pieceId) ?? opciones.piezaConocida;
     const role = actual?.members.find((member) => member.userId === currentUserId)?.role ?? null;
     if (!original || original.plannedDate === fecha || !contentPiecePermissions(original, { userId: currentUserId, role }).canEdit) return null;
-    const reemplazar = (pieza: ContentPiece) => setGuardado((prev) => prev && { ...prev, pieces: prev.pieces.map((p) => (p.id === pieza.id ? pieza : p)) });
+    const rangoActual = rango;
+    const aplicarEnLista = (pieza: ContentPiece) =>
+      setGuardado((prev) => prev && { ...prev, pieces: upsertPieceInRange(prev.pieces, pieza, rangoActual) });
     const esUltimo = cambiosPieza.current.iniciar(pieceId);
-    reemplazar({ ...original, plannedDate: fecha });
+    aplicarEnLista({ ...original, plannedDate: fecha });
     avisoPieza.current = null;
     setAviso(null);
     const result = await intentar(rescheduleContentPieceAction(workspaceId, { pieceId, plannedDate: fecha }));
     // Otro cambio más nuevo de la misma pieza ya manda en la pantalla: este no revierte ni avisa.
     if (!esUltimo()) return result;
     if (!result.ok) {
-      reemplazar(original);
+      aplicarEnLista(original);
       if (!opciones.desdeDetalle) {
         avisoPieza.current = pieceId;
-        setAviso({ tono: "error", mensaje: `No se pudo mover «${original.title}»; volvió a su fecha.`, accion: { etiqueta: "Reintentar", onPress: () => void moverPieza(pieceId, fecha) } });
+        setAviso({
+          tono: "error",
+          mensaje: `No se pudo mover «${original.title}»; volvió a su fecha.`,
+          accion: { etiqueta: "Reintentar", onPress: () => void moverPieza(pieceId, fecha, { piezaConocida: original }) },
+        });
       }
       return result;
     }
-    reemplazar(result.data);
+    aplicarEnLista(result.data);
     avisoPieza.current = pieceId;
     setAviso({
       tono: "info",
@@ -269,17 +323,22 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         accion: {
           etiqueta: "Deshacer",
           // Si la pieza cambió después por otra vía, deshacer ya no devolvería lo que la persona espera.
-          onPress: () => { if (esUltimo()) void moverPieza(pieceId, original.plannedDate, { deshaciendo: true }); else { avisoPieza.current = null; setAviso(null); } },
+          // Pasamos `piezaConocida: result.data` para que Deshacer funcione incluso si la nueva fecha salió del periodo visible.
+          onPress: () => {
+            if (esUltimo()) void moverPieza(pieceId, original.plannedDate, { deshaciendo: true, piezaConocida: result.data });
+            else { avisoPieza.current = null; setAviso(null); }
+          },
         },
       }),
     });
+    onSemanaCambio?.();
     recargar();
     return result;
   };
 
   const moverDesdeDetalle = (fecha: string) => void ejecutar(async () => {
     if (!piezaDetalle) return null;
-    const result = await moverPieza(piezaDetalle.id, fecha, { desdeDetalle: true });
+    const result = await moverPieza(piezaDetalle.id, fecha, { desdeDetalle: true, piezaConocida: piezaDetalle });
     if (!result) return null;
     if (!result.ok) return result.message;
     abrirDetalle(result.data.id, result.data);
@@ -292,6 +351,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     const result = await intentar(deleteContentPieceAction(workspaceId, { pieceId: piezaDetalle.id }));
     if (!result.ok) return result.message;
     cerrarDetalle();
+    onSemanaCambio?.();
     recargar();
     return null;
   });
@@ -303,6 +363,10 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
 
   const vacio = snapshot !== null && piezas.length === 0;
   const hayFiltros = Object.values(url.filtros).some(Boolean);
+  const exportar = useMemo(
+    () => buildCalendarioExportUrls(workspaceId, filtro, hayFiltros),
+    [workspaceId, filtro, hayFiltros],
+  );
 
   return (
     <section aria-labelledby="calendario-titulo" className="hubly-glass hubly-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
@@ -313,6 +377,8 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         filtros={url.filtros}
         opciones={opciones}
         cargando={indicador}
+        exportar={exportar}
+        marcasHref="/clientes"
         onVista={(vista: CalendarioVista) => navegar({ ...url, vista })}
         onAnterior={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, -1) })}
         onSiguiente={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, 1) })}
@@ -342,15 +408,16 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
           piezas={piezas}
           todayDate={todayDate}
           canEdit={puedeCrear}
+          selectedPiezaId={detalleId}
           onSelectPieza={abrirDetalle}
           onCreatePieza={(fecha) => abrirCrear(fecha)}
           emptyTitle={hayFiltros ? "Ninguna pieza coincide con los filtros" : "Sin piezas en estas fechas"}
           emptyMessage={hayFiltros ? "Prueba con otros filtros o quítalos para ver todo el periodo." : "Las piezas que planees para este periodo aparecerán aquí."}
         />
       ) : url.vista === "semana" ? (
-        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
+        <CalendarioSemana anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       ) : (
-        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
+        <CalendarioMes anchorDate={ancla} todayDate={todayDate} piezas={piezas} canEdit={puedeCrear} selectedPiezaId={detalleId} onSelectPieza={abrirDetalle} onCreateOnDate={abrirCrear} onDropPieceOnDate={(id, fecha) => void moverPieza(id, fecha)} />
       )}
       {vacio && url.vista !== "lista" && (
         <p role="status" className="m-0 text-center text-sm text-(--text-secondary)">

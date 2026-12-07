@@ -18,7 +18,7 @@ import {
 } from "../server/composition";
 
 import { composeChatService, isChatEnabled } from "../server/composition/chat";
-import { isContentEnabledInRuntime } from "../server/composition/content";
+import { composeContentService, isContentEnabledInRuntime } from "../server/composition/content";
 
 export type WorkspaceNote = Awaited<ReturnType<ReturnType<typeof listNotesUseCase>>>[number];
 export type WorkspaceTodo = Awaited<ReturnType<ReturnType<typeof listTodosUseCase>>>[number];
@@ -40,8 +40,18 @@ export interface WorkspaceDashboardData {
   /** Estado de presencia elegido (issue 143). */
   presence: PresenceStatus;
   chat?: { unread: number | null } | null;
-  /** Piloto del calendario editorial (ADR 0011) activo en el espacio: el carril lo muestra disponible. */
-  content?: { enabled: boolean };
+  /** Piloto del calendario editorial (ADR 0011) activo en el espacio: el carril lo muestra disponible y Hoy muestra el resumen semanal. */
+  content?: { enabled: boolean; weekCount?: number | null | undefined };
+}
+
+/** Rango lunes–domingo (YYYY-MM-DD) de la semana que contiene `todayDate` (es-MX). */
+function weekBoundsIso(todayDate: string): { from: string; to: string } {
+  const hoy = new Date(`${todayDate}T00:00:00Z`);
+  const lunes = new Date(hoy);
+  lunes.setUTCDate(hoy.getUTCDate() - ((hoy.getUTCDay() + 6) % 7));
+  const domingo = new Date(lunes);
+  domingo.setUTCDate(lunes.getUTCDate() + 6);
+  return { from: lunes.toISOString().slice(0, 10), to: domingo.toISOString().slice(0, 10) };
 }
 
 const autosaveNoteSchema = updateNoteSchema.required({ expectedVersion: true });
@@ -50,7 +60,7 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
   const ctx = await ensureAuthenticatedWorkspace(workspaceId);
   const activeWorkspace: WorkspaceSummary = { id: ctx.workspaceId, name: ctx.workspaceName, slug: ctx.workspaceSlug ?? ctx.workspaceId, kind: ctx.workspaceKind, role: ctx.role };
   const chatEnabled = activeWorkspace.kind === "agency" && isChatEnabled(activeWorkspace.id);
-  const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat, contentEnabled] = await Promise.all([
+  const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat, contentSummary] = await Promise.all([
     listNotesUseCase(ctx)({ limit: DEFAULT_NOTES_PAGE_LIMIT + 1, offset: 0 }),
     listDashboardTodosUseCase(ctx)(),
     listUserWorkspacesUseCase(ctx)(),
@@ -62,12 +72,19 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
       ? composeChatService(activeWorkspace, ctx.tenant).list(activeWorkspace.id)
         .then((conversations) => ({ unread: conversations.filter((item) => item.unread).length }), () => ({ unread: null }))
       : Promise.resolve(null),
-    isContentEnabledInRuntime(activeWorkspace.id),
+    isContentEnabledInRuntime(activeWorkspace.id).then(async (enabled) => {
+      if (!enabled) return { enabled: false as const, weekCount: null as number | null };
+      const { from, to } = weekBoundsIso(ctx.todayDate);
+      const weekCount = await composeContentService(activeWorkspace, ctx.tenant, true)
+        .countPiecesForWeek(from, to)
+        .catch(() => null);
+      return { enabled: true as const, weekCount };
+    }),
   ]);
   const hasMoreNotes = fetchedNotes.length > DEFAULT_NOTES_PAGE_LIMIT;
   const notes = hasMoreNotes ? fetchedNotes.slice(0, DEFAULT_NOTES_PAGE_LIMIT) : fetchedNotes;
   const wallpaperImageUrl = preferences.wallpaper === "imagen" ? await signUserWallpaper(ctx.userId) : null;
-  return { notes, hasMoreNotes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat, content: { enabled: contentEnabled } };
+  return { notes, hasMoreNotes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat, content: contentSummary };
 }
 
 export async function createTodoAction(input: CreateTodoInput, workspaceId?: string): Promise<WorkspaceTodo> {

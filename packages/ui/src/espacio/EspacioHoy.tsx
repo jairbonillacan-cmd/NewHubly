@@ -12,7 +12,7 @@ import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
 import { BackgroundPicker, CaptureField, Dock, DockMore, DockStatus, type WallpaperImageControls } from "./Dock";
 import { captureChips, createShortcutRegistry, createTodayDock, findNoteByQuery, type DockSuggestion } from "./dockConfig";
 import { Carril, Proximamente, resumenSemana } from "./Carril";
-import { herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
+import { HerramientaIcono, herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
@@ -117,6 +117,8 @@ export interface EspacioHoyProps {
    * Una herramienta con contenido aparece disponible en el carril; sin él, muestra su página «Próximamente».
    */
   herramientas?: Partial<Record<Exclude<HerramientaId, "hoy">, ReactNode>> | undefined;
+  /** Resumen semanal del calendario editorial para el chip en Hoy (issue 196); sin él no se muestra. */
+  calendarioResumen?: { piezasSemana: number | null } | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -376,9 +378,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
   };
 
   const paletteActions: PaletteAction[] = [
-    ...(chat?.active ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
+    ...(chat?.active || herramienta !== "hoy" ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
     ...(chat && !chat.active ? [{ id: "chat", label: "Abrir chat", hint: "Canales y mensajes de tu agencia", icon: "chat" as const,
       run: () => window.location.assign(chat.href) }] : []),
+    ...(!chat?.active && habilitadas.has("calendario") && herramienta !== "calendario" ? [{ id: "calendario", label: "Abrir calendario", hint: "Piezas por mes, semana o lista", icon: "hoy" as const, run: () => selectHerramienta("calendario") }] : []),
+    ...(!chat?.active && habilitadas.has("clientes") && herramienta !== "clientes" ? [{ id: "clientes", label: "Abrir clientes", hint: "Marcas del espacio", icon: "equipo" as const, run: () => selectHerramienta("clientes") }] : []),
     { id: "pendiente", label: "Nuevo pendiente", hint: "Escríbelo en la captura de Hoy", icon: "mas", run: () => { selectHerramienta("hoy"); setTimeout(focusCapture, 0); } },
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
     { id: "fondo", label: "Cambiar fondo", hint: "Elige el fondo de tu espacio", icon: "imagen", run: () => setTimeout(openBackground, 0) },
@@ -565,21 +569,41 @@ export function EspacioHoy(props: EspacioHoyProps) {
           <Button size="sm" variant="danger-soft" className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs" onPress={actionError.onRetry}>Reintentar</Button>
         </div>
       )}
-      {chat && !chat.active && herramienta === "hoy" && (() => {
-        const mentions = props.chatUnreadMentions ?? chat.unreadMentions ?? 0;
-        const mentionText = mentions === 1 ? "1 mención sin leer" : `${mentions} menciones sin leer`;
-        return <a href={chat.unread || mentions > 0 ? chat.unreadHref : chat.href}
-          className="hubly-glass relative z-10 flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-(--hover-acento)">
-          <Icon name="chat" className="size-5" />
-          <span className="grow">{chat.unread === null ? "Abrir chat" : chat.unread === 0 ? "Chat al día" : chat.unread === 1 ? "1 conversación sin leer" : `${chat.unread} conversaciones sin leer`}</span>
-          {mentions > 0 && (
-            <span data-hoy-mentions={mentions} aria-label={mentionText}
-              className="rounded-full border border-(--accent-primary) bg-(--accent-primary-subtle) px-2.5 py-0.5 text-xs font-semibold text-(--accent-primary)">
-              {mentionText}
-            </span>
-          )}
-        </a>;
-      })()}
+      {((chat && !chat.active) || (habilitadas.has("calendario") && props.calendarioResumen)) && herramienta === "hoy" && (
+        <div className="relative z-10 flex flex-wrap gap-2">
+          {chat && !chat.active && (() => {
+            const mentions = props.chatUnreadMentions ?? chat.unreadMentions ?? 0;
+            const mentionText = mentions === 1 ? "1 mención sin leer" : `${mentions} menciones sin leer`;
+            return <a href={chat.unread || mentions > 0 ? chat.unreadHref : chat.href}
+              className="hubly-glass flex min-h-11 min-w-0 grow items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-(--hover-acento)">
+              <Icon name="chat" className="size-5 shrink-0" />
+              <span className="grow truncate">{chat.unread === null ? "Abrir chat" : chat.unread === 0 ? "Chat al día" : chat.unread === 1 ? "1 conversación sin leer" : `${chat.unread} conversaciones sin leer`}</span>
+              {mentions > 0 && (
+                <span data-hoy-mentions={mentions} aria-label={mentionText}
+                  className="shrink-0 rounded-full border border-(--accent-primary) bg-(--accent-primary-subtle) px-2.5 py-0.5 text-xs font-semibold text-(--accent-primary)">
+                  {mentionText}
+                </span>
+              )}
+            </a>;
+          })()}
+          {habilitadas.has("calendario") && props.calendarioResumen && (() => {
+            const n = props.calendarioResumen.piezasSemana;
+            const etiqueta = n === null ? "Calendario editorial" : n === 0 ? "Sin piezas esta semana" : n === 1 ? "1 pieza esta semana" : `${n} piezas esta semana`;
+            return (
+              <button
+                type="button"
+                data-hoy-calendario-semana={n === null ? "sin-dato" : String(n)}
+                onClick={() => selectHerramienta("calendario")}
+                className="hubly-glass flex min-h-11 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3.5 text-sm font-semibold text-(--text-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+              >
+                <HerramientaIcono id="calendario" className="size-5 shrink-0" />
+                <span>{etiqueta}</span>
+                <span className="text-xs font-semibold text-(--accent-primary)">Calendario</span>
+              </button>
+            );
+          })()}
+        </div>
+      )}
       <div key={chat?.active ? "chat" : herramienta} className={`flex min-h-0 grow flex-col gap-3 ${!chat?.active && herramienta === "hoy" && enLienzo ? "hubly-seccion-fundido" : "hubly-seccion-entra"}`}>
       {chat?.active ? chat.content : herramienta !== "hoy" ? (contenidoHerramientas?.[herramienta] ?? <Proximamente herramienta={herramientaPorId(herramienta)} />) : enLienzo ? (
         <Lienzo items={lienzoItems} barra={{ slot: barraSlot, ...barraProps }} menu={{
