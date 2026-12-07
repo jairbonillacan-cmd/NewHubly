@@ -122,7 +122,15 @@ En `personal` el único miembro es `owner` y aplica la fila de `owner`/`admin`.
 
 1. **PR 1 (docs, este PR):** ADR 0018, índice de ADRs y PRD.
 2. **PR 2 (`riesgo:normal`):** dominio (constantes, transiciones, `canClientDecide`, actores), contratos Zod y pruebas puras.
-3. **PR 3 (`riesgo:alto`):** migración `0009_client_approval.sql`, esquema Drizzle, repositorios de equipo y público, y pruebas D1 locales.
+3. **PR 3 (`riesgo:alto`), en dos partes:**
+   - **3a:** migración `0009_client_approval.sql`, esquema Drizzle y pruebas D1 de cada invariante SQL.
+   - **3b:** repositorios de equipo y público, con sus pruebas D1.
+
+   La migración corrige dos puntos de §3:
+   - `approval_links.brand_id` no usa `ON DELETE SET NULL`. En una clave compuesta también pondría `workspace_id` a NULL y el borrado abortaría. Lo sustituye un trigger `BEFORE DELETE ON brands`.
+   - En una agencia, una pieza con historial de aprobación no se puede privatizar (`piece_has_client_approval_history`). Si su autor saliera (NV-1), el `ON UPDATE CASCADE` rompería la clave hacia el enlace.
+
+   Además, la base hace cumplir la máquina de estados (`client_approval_requires_link`, `client_decision_required`): sin decisión del cliente, ningún camino de escritura saca una pieza de `aprobacion_cliente` hacia `aprobada` o `borrador`.
 4. **PR 4 (`riesgo:alto`):** servicios, endpoints públicos, acciones del equipo, cabeceras en el middleware, Turnstile, `APPROVAL_LIMITER`, medios firmados, regla de fronteras y exportación.
 5. **PR 5 (`riesgo:normal`):** UI del equipo («Enviar a aprobación», estado y revocación en `/contenido`, aviso de cambios pedidos en `/hub`) y página pública `/aprobar` móvil primero, con evidencia visual.
 

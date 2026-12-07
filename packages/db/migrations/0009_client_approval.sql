@@ -1,0 +1,402 @@
+-- Migración 0009 (D1 / SQLite · ADR 0018): portal de aprobación del cliente sin cuenta.
+-- Reversión (SQLite): DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_delete; DROP TRIGGER IF EXISTS trg_content_piece_media_break_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_break_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_withdraw_client_approval; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_status; DROP TRIGGER IF EXISTS trg_content_pieces_client_approval_insert; DROP TRIGGER IF EXISTS trg_content_pieces_no_privatize_with_approval; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_update; DROP TRIGGER IF EXISTS trg_content_piece_media_frozen_insert; DROP TRIGGER IF EXISTS trg_content_pieces_awaiting_client_decision; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_on_privatized; DROP TRIGGER IF EXISTS trg_brands_unlink_approval_links_before_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_delete; DROP TRIGGER IF EXISTS trg_approval_decisions_no_update; DROP TRIGGER IF EXISTS trg_approval_decisions_check_insert; DROP TRIGGER IF EXISTS trg_approval_link_pieces_no_delete; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_update; DROP TRIGGER IF EXISTS trg_approval_link_pieces_check_insert; DROP TRIGGER IF EXISTS trg_approval_links_no_delete; DROP TRIGGER IF EXISTS trg_approval_links_immutable; DROP TRIGGER IF EXISTS trg_approval_links_check_insert; DROP TABLE IF EXISTS approval_decisions; DROP TABLE IF EXISTS approval_link_pieces; DROP TABLE IF EXISTS approval_links;
+--
+-- Notas frente al texto del ADR 0018 §3:
+-- * `approval_links.brand_id` no usa `ON DELETE SET NULL`: en una clave compuesta pondría también `workspace_id` a NULL
+--   (NOT NULL) y abortaría. Como en 0004/0007, un trigger `BEFORE DELETE ON brands` desvincula el enlace.
+-- * Una pieza con historial de aprobación no se puede privatizar en una agencia: si su autor saliera (NV-1), el
+--   `ON UPDATE CASCADE` movería sus filas de aprobación a otro espacio y rompería la clave hacia el enlace.
+
+PRAGMA foreign_keys = ON;
+
+-- =============================================================================
+-- Tablas
+-- =============================================================================
+
+CREATE TABLE IF NOT EXISTS approval_links (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  brand_id TEXT,
+  token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64 AND token_hash NOT GLOB '*[^0-9a-f]*'),
+  label TEXT CHECK (label IS NULL OR length(label) <= 80),
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  revoked_at TEXT,
+  revoked_by TEXT,
+  UNIQUE (workspace_id, id),
+  CHECK (julianday(created_at) IS NOT NULL AND julianday(expires_at) IS NOT NULL),
+  CHECK (expires_at > created_at AND julianday(expires_at) - julianday(created_at) <= 14.0001),
+  CHECK ((revoked_at IS NULL) = (revoked_by IS NULL)),
+  FOREIGN KEY (workspace_id, brand_id) REFERENCES brands (workspace_id, id) ON UPDATE CASCADE
+);
+CREATE INDEX IF NOT EXISTS approval_links_workspace_live_idx ON approval_links (workspace_id, revoked_at, expires_at);
+
+CREATE TABLE IF NOT EXISTS approval_link_pieces (
+  workspace_id TEXT NOT NULL,
+  link_id TEXT NOT NULL,
+  piece_id TEXT NOT NULL,
+  state TEXT NOT NULL DEFAULT 'pendiente' CHECK (state IN ('pendiente', 'aprobada', 'cambios', 'retirada')),
+  decided_at TEXT,
+  PRIMARY KEY (workspace_id, link_id, piece_id),
+  CHECK ((state = 'pendiente') = (decided_at IS NULL)),
+  FOREIGN KEY (workspace_id, link_id) REFERENCES approval_links (workspace_id, id) ON UPDATE CASCADE ON DELETE CASCADE,
+  FOREIGN KEY (workspace_id, piece_id) REFERENCES content_pieces (workspace_id, id) ON UPDATE CASCADE ON DELETE CASCADE
+);
+-- Una pieza está como mucho en un enlace pendiente.
+CREATE UNIQUE INDEX IF NOT EXISTS approval_link_pieces_one_pending_idx
+  ON approval_link_pieces (workspace_id, piece_id) WHERE state = 'pendiente';
+CREATE INDEX IF NOT EXISTS approval_link_pieces_workspace_piece_idx ON approval_link_pieces (workspace_id, piece_id);
+
+CREATE TABLE IF NOT EXISTS approval_decisions (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  link_id TEXT NOT NULL,
+  piece_id TEXT NOT NULL,
+  decision TEXT NOT NULL CHECK (decision IN ('aprobada', 'cambios')),
+  reviewer_name TEXT NOT NULL CHECK (
+    length(reviewer_name) <= 80
+    AND length(trim(reviewer_name, ' ' || char(9) || char(10) || char(13))) BETWEEN 1 AND 80
+    AND reviewer_name NOT GLOB ('*[' || char(1) || '-' || char(31) || char(127) || ']*')
+    AND instr(reviewer_name, char(0)) = 0
+  ),
+  comment TEXT CHECK (comment IS NULL OR (length(comment) <= 2000 AND instr(comment, char(0)) = 0)),
+  created_at TEXT NOT NULL,
+  UNIQUE (workspace_id, link_id, piece_id),
+  CHECK (decision = 'aprobada' OR length(trim(coalesce(comment, ''), ' ' || char(9) || char(10) || char(13))) >= 1),
+  FOREIGN KEY (workspace_id, link_id) REFERENCES approval_links (workspace_id, id) ON UPDATE CASCADE ON DELETE CASCADE,
+  FOREIGN KEY (workspace_id, piece_id) REFERENCES content_pieces (workspace_id, id) ON UPDATE CASCADE ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS approval_decisions_workspace_piece_created_idx ON approval_decisions (workspace_id, piece_id, created_at);
+
+-- =============================================================================
+-- Enlaces (`approval_links`)
+-- =============================================================================
+
+-- Solo un owner/admin vivo emite; nace sin revocar; tope de 50 enlaces vivos por espacio.
+CREATE TRIGGER IF NOT EXISTS trg_approval_links_check_insert
+BEFORE INSERT ON approval_links FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.revoked_at IS NOT NULL THEN RAISE(ABORT, 'approval_link_invalid')
+    WHEN NOT EXISTS (
+      SELECT 1 FROM workspace_members m
+      WHERE m.workspace_id = NEW.workspace_id AND m.user_id = NEW.created_by AND m.role IN ('owner', 'admin')
+    ) THEN RAISE(ABORT, 'approval_link_issuer_forbidden')
+    WHEN (
+      SELECT count(*) FROM approval_links l
+      WHERE l.workspace_id = NEW.workspace_id AND l.revoked_at IS NULL AND l.expires_at > NEW.created_at
+    ) >= 50 THEN RAISE(ABORT, 'approval_links_live_limit')
+  END;
+END;
+
+-- Hash, espacio, emisor, fechas y etiqueta son inmutables. La revocación es de un solo sentido. La marca solo puede
+-- quedar en NULL (al borrar o privatizar la marca).
+CREATE TRIGGER IF NOT EXISTS trg_approval_links_immutable
+BEFORE UPDATE ON approval_links FOR EACH ROW
+WHEN NEW.id <> OLD.id
+  OR NEW.workspace_id <> OLD.workspace_id
+  OR NEW.token_hash <> OLD.token_hash
+  OR NEW.created_by <> OLD.created_by
+  OR NEW.created_at <> OLD.created_at
+  OR NEW.expires_at <> OLD.expires_at
+  OR NEW.label IS NOT OLD.label
+  OR (NEW.brand_id IS NOT OLD.brand_id AND NEW.brand_id IS NOT NULL)
+  OR (OLD.revoked_at IS NOT NULL AND (NEW.revoked_at IS NOT OLD.revoked_at OR NEW.revoked_by IS NOT OLD.revoked_by))
+BEGIN
+  SELECT RAISE(ABORT, 'approval_link_immutable');
+END;
+
+-- Un enlace no se borra (se revoca); solo cae en cascada con su espacio.
+CREATE TRIGGER IF NOT EXISTS trg_approval_links_no_delete
+BEFORE DELETE ON approval_links FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+BEGIN
+  SELECT RAISE(ABORT, 'approval_link_immutable');
+END;
+
+-- =============================================================================
+-- Piezas del enlace (`approval_link_pieces`)
+-- =============================================================================
+
+-- Elegibilidad (espejo de `isPieceEligibleForApproval`): pieza viva, en `revision`, con la marca del enlace, con
+-- contenido y compartida. En una agencia nunca entra una pieza `private`, ni la del emisor. Máximo 20 por enlace.
+CREATE TRIGGER IF NOT EXISTS trg_approval_link_pieces_check_insert
+BEFORE INSERT ON approval_link_pieces FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.state <> 'pendiente' THEN RAISE(ABORT, 'approval_piece_not_eligible')
+    WHEN NOT EXISTS (
+      SELECT 1 FROM approval_links l
+      WHERE l.workspace_id = NEW.workspace_id AND l.id = NEW.link_id AND l.revoked_at IS NULL
+    ) THEN RAISE(ABORT, 'approval_piece_not_eligible')
+    WHEN NOT EXISTS (
+      SELECT 1
+      FROM content_pieces p
+      JOIN approval_links l ON l.workspace_id = p.workspace_id AND l.id = NEW.link_id
+      JOIN workspaces w ON w.id = p.workspace_id
+      WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id
+        AND p.archived_at IS NULL
+        AND p.status = 'revision'
+        AND p.brand_id IS l.brand_id
+        AND (
+          length(trim(p.body, ' ' || char(9) || char(10) || char(13))) > 0
+          OR EXISTS (SELECT 1 FROM content_piece_media m WHERE m.workspace_id = p.workspace_id AND m.piece_id = p.id)
+        )
+        AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = l.created_by))
+    ) THEN RAISE(ABORT, 'approval_piece_not_eligible')
+    WHEN (
+      SELECT count(*) FROM approval_link_pieces lp WHERE lp.workspace_id = NEW.workspace_id AND lp.link_id = NEW.link_id
+    ) >= 20 THEN RAISE(ABORT, 'approval_link_pieces_limit')
+  END;
+END;
+
+-- Solo `state` y `decided_at` cambian, una vez y desde `pendiente`. Una decisión del cliente exige enlace vivo.
+CREATE TRIGGER IF NOT EXISTS trg_approval_link_pieces_check_update
+BEFORE UPDATE ON approval_link_pieces FOR EACH ROW
+BEGIN
+  SELECT CASE
+    WHEN NEW.workspace_id <> OLD.workspace_id OR NEW.link_id <> OLD.link_id OR NEW.piece_id <> OLD.piece_id
+      OR OLD.state <> 'pendiente' OR NEW.state = 'pendiente'
+    THEN RAISE(ABORT, 'approval_link_pieces_immutable')
+    WHEN NEW.state IN ('aprobada', 'cambios') AND NOT EXISTS (
+      SELECT 1 FROM approval_links l
+      WHERE l.workspace_id = NEW.workspace_id AND l.id = NEW.link_id
+        AND l.revoked_at IS NULL AND l.expires_at > NEW.decided_at
+    ) THEN RAISE(ABORT, 'approval_link_not_live')
+  END;
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_approval_link_pieces_no_delete
+BEFORE DELETE ON approval_link_pieces FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+  AND EXISTS (SELECT 1 FROM content_pieces p WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id)
+  AND EXISTS (SELECT 1 FROM approval_links l WHERE l.workspace_id = OLD.workspace_id AND l.id = OLD.link_id)
+BEGIN
+  SELECT RAISE(ABORT, 'approval_link_pieces_immutable');
+END;
+
+-- =============================================================================
+-- Historial del cliente (`approval_decisions`)
+-- =============================================================================
+
+-- Una decisión solo existe si su fila del enlace ya quedó decidida con ese mismo resultado.
+CREATE TRIGGER IF NOT EXISTS trg_approval_decisions_check_insert
+BEFORE INSERT ON approval_decisions FOR EACH ROW
+WHEN NOT EXISTS (
+  SELECT 1 FROM approval_link_pieces lp
+  WHERE lp.workspace_id = NEW.workspace_id AND lp.link_id = NEW.link_id AND lp.piece_id = NEW.piece_id
+    AND lp.state = NEW.decision
+)
+BEGIN
+  SELECT RAISE(ABORT, 'approval_decision_without_link_piece');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_approval_decisions_no_update
+BEFORE UPDATE ON approval_decisions FOR EACH ROW
+BEGIN
+  SELECT RAISE(ABORT, 'approval_decisions_immutable');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_approval_decisions_no_delete
+BEFORE DELETE ON approval_decisions FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+  AND EXISTS (SELECT 1 FROM content_pieces p WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id)
+  AND EXISTS (SELECT 1 FROM approval_links l WHERE l.workspace_id = OLD.workspace_id AND l.id = OLD.link_id)
+BEGIN
+  SELECT RAISE(ABORT, 'approval_decisions_immutable');
+END;
+
+-- =============================================================================
+-- Marcas
+-- =============================================================================
+
+CREATE TRIGGER IF NOT EXISTS trg_brands_unlink_approval_links_before_delete
+BEFORE DELETE ON brands FOR EACH ROW
+BEGIN
+  UPDATE approval_links SET brand_id = NULL WHERE workspace_id = OLD.workspace_id AND brand_id = OLD.id;
+END;
+
+-- Al privatizar una marca, el enlace deja de mostrarla si ninguna de sus piezas la conserva.
+CREATE TRIGGER IF NOT EXISTS trg_brands_unlink_approval_links_on_privatized
+AFTER UPDATE OF visibility ON brands FOR EACH ROW
+WHEN OLD.visibility = 'workspace' AND NEW.visibility = 'private'
+BEGIN
+  UPDATE approval_links
+    SET brand_id = NULL
+  WHERE workspace_id = NEW.workspace_id
+    AND brand_id = NEW.id
+    AND NOT EXISTS (
+      SELECT 1 FROM approval_link_pieces lp
+      JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
+      WHERE lp.workspace_id = approval_links.workspace_id AND lp.link_id = approval_links.id AND p.brand_id = NEW.id
+    );
+END;
+
+-- =============================================================================
+-- Piezas editoriales (`content_pieces` / `content_piece_media`)
+-- =============================================================================
+
+-- Contenido congelado mientras el cliente decide: el cliente siempre decide sobre lo que se le envió. La fecha y el
+-- responsable sí cambian. No aplica en la cascada de borrado del espacio.
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_awaiting_client_decision
+BEFORE UPDATE OF title, body, channel, brand_id, visibility, archived_at ON content_pieces FOR EACH ROW
+WHEN OLD.status = 'aprobacion_cliente' AND NEW.status = 'aprobacion_cliente'
+  AND (
+    NEW.title IS NOT OLD.title OR NEW.body IS NOT OLD.body OR NEW.channel IS NOT OLD.channel
+    OR NEW.brand_id IS NOT OLD.brand_id OR NEW.visibility IS NOT OLD.visibility OR NEW.archived_at IS NOT OLD.archived_at
+  )
+  AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+BEGIN
+  SELECT RAISE(ABORT, 'piece_awaiting_client_decision');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_frozen_insert
+BEFORE INSERT ON content_piece_media FOR EACH ROW
+WHEN EXISTS (
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.status = 'aprobacion_cliente'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'piece_awaiting_client_decision');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_frozen_update
+BEFORE UPDATE OF position ON content_piece_media FOR EACH ROW
+WHEN NEW.position IS NOT OLD.position AND EXISTS (
+  SELECT 1 FROM content_pieces p
+  WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id AND p.status = 'aprobacion_cliente'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'piece_awaiting_client_decision');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_no_privatize_with_approval
+BEFORE UPDATE OF visibility ON content_pieces FOR EACH ROW
+WHEN OLD.visibility = 'workspace' AND NEW.visibility = 'private'
+  AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = NEW.workspace_id AND w.kind = 'agency')
+  AND EXISTS (SELECT 1 FROM approval_link_pieces lp WHERE lp.workspace_id = NEW.workspace_id AND lp.piece_id = NEW.id)
+BEGIN
+  SELECT RAISE(ABORT, 'piece_has_client_approval_history');
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_client_approval_insert
+BEFORE INSERT ON content_pieces FOR EACH ROW
+WHEN NEW.status = 'aprobacion_cliente'
+BEGIN
+  SELECT RAISE(ABORT, 'client_approval_requires_link');
+END;
+
+-- Máquina de estados en la base (ADR 0018 §1): se entra a `aprobacion_cliente` solo desde `revision` y con una fila
+-- pendiente; se sale a `revision` (retirar) o a `aprobada`/`borrador` solo con la decisión del cliente en el ciclo
+-- vigente (la última fila del enlace para esa pieza). El equipo no puede fingir la decisión.
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_client_approval_status
+BEFORE UPDATE OF status ON content_pieces FOR EACH ROW
+WHEN NEW.status IS NOT OLD.status AND (NEW.status = 'aprobacion_cliente' OR OLD.status = 'aprobacion_cliente')
+BEGIN
+  SELECT CASE
+    WHEN NEW.status = 'aprobacion_cliente' AND (
+      OLD.status <> 'revision'
+      OR NOT EXISTS (
+        SELECT 1 FROM approval_link_pieces lp
+        WHERE lp.workspace_id = NEW.workspace_id AND lp.piece_id = NEW.id AND lp.state = 'pendiente'
+      )
+    ) THEN RAISE(ABORT, 'client_approval_requires_link')
+    WHEN OLD.status = 'aprobacion_cliente' AND NEW.status NOT IN ('revision', 'aprobada', 'borrador')
+      THEN RAISE(ABORT, 'client_approval_invalid_exit')
+    WHEN OLD.status = 'aprobacion_cliente' AND NEW.status IN ('aprobada', 'borrador') AND (
+      EXISTS (
+        SELECT 1 FROM approval_link_pieces lp
+        WHERE lp.workspace_id = NEW.workspace_id AND lp.piece_id = NEW.id AND lp.state = 'pendiente'
+      )
+      OR NOT EXISTS (
+        SELECT 1 FROM approval_link_pieces lp
+        JOIN approval_decisions d ON d.workspace_id = lp.workspace_id AND d.link_id = lp.link_id AND d.piece_id = lp.piece_id
+        WHERE lp.workspace_id = NEW.workspace_id AND lp.piece_id = NEW.id
+          AND lp.rowid = (
+            SELECT max(x.rowid) FROM approval_link_pieces x WHERE x.workspace_id = NEW.workspace_id AND x.piece_id = NEW.id
+          )
+          AND d.decision = CASE NEW.status WHEN 'aprobada' THEN 'aprobada' ELSE 'cambios' END
+      )
+    ) THEN RAISE(ABORT, 'client_decision_required')
+  END;
+END;
+
+-- Retirar la pieza (equipo o revocación) marca `retirada` su fila pendiente.
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_withdraw_client_approval
+AFTER UPDATE OF status ON content_pieces FOR EACH ROW
+WHEN OLD.status = 'aprobacion_cliente' AND NEW.status = 'revision'
+BEGIN
+  UPDATE approval_link_pieces
+    SET state = 'retirada', decided_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE workspace_id = NEW.workspace_id AND piece_id = NEW.id AND state = 'pendiente';
+END;
+
+-- Ruptura de aprobación: si el último paso a `aprobada` fue del cliente y cambia lo que vio (título, copy, canal, marca
+-- o medios), la pieza vuelve a `revision`. La aprobación interna y reprogramar no rompen nada.
+CREATE TRIGGER IF NOT EXISTS trg_content_pieces_break_client_approval
+AFTER UPDATE OF title, body, channel, brand_id ON content_pieces FOR EACH ROW
+WHEN OLD.status = 'aprobada' AND NEW.status = 'aprobada'
+  AND (NEW.title IS NOT OLD.title OR NEW.body IS NOT OLD.body OR NEW.channel IS NOT OLD.channel OR NEW.brand_id IS NOT OLD.brand_id)
+  AND EXISTS (SELECT 1 FROM workspaces w WHERE w.id = NEW.workspace_id)
+  AND substr(coalesce((
+    SELECT e.actor_id FROM content_piece_events e
+    WHERE e.workspace_id = NEW.workspace_id AND e.piece_id = NEW.id AND e.kind = 'status' AND e.to_value = 'aprobada'
+    ORDER BY e.rowid DESC LIMIT 1
+  ), ''), 1, 8) = 'cliente:'
+BEGIN
+  UPDATE content_pieces
+    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE workspace_id = NEW.workspace_id AND id = NEW.id;
+  INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+  VALUES (
+    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+          substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+    NEW.workspace_id, NEW.id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_insert
+AFTER INSERT ON content_piece_media FOR EACH ROW
+WHEN EXISTS (
+  SELECT 1 FROM content_pieces p WHERE p.workspace_id = NEW.workspace_id AND p.id = NEW.piece_id AND p.status = 'aprobada'
+)
+  AND substr(coalesce((
+    SELECT e.actor_id FROM content_piece_events e
+    WHERE e.workspace_id = NEW.workspace_id AND e.piece_id = NEW.piece_id AND e.kind = 'status' AND e.to_value = 'aprobada'
+    ORDER BY e.rowid DESC LIMIT 1
+  ), ''), 1, 8) = 'cliente:'
+BEGIN
+  UPDATE content_pieces
+    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE workspace_id = NEW.workspace_id AND id = NEW.piece_id;
+  INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+  VALUES (
+    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+          substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+    NEW.workspace_id, NEW.piece_id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  );
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_content_piece_media_break_client_approval_delete
+AFTER DELETE ON content_piece_media FOR EACH ROW
+WHEN EXISTS (SELECT 1 FROM workspaces w WHERE w.id = OLD.workspace_id)
+  AND EXISTS (
+    SELECT 1 FROM content_pieces p WHERE p.workspace_id = OLD.workspace_id AND p.id = OLD.piece_id AND p.status = 'aprobada'
+  )
+  AND substr(coalesce((
+    SELECT e.actor_id FROM content_piece_events e
+    WHERE e.workspace_id = OLD.workspace_id AND e.piece_id = OLD.piece_id AND e.kind = 'status' AND e.to_value = 'aprobada'
+    ORDER BY e.rowid DESC LIMIT 1
+  ), ''), 1, 8) = 'cliente:'
+BEGIN
+  UPDATE content_pieces
+    SET status = 'revision', version = version + 1, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  WHERE workspace_id = OLD.workspace_id AND id = OLD.piece_id;
+  INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+  VALUES (
+    lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
+          substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
+    OLD.workspace_id, OLD.piece_id, 'status', 'aprobada', 'revision', 'sistema:aprobacion_invalidada', strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+  );
+END;
