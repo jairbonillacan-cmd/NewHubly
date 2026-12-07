@@ -30,13 +30,24 @@ export interface R2ObjectLike {
   readonly customMetadata?: Record<string, string>;
 }
 
+export interface R2RangeLike {
+  offset?: number;
+  length?: number;
+  suffix?: number;
+}
+
+export interface R2GetOptionsLike {
+  range?: R2RangeLike;
+}
+
 export interface R2ObjectBodyLike extends R2ObjectLike {
+  readonly body?: ReadableStream<Uint8Array>;
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
 export interface R2BucketBinding {
   head(key: string): Promise<R2ObjectLike | null>;
-  get(key: string): Promise<R2ObjectBodyLike | null>;
+  get(key: string, options?: R2GetOptionsLike): Promise<R2ObjectBodyLike | null>;
   put(key: string, value: Uint8Array, options?: R2PutOptionsLike): Promise<R2ObjectLike | null>;
   delete(keys: string | string[]): Promise<void>;
 }

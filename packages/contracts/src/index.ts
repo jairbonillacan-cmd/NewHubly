@@ -69,6 +69,8 @@ export const createTodoSchema = z.object({
   priority: z.enum(['low', 'medium', 'high'] as const, { message: 'Prioridad inválida' }).default('medium'),
   visibility: itemVisibilitySchema.optional(),
   noteId: safeId('El ID de nota no es válido').optional().nullable(),
+  brandId: z.uuid('El ID de marca no es válido').optional().nullable(),
+  pieceId: z.uuid('El ID de pieza no es válido').optional().nullable(),
 });
 export const updateTodoSchema = z.object({
   id: safeId('El ID es obligatorio'),
@@ -79,6 +81,8 @@ export const updateTodoSchema = z.object({
   visibility: itemVisibilitySchema.optional(),
   isDone: z.boolean().optional(),
   noteId: safeId('El ID de nota no es válido').optional().nullable(),
+  brandId: z.uuid('El ID de marca no es válido').optional().nullable(),
+  pieceId: z.uuid('El ID de pieza no es válido').optional().nullable(),
 });
 export const noteSchema = z.object({
   id: z.string().min(1), workspaceId: z.string().min(1), createdBy: z.string().min(1),
@@ -87,14 +91,15 @@ export const noteSchema = z.object({
 });
 export const todoSchema = z.object({
   id: z.string().min(1), workspaceId: z.string().min(1), createdBy: z.string().min(1),
-  noteId: z.string().nullable().optional(), title: z.string().min(1).max(200), detail: z.string().max(1000),
+  noteId: z.string().nullable().optional(), brandId: z.string().nullable().optional(), pieceId: z.string().nullable().optional(),
+  title: z.string().min(1).max(200), detail: z.string().max(1000),
   dueDate: dueDateSchema, priority: z.enum(['low', 'medium', 'high'] as const),
   visibility: itemVisibilitySchema.default('private'), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string(),
 });
 export const exportDataSchema = z.object({
   version: z.literal(1), exportedAt: z.string(), workspaceId: z.string(),
   notes: z.array(z.object({ id: z.string(), title: z.string(), content: z.string(), isPinned: z.boolean(), isArchived: z.boolean(), visibility: itemVisibilitySchema.optional(), version: z.number(), createdAt: z.string(), updatedAt: z.string() })),
-  todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
+  todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), brandId: z.string().nullable().optional(), pieceId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
   truncated: z.object({ notes: z.boolean(), todos: z.boolean() }).optional(),
 });
 const emailField = z.string().trim().email('Correo electrónico inválido');

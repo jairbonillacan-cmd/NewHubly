@@ -3,7 +3,9 @@ import {
   calendarDateSchema,
   contentRangeFilterSchema,
   createBrandSchema,
+  createContentCommentSchema,
   createContentPieceSchema,
+  deleteContentCommentSchema,
   deleteContentPieceSchema,
   rescheduleContentPieceSchema,
   transitionContentPieceStatusSchema,
@@ -11,18 +13,24 @@ import {
   updateContentPieceSchema,
 } from '@hubly/contracts';
 import {
+  canDeleteContentComment,
   canDeleteContentPiece,
+  canKeepPieceContentState,
   canLinkPieceToBrand,
   canManageBrands,
-  canTransitionContentStatus,
+  canTransitionPieceWithContent,
   canWriteContentPiece,
   type Brand,
   type BrandColor,
+  type BrandMediaAsset,
   type ContentChannel,
   type ContentPiece,
+  type ContentPieceComment,
   type ContentPieceEvent,
+  type ContentPieceMediaLink,
   type ContentPieceStatus,
   type ContentV1Status,
+  type HubContentSummary,
   type ItemVisibility,
   type WorkspaceKind,
   type WorkspaceMemberSummary,
@@ -34,9 +42,11 @@ export type {
   BrandColor,
   ContentChannel,
   ContentPiece,
+  ContentPieceComment,
   ContentPieceEvent,
   ContentPieceStatus,
   ContentV1Status,
+  HubContentSummary,
   WorkspaceMemberSummary,
 } from '@hubly/domain';
 
@@ -135,6 +145,7 @@ export interface ContentRepository {
     createdBy: string;
     title: string;
     brief: string;
+    body?: string;
     campaign: string;
     channel: ContentChannel;
     plannedDate: string;
@@ -149,11 +160,13 @@ export interface ContentRepository {
     brandId?: string | null;
     title?: string;
     brief?: string;
+    body?: string;
     campaign?: string;
     channel?: ContentChannel;
     assigneeId?: string | null;
     visibility?: ItemVisibility;
     archived?: boolean;
+    expectedVersion?: number;
   }): Promise<ContentPiece | null>;
   transitionPieceStatus(input: {
     workspaceId: string;
@@ -170,6 +183,14 @@ export interface ContentRepository {
   deletePiece(workspaceId: string, pieceId: string): Promise<boolean>;
   countPiecesInRange(workspaceId: string, from: string, to: string): Promise<number>;
   listMembers(workspaceId: string): Promise<WorkspaceMemberSummary[]>;
+  // Capacidades del compositor /contenido e integración /hub (ADR 0017; opcionales hasta completar migración 0007 en PR 3).
+  listPieceComments?(workspaceId: string, pieceId: string): Promise<ContentPieceComment[]>;
+  listCommentsForPieces?(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ContentPieceComment[]>>;
+  createPieceComment?(input: { workspaceId: string; pieceId: string; authorId: string; body: string }): Promise<ContentPieceComment>;
+  deletePieceComment?(workspaceId: string, pieceId: string, commentId: string): Promise<boolean>;
+  countPieceMedia?(workspaceId: string, pieceId: string): Promise<number>;
+  listPieceMedia?(workspaceId: string, pieceId: string): Promise<ContentPieceMediaLink[]>;
+  listHubPieces?(workspaceId: string, todayDate: string, includeReview: boolean): Promise<HubContentSummary>;
 }
 
 function translate(error: unknown): never {
@@ -191,6 +212,18 @@ function translate(error: unknown): never {
   }
   if (msg.includes('content_piece_brand_archived')) {
     throw new ContentRequestError('VALIDATION', 'Esa marca está archivada: restáurala para asignarle piezas.');
+  }
+  if (msg.includes('piece_has_shared_comments')) {
+    throw new ContentRequestError('CONFLICT', 'No puedes hacer privada esta pieza porque tiene comentarios activos de otras personas.');
+  }
+  if (msg.includes('piece_missing_content')) {
+    throw new ContentRequestError('VALIDATION', 'Escribe el copy o adjunta al menos un medio antes de aprobar o publicar esta pieza.');
+  }
+  if (msg.includes('content_piece_version_conflict')) {
+    throw new ContentRequestError('CONFLICT', 'Alguien guardó una versión más reciente de esta pieza. Recarga antes de volver a guardar.');
+  }
+  if (msg.includes('brand_media_asset_protected')) {
+    throw new ContentRequestError('CONFLICT', 'Este medio está protegido por el estado actual de la pieza.');
   }
   if (
     msg.includes('invalid_content_status_transition') ||
@@ -315,13 +348,80 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       );
       return { workspaceId: ctx.workspaceId, brands, pieces, campaigns, members };
     },
-    async getPieceDetail(pieceId: string): Promise<{ piece: ContentPiece; events: ContentPieceEvent[] }> {
+    async getPieceDetail(pieceId: string): Promise<{
+      piece: ContentPiece;
+      events: ContentPieceEvent[];
+      comments: ContentPieceComment[];
+      media: ContentPieceMediaLink[];
+    }> {
       const actor = requireAccess();
       if (!deleteContentPieceSchema.safeParse({ pieceId }).success) throw new ContentRequestError('VALIDATION');
       const piece = await guarded(() => repo.findPieceById(ctx.workspaceId, pieceId));
       if (!piece || !canReadItem(piece, actor.userId)) throw new ContentAccessError('NOT_FOUND');
-      const events = await guarded(() => repo.listPieceEvents(ctx.workspaceId, pieceId));
-      return { piece, events };
+      const [events, comments, media] = await guarded(() =>
+        Promise.all([
+          repo.listPieceEvents(ctx.workspaceId, pieceId),
+          repo.listPieceComments ? repo.listPieceComments(ctx.workspaceId, pieceId) : Promise.resolve([]),
+          repo.listPieceMedia ? repo.listPieceMedia(ctx.workspaceId, pieceId) : Promise.resolve([]),
+        ]),
+      );
+      return { piece, events, comments, media };
+    },
+    async listPieceComments(pieceId: string): Promise<ContentPieceComment[]> {
+      const actor = requireAccess();
+      if (!deleteContentPieceSchema.safeParse({ pieceId }).success) throw new ContentRequestError('VALIDATION');
+      const piece = await guarded(() => repo.findPieceById(ctx.workspaceId, pieceId));
+      if (!piece || !canReadItem(piece, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!repo.listPieceComments) return [];
+      return await guarded(() => repo.listPieceComments!(ctx.workspaceId, pieceId));
+    },
+    async createPieceComment(raw: unknown): Promise<ContentPieceComment> {
+      const actor = requireWritePiece();
+      const parsed = createContentCommentSchema.safeParse(raw);
+      if (!parsed.success) throw new ContentRequestError('VALIDATION', parsed.error.issues[0]?.message);
+      const piece = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
+      if (!piece || !canReadItem(piece, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!canEditItem(piece, actor)) throw new ContentAccessError('FORBIDDEN');
+      if (!repo.createPieceComment) throw new ContentRequestError('VALIDATION', 'Comentarios no disponibles todavía.');
+      return await guarded(() =>
+        repo.createPieceComment!({
+          workspaceId: ctx.workspaceId,
+          pieceId: parsed.data.pieceId,
+          authorId: actor.userId,
+          body: parsed.data.body,
+        }),
+      );
+    },
+    async deletePieceComment(raw: unknown): Promise<void> {
+      const actor = requireAccess();
+      const parsed = deleteContentCommentSchema.safeParse(raw);
+      if (!parsed.success) throw new ContentRequestError('VALIDATION');
+      const piece = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
+      if (!piece || !canReadItem(piece, actor.userId)) throw new ContentAccessError('NOT_FOUND');
+      if (!repo.listPieceComments || !repo.deletePieceComment) throw new ContentAccessError('NOT_FOUND');
+      const comments = await guarded(() => repo.listPieceComments!(ctx.workspaceId, parsed.data.pieceId));
+      const target = comments.find((c) => c.id === parsed.data.commentId);
+      if (!target) throw new ContentAccessError('NOT_FOUND');
+      const allowed = canDeleteContentComment(
+        actor.role,
+        target.authorId === actor.userId,
+        piece.visibility,
+        piece.createdBy === actor.userId,
+      );
+      if (!allowed) throw new ContentAccessError('FORBIDDEN');
+      const deleted = await guarded(() => repo.deletePieceComment!(ctx.workspaceId, parsed.data.pieceId, parsed.data.commentId));
+      if (!deleted) throw new ContentAccessError('NOT_FOUND');
+    },
+    async getHubContentSummary(todayDate: string): Promise<HubContentSummary> {
+      const actor = requireAccess();
+      if (!calendarDateSchema.safeParse(todayDate).success) throw new ContentRequestError('VALIDATION');
+      const includeReview = ctx.workspaceKind === 'agency' && canWriteContentPiece(actor.role);
+      if (!repo.listHubPieces) return { dueTodayOrOverdue: [], pendingReview: [] };
+      const summary = await guarded(() => repo.listHubPieces!(ctx.workspaceId, todayDate, includeReview));
+      return {
+        dueTodayOrOverdue: summary.dueTodayOrOverdue.filter((p) => canReadItem(p, actor.userId)),
+        pendingReview: includeReview ? summary.pendingReview.filter((p) => canReadItem(p, actor.userId)) : [],
+      };
     },
     async countPiecesForWeek(from: string, to: string): Promise<number> {
       requireAccess();
@@ -389,6 +489,15 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
         const nextBrandId = parsed.data.brandId !== undefined ? parsed.data.brandId : current.brandId;
         await validateBrandLink(nextBrandId, nextVisibility, actor.userId);
       }
+      if (parsed.data.expectedVersion !== undefined && current.version !== undefined && current.version !== parsed.data.expectedVersion) {
+        throw new ContentRequestError('CONFLICT', 'Alguien guardó una versión más reciente de esta pieza. Recarga antes de volver a guardar.');
+      }
+      if (parsed.data.body !== undefined && current.body !== undefined && parsed.data.body !== current.body) {
+        const mediaCount = repo.countPieceMedia ? await guarded(() => repo.countPieceMedia!(ctx.workspaceId, current.id)) : 0;
+        if (!canKeepPieceContentState(current.status, { body: parsed.data.body, mediaCount })) {
+          throw new ContentRequestError('VALIDATION', 'Una pieza aprobada o publicada necesita copy o al menos un medio vinculado.');
+        }
+      }
       const updated = await guarded(() =>
         repo.updatePiece({
           ...(stripUndefined(parsed.data) as Parameters<ContentRepository['updatePiece']>[0]),
@@ -406,7 +515,18 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
-      if (!canTransitionContentStatus(current.status, parsed.data.status)) {
+      const enforceContentReadiness = current.body !== undefined || repo.countPieceMedia !== undefined;
+      const mediaCount = enforceContentReadiness && (parsed.data.status === 'aprobada' || parsed.data.status === 'publicada') && repo.countPieceMedia
+        ? await guarded(() => repo.countPieceMedia!(ctx.workspaceId, current.id))
+        : 0;
+      const check = canTransitionPieceWithContent(current.status, parsed.data.status, {
+        body: enforceContentReadiness ? (current.body ?? '') : 'legacy-pre-0007',
+        mediaCount,
+      });
+      if (!check.allowed) {
+        if (check.reason === 'missing_content') {
+          throw new ContentRequestError('VALIDATION', 'Escribe el copy o adjunta al menos un medio antes de aprobar o publicar esta pieza.');
+        }
         throw new ContentRequestError('CONFLICT', 'Transición de estado de pieza no permitida.');
       }
       const publishedDate =
@@ -464,7 +584,13 @@ const indentMdBlock = (v: string): string =>
     .map((line) => `    ${line}`)
     .join('\n');
 
-export function formatContentMarkdown(data: { brands: Brand[]; pieces: ContentPiece[]; exportedAt: string }): string {
+export function formatContentMarkdown(data: {
+  brands: Brand[];
+  pieces: ContentPiece[];
+  exportedAt: string;
+  mediaByPiece?: Record<string, readonly BrandMediaAsset[]> | undefined;
+  commentsByPiece?: Record<string, readonly ContentPieceComment[]> | undefined;
+}): string {
   const brandById = new Map(data.brands.map((b) => [b.id, sanitizeInlineMd(b.name)]));
   const mdBrands = data.brands
     .map((b) => `- **${sanitizeInlineMd(b.name)}** (${b.color})${b.archivedAt ? ' [Archivada]' : ''}`)
@@ -476,7 +602,24 @@ export function formatContentMarkdown(data: { brands: Brand[]; pieces: ContentPi
       const meta = [`Marca: ${brandLabel}`, `Canal: ${p.channel}`, `Estado: ${p.status}`, `Fecha: ${when}`];
       if (p.campaign) meta.push(`Campaña: ${sanitizeInlineMd(p.campaign)}`);
       if (p.publishedDate) meta.push(`Publicada: ${p.publishedDate}`);
-      return `### ${sanitizeInlineMd(p.title)}\n- ${meta.join(' · ')}${p.brief ? `\n\n${indentMdBlock(p.brief)}` : ''}`;
+      const sections = [`### ${sanitizeInlineMd(p.title)}\n- ${meta.join(' · ')}`];
+      if (p.body && p.body.trim()) {
+        sections.push(`#### Copy\n${indentMdBlock(p.body)}`);
+      }
+      if (p.brief) {
+        sections.push(p.body && p.body.trim() ? `#### Brief\n${indentMdBlock(p.brief)}` : indentMdBlock(p.brief));
+      }
+      const media = data.mediaByPiece?.[p.id] ?? [];
+      if (media.length > 0) {
+        const lines = media.map((m) => `- ${sanitizeInlineMd(m.fileName)} (${m.mimeType}, ${m.byteSize} B${m.tags.length > 0 ? ` · ${m.tags.map(sanitizeInlineMd).join(', ')}` : ''})`);
+        sections.push(`#### Medios\n${lines.join('\n')}`);
+      }
+      const comments = data.commentsByPiece?.[p.id] ?? [];
+      if (comments.length > 0) {
+        const lines = comments.map((c) => `- (${sanitizeInlineMd(c.createdAt)}): ${sanitizeInlineMd(c.body)}`);
+        sections.push(`#### Comentarios\n${lines.join('\n')}`);
+      }
+      return sections.join('\n\n');
     })
     .join('\n\n');
   return `# Calendario editorial\n\nExportado: ${sanitizeInlineMd(data.exportedAt)}\n\n## Marcas\n${mdBrands || 'Sin marcas.'}\n\n## Piezas\n${mdPieces || 'Sin piezas.'}\n`;

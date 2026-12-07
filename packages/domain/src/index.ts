@@ -29,6 +29,7 @@ export interface Note {
 }
 export interface Todo {
   id: string; workspaceId: string; createdBy: string; noteId?: string | null | undefined;
+  brandId?: string | null | undefined; pieceId?: string | null | undefined;
   title: string; detail: string; dueDate?: string | null | undefined;
   priority: Priority; visibility?: ItemVisibility | undefined; isDone: boolean; doneAt?: string | null | undefined; createdAt: string; updatedAt: string;
 }
@@ -81,6 +82,35 @@ export function canLinkTodoToNote(actorId: string, todoVisibility: ItemVisibilit
   if (note.workspaceId !== workspaceId) return false;
   const noteVis = getEffectiveVisibility(note);
   return todoVisibility === 'workspace' ? noteVis === 'workspace' : noteVis === 'workspace' || note.createdBy === actorId;
+}
+
+/** Invariante ADR 0017 §2: un pendiente `workspace` solo vincula marca/pieza `workspace`; `private` admite `workspace` o `private` propia. */
+export function canLinkTodoToBrand(
+  actorId: string,
+  todoVisibility: ItemVisibility,
+  brand: { workspaceId: string; createdBy: string; visibility: ItemVisibility; archivedAt: string | null },
+  workspaceId: string,
+  allowArchived = false,
+): boolean {
+  if (brand.workspaceId !== workspaceId) return false;
+  if (!allowArchived && brand.archivedAt !== null) return false;
+  return todoVisibility === 'workspace'
+    ? brand.visibility === 'workspace'
+    : brand.visibility === 'workspace' || brand.createdBy === actorId;
+}
+
+export function canLinkTodoToPiece(
+  actorId: string,
+  todoVisibility: ItemVisibility,
+  piece: { workspaceId: string; createdBy: string; visibility: ItemVisibility; archivedAt: string | null },
+  workspaceId: string,
+  allowArchived = false,
+): boolean {
+  if (piece.workspaceId !== workspaceId) return false;
+  if (!allowArchived && piece.archivedAt !== null) return false;
+  return todoVisibility === 'workspace'
+    ? piece.visibility === 'workspace'
+    : piece.visibility === 'workspace' || piece.createdBy === actorId;
 }
 
 export function changeItemVisibility<T extends Note | Todo>(item: T, nextVisibility: ItemVisibility, actorId: string, actorRole: WorkspaceRole | null, now: string): T {

@@ -4,8 +4,8 @@ import {
   AgencyLimitExceededError, ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, EXPORT_PAGE_SIZE,
   ExportLimitExceededError, ForbiddenWorkspaceActionError, InvitationError, LastOwnerProtectionError, MAX_AGENCIES_PER_OWNER,
   MAX_EXPORT_ITEMS, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT, NoteNotFoundError, TodoNotFoundError, UnauthorizedWorkspaceError,
-  archiveNote as domainArchiveNote, canChangeMemberRole, canCreateWithVisibility, canEditItem, canLinkTodoToNote,
-  canManageInvitation, canReadItem, canRemoveOrLeaveMember, changeItemVisibility, emailsMatchNormalized,
+  archiveNote as domainArchiveNote, canChangeMemberRole, canCreateWithVisibility, canEditItem, canLinkTodoToBrand, canLinkTodoToNote,
+  canLinkTodoToPiece, canManageInvitation, canReadItem, canRemoveOrLeaveMember, changeItemVisibility, emailsMatchNormalized,
   getEffectiveVisibility, getInvitationStatus, isDoneView, isNoDate, isToday, isUpcoming, normalizeInvitationEmail,
   pinNote as domainPinNote, sortTodosForView, toggleTodo as domainToggleTodo, unlinkIncompatibleTodosOnNotePrivatized,
 } from '@hubly/domain';
@@ -25,12 +25,21 @@ export interface PageOptions { limit?: number; offset?: number; }
 export interface NoteFilter extends PageOptions { isPinned?: boolean; isArchived?: boolean; visibility?: ItemVisibility; query?: string; onlyOwn?: boolean; }
 export interface TodoFilter extends PageOptions {
   noteId?: string | null;
+  brandId?: string | null;
+  pieceId?: string | null;
   isDone?: boolean;
   visibility?: ItemVisibility;
   onlyOwn?: boolean;
   dueDateLte?: string;
   dueDateGt?: string;
   hasDueDate?: boolean;
+}
+
+/** Opciones de validación de vínculos opcionales `todos` ↔ marca/pieza (ADR 0017 §1–§2). */
+export interface TodoContentLinkOptions {
+  enabled: boolean;
+  findBrand?: (brandId: string) => Promise<{ workspaceId: string; createdBy: string; visibility: ItemVisibility; archivedAt: string | null } | null>;
+  findPiece?: (pieceId: string) => Promise<{ workspaceId: string; createdBy: string; visibility: ItemVisibility; archivedAt: string | null } | null>;
 }
 export interface ExportOptions {
   maxItems?: number;
@@ -96,6 +105,8 @@ export class InMemoryTodoRepository implements TodoRepository {
       .filter(t => t.workspaceId === wId
         && (f?.onlyOwn ? t.createdBy === uId : t.createdBy === uId || getEffectiveVisibility(t) === 'workspace')
         && (f?.noteId === undefined || t.noteId === f.noteId)
+        && (f?.brandId === undefined || (t.brandId ?? null) === f.brandId)
+        && (f?.pieceId === undefined || (t.pieceId ?? null) === f.pieceId)
         && (f?.isDone === undefined || t.isDone === f.isDone)
         && (f?.visibility === undefined || getEffectiveVisibility(t) === f.visibility)
         && (f?.hasDueDate === undefined || (f.hasDueDate ? Boolean(t.dueDate) : !t.dueDate))
@@ -190,7 +201,52 @@ export async function listTodosForDashboard(repo: TodoRepository, clock: Clock, 
   return ordered.filter(t => (seen.has(t.id) ? false : (seen.add(t.id), true)));
 }
 
-export async function createTodo(repo: TodoRepository, clock: Clock, idGen: IdGenerator, input: CreateTodoInput, ctx: AppContext, noteRepo?: NoteRepository): Promise<Todo> {
+async function validateTodoContentLinks(
+  params: {
+    brandId: string | null | undefined;
+    pieceId: string | null | undefined;
+    brandChanged: boolean;
+    pieceChanged: boolean;
+    todoVisibility: ItemVisibility;
+    ctx: AppContext;
+    role: WorkspaceRole;
+  },
+  contentLinks?: TodoContentLinkOptions,
+): Promise<void> {
+  const { brandId, pieceId, brandChanged, pieceChanged, todoVisibility, ctx, role } = params;
+  if (!brandId && !pieceId) return;
+  if (!contentLinks?.enabled) {
+    throw new ForbiddenWorkspaceActionError('El vínculo con marcas o piezas no está disponible en este espacio');
+  }
+  if (brandId) {
+    const brand = contentLinks.findBrand ? await contentLinks.findBrand(brandId) : null;
+    if (!brand || brand.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, brand)) {
+      throw new ForbiddenWorkspaceActionError('La marca indicada no está disponible en este espacio');
+    }
+    if (!canLinkTodoToBrand(ctx.userId, todoVisibility, brand, ctx.workspaceId, !brandChanged)) {
+      throw new ForbiddenWorkspaceActionError('Este pendiente no puede vincularse a esa marca');
+    }
+  }
+  if (pieceId) {
+    const piece = contentLinks.findPiece ? await contentLinks.findPiece(pieceId) : null;
+    if (!piece || piece.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, piece)) {
+      throw new ForbiddenWorkspaceActionError('La pieza indicada no está disponible en este espacio');
+    }
+    if (!canLinkTodoToPiece(ctx.userId, todoVisibility, piece, ctx.workspaceId, !pieceChanged)) {
+      throw new ForbiddenWorkspaceActionError('Este pendiente no puede vincularse a esa pieza');
+    }
+  }
+}
+
+export async function createTodo(
+  repo: TodoRepository,
+  clock: Clock,
+  idGen: IdGenerator,
+  input: CreateTodoInput,
+  ctx: AppContext,
+  noteRepo?: NoteRepository,
+  contentLinks?: TodoContentLinkOptions,
+): Promise<Todo> {
   const vis = input.visibility ?? 'private', role = roleOf(ctx);
   if (!canCreateWithVisibility(role, vis)) throw new ForbiddenWorkspaceActionError('Un lector no puede crear pendientes compartidos en la agencia');
   if (input.noteId) {
@@ -198,23 +254,64 @@ export async function createTodo(repo: TodoRepository, clock: Clock, idGen: IdGe
     if (!note || note.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, note)) throw new NoteNotFoundError(input.noteId);
     if (!canLinkTodoToNote(ctx.userId, vis, note, ctx.workspaceId)) throw new ForbiddenWorkspaceActionError('Un pendiente compartido no puede vincularse a una nota privada');
   }
+  await validateTodoContentLinks(
+    { brandId: input.brandId, pieceId: input.pieceId, brandChanged: true, pieceChanged: true, todoVisibility: vis, ctx, role },
+    contentLinks,
+  );
   const ts = clock.now().toISOString();
-  const todo: Todo = { id: idGen.generate(), workspaceId: ctx.workspaceId, createdBy: ctx.userId, noteId: input.noteId ?? null, title: input.title, detail: input.detail ?? '', dueDate: input.dueDate ?? null, priority: input.priority ?? 'medium', visibility: vis, isDone: false, doneAt: null, createdAt: ts, updatedAt: ts };
+  const todo: Todo = {
+    id: idGen.generate(), workspaceId: ctx.workspaceId, createdBy: ctx.userId, noteId: input.noteId ?? null,
+    ...(input.brandId !== undefined ? { brandId: input.brandId } : {}),
+    ...(input.pieceId !== undefined ? { pieceId: input.pieceId } : {}),
+    title: input.title, detail: input.detail ?? '', dueDate: input.dueDate ?? null, priority: input.priority ?? 'medium',
+    visibility: vis, isDone: false, doneAt: null, createdAt: ts, updatedAt: ts,
+  };
   await repo.save(todo); return todo;
 }
 
-export async function updateTodo(repo: TodoRepository, clock: Clock, input: UpdateTodoInput, ctx: AppContext, noteRepo?: NoteRepository): Promise<Todo> {
+export async function updateTodo(
+  repo: TodoRepository,
+  clock: Clock,
+  input: UpdateTodoInput,
+  ctx: AppContext,
+  noteRepo?: NoteRepository,
+  contentLinks?: TodoContentLinkOptions,
+): Promise<Todo> {
   const todo = await repo.findById(input.id), role = roleOf(ctx), now = clock.now().toISOString();
   if (!todo || todo.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, todo)) throw new TodoNotFoundError(input.id);
   if (!canEditItem(ctx.userId, role, todo)) throw new ForbiddenWorkspaceActionError('Sin permisos para editar este pendiente');
   const nextVis = input.visibility !== undefined ? changeItemVisibility(todo, input.visibility, ctx.userId, role, now).visibility : getEffectiveVisibility(todo);
   const targetNoteId = input.noteId !== undefined ? input.noteId : todo.noteId;
+  const targetBrandId = input.brandId !== undefined ? input.brandId : (todo.brandId ?? null);
+  const targetPieceId = input.pieceId !== undefined ? input.pieceId : (todo.pieceId ?? null);
   if (targetNoteId) {
     const note = noteRepo ? await noteRepo.findById(targetNoteId) : null;
     if (!note || note.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, note)) throw new NoteNotFoundError(targetNoteId);
     if (!canLinkTodoToNote(ctx.userId, nextVis ?? 'private', note, ctx.workspaceId)) throw new ForbiddenWorkspaceActionError('Un pendiente compartido no puede vincularse a una nota privada');
   }
-  const updated: Todo = { ...todo, title: input.title ?? todo.title, detail: input.detail !== undefined ? (input.detail ?? '') : todo.detail, dueDate: input.dueDate !== undefined ? input.dueDate : todo.dueDate, priority: input.priority ?? todo.priority, ...(nextVis !== undefined ? { visibility: nextVis } : {}), isDone: input.isDone !== undefined ? input.isDone : todo.isDone, doneAt: input.isDone !== undefined ? (input.isDone ? (todo.doneAt ?? now) : null) : todo.doneAt, noteId: targetNoteId, updatedAt: now };
+  const brandChanged = input.brandId !== undefined && input.brandId !== (todo.brandId ?? null);
+  const pieceChanged = input.pieceId !== undefined && input.pieceId !== (todo.pieceId ?? null);
+  const visibilityChanged = input.visibility !== undefined && input.visibility !== getEffectiveVisibility(todo);
+  if (brandChanged || pieceChanged || (visibilityChanged && (targetBrandId || targetPieceId))) {
+    await validateTodoContentLinks(
+      { brandId: targetBrandId, pieceId: targetPieceId, brandChanged, pieceChanged, todoVisibility: nextVis ?? 'private', ctx, role },
+      contentLinks,
+    );
+  }
+  const updated: Todo = {
+    ...todo,
+    title: input.title ?? todo.title,
+    detail: input.detail !== undefined ? (input.detail ?? '') : todo.detail,
+    dueDate: input.dueDate !== undefined ? input.dueDate : todo.dueDate,
+    priority: input.priority ?? todo.priority,
+    ...(nextVis !== undefined ? { visibility: nextVis } : {}),
+    isDone: input.isDone !== undefined ? input.isDone : todo.isDone,
+    doneAt: input.isDone !== undefined ? (input.isDone ? (todo.doneAt ?? now) : null) : todo.doneAt,
+    noteId: targetNoteId,
+    ...(input.brandId !== undefined ? { brandId: targetBrandId } : {}),
+    ...(input.pieceId !== undefined ? { pieceId: targetPieceId } : {}),
+    updatedAt: now,
+  };
   await repo.save(updated); return updated;
 }
 
@@ -329,6 +426,8 @@ export async function exportWorkspaceData(
     const meta = [`- [${t.isDone ? 'x' : ' '}]`, `[${prios[t.priority] || 'NORMAL'}]`, t.title];
     if (t.dueDate) meta.push(`(Vence: ${t.dueDate})`);
     if (t.noteId) meta.push(`(Nota: ${t.noteId})`);
+    if (t.brandId) meta.push(`(Marca: ${t.brandId})`);
+    if (t.pieceId) meta.push(`(Pieza: ${t.pieceId})`);
     return t.detail ? `${meta.join(' ')}\n  ${t.detail}` : meta.join(' ');
   }).join('\n');
   const notice = truncated.notes || truncated.todos
@@ -425,12 +524,26 @@ export async function changeNoteVisibility(noteRepo: NoteRepository, todoRepo: T
   return updated;
 }
 
-export async function changeTodoVisibility(todoRepo: TodoRepository, noteRepo: NoteRepository, clock: Clock, todoId: string, nextVisibility: ItemVisibility, ctx: AppContext): Promise<Todo> {
+export async function changeTodoVisibility(
+  todoRepo: TodoRepository,
+  noteRepo: NoteRepository,
+  clock: Clock,
+  todoId: string,
+  nextVisibility: ItemVisibility,
+  ctx: AppContext,
+  contentLinks?: TodoContentLinkOptions,
+): Promise<Todo> {
   const todo = await todoRepo.findById(todoId), role = roleOf(ctx), now = clock.now().toISOString();
   if (!todo || todo.workspaceId !== ctx.workspaceId || !canReadItem(ctx.userId, role, todo)) throw new TodoNotFoundError(todoId);
   if (todo.noteId) {
     const note = await noteRepo.findById(todo.noteId);
     if (!note || !canLinkTodoToNote(ctx.userId, nextVisibility, note, ctx.workspaceId)) throw new ForbiddenWorkspaceActionError('Un pendiente compartido no puede permanecer vinculado a una nota privada');
+  }
+  if (todo.brandId || todo.pieceId) {
+    await validateTodoContentLinks(
+      { brandId: todo.brandId, pieceId: todo.pieceId, brandChanged: false, pieceChanged: false, todoVisibility: nextVisibility, ctx, role },
+      contentLinks,
+    );
   }
   const updated = changeItemVisibility(todo, nextVisibility, ctx.userId, role, now);
   await todoRepo.save(updated); return updated;
@@ -455,6 +568,7 @@ export async function saveUserPreferences(repo: UserPreferencesRepository, patch
 }
 
 
+export * from "./brand-media";
 export * from "./chat";
 export * from "./content";
 export * from "./email";
