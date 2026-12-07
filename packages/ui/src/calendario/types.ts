@@ -127,6 +127,11 @@ export function formatCalendarioDateLong(isoDate: string): string {
   return formatted.charAt(0).toUpperCase() + formatted.slice(1);
 }
 
+/** Nombre accesible del botón «+» de un día: el lector de pantalla dice «lunes, 7 de diciembre», no «2026-12-07». */
+export function etiquetaCrearPieza(isoDate: string): string {
+  return `Crear pieza el ${formatCalendarioDateLong(isoDate).toLowerCase()}`;
+}
+
 /** Rango de fechas (inclusivo) que cubre cada vista: el mes completo en su cuadrícula de lunes a domingo, la semana o el mes para la lista. */
 export function calendarioRango(vista: CalendarioVista, anchorIsoDate: string): { from: string; to: string } {
   const anchor = parseDate(anchorIsoDate);

@@ -7,7 +7,16 @@ export interface CalendarioUrlState {
   /** Fecha ancla del periodo visible (YYYY-MM-DD); sin ella, hoy. */
   fecha: string | null;
   filtros: CalendarioFiltros;
+  /** Texto buscado en título, marca, campaña, responsable y brief (se filtra en el navegador). */
+  busqueda: string;
+  /** Mostrar solo las piezas atrasadas del periodo. */
+  soloAtrasadas: boolean;
 }
+
+/** Tope de la búsqueda en la URL: suficiente para cualquier título y evita URLs desmesuradas al compartir. */
+export const CALENDARIO_BUSQUEDA_MAX = 100;
+const PARAM_BUSQUEDA = "q";
+const PARAM_ATRASADAS = "atrasadas";
 
 const VISTAS: readonly CalendarioVista[] = ["mes", "semana", "lista"];
 interface Validador { safeParse(value: unknown): { success: true; data: string } | { success: false } }
@@ -34,19 +43,23 @@ export function parseCalendarioUrl(search: string, vistaPorDefecto: CalendarioVi
     vista: VISTAS.includes(vista as CalendarioVista) ? (vista as CalendarioVista) : vistaPorDefecto,
     fecha: fecha.success ? fecha.data : null,
     filtros,
+    busqueda: (params.get(PARAM_BUSQUEDA) ?? "").slice(0, CALENDARIO_BUSQUEDA_MAX),
+    soloAtrasadas: params.get(PARAM_ATRASADAS) === "1",
   };
 }
 
 /** Escribe el estado en la query conservando cualquier otro parámetro; omite lo que coincide con el valor por defecto. */
 export function serializeCalendarioUrl(state: CalendarioUrlState, current = "", vistaPorDefecto: CalendarioVista = "mes"): string {
   const params = new URLSearchParams(current);
-  for (const clave of ["vista", "fecha", ...Object.keys(VALIDADORES)]) params.delete(clave);
+  for (const clave of ["vista", "fecha", PARAM_BUSQUEDA, PARAM_ATRASADAS, ...Object.keys(VALIDADORES)]) params.delete(clave);
   if (state.vista !== vistaPorDefecto) params.set("vista", state.vista);
   if (state.fecha) params.set("fecha", state.fecha);
   for (const clave of Object.keys(VALIDADORES) as (keyof typeof VALIDADORES)[]) {
     const valor = state.filtros[clave];
     if (valor) params.set(clave, valor);
   }
+  if (state.busqueda.trim()) params.set(PARAM_BUSQUEDA, state.busqueda.slice(0, CALENDARIO_BUSQUEDA_MAX));
+  if (state.soloAtrasadas) params.set(PARAM_ATRASADAS, "1");
   const query = params.toString();
   return query ? `?${query}` : "";
 }

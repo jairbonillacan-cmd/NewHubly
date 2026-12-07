@@ -14,7 +14,7 @@ import {
 import { buildContentExportUrl } from "../../lib/content-export";
 import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
-import { parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
+import { CALENDARIO_BUSQUEDA_MAX, parseCalendarioUrl, serializeCalendarioUrl, toContentFilter, type CalendarioUrlState } from "./calendario-url";
 import { createCambiosPieza } from "./cambios-pieza";
 import { crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresDuplicarPieza, valoresNuevaPieza, valoresNuevaPiezaDesdeFiltros } from "./pieza-edicion";
 
@@ -150,7 +150,10 @@ export function memberNames(members: ContentWorkspaceSnapshot["members"], curren
  * Lee con `loadContentSnapshotAction`; si el espacio cambia, el componente se monta de nuevo (key) y nunca muestra datos del anterior.
  */
 export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind, onSemanaCambio }: CalendarioScreenProps) {
-  const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
+  const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined"
+    ? { vista: "mes", fecha: null, filtros: {}, busqueda: "", soloAtrasadas: false }
+    : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
+  const { busqueda, soloAtrasadas } = url;
   const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
   const [marcasConocidas, setMarcasConocidas] = useState<ReadonlyMap<string, Brand>>(() => new Map());
   const [claveGuardado, setClaveGuardado] = useState<string | null>(null);
@@ -168,8 +171,6 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   const [accionError, setAccionError] = useState<string | null>(null);
   const detalleLatest = useRef(createLatestWins());
   const [aviso, setAviso] = useState<Omit<CalendarioAvisoProps, "onCerrar"> | null>(null);
-  const [busqueda, setBusqueda] = useState("");
-  const [soloAtrasadas, setSoloAtrasadas] = useState(false);
   /** Pieza a la que se refiere el aviso: si cambia por otra vía, su «Deshacer» ya no vale. */
   const avisoPieza = useRef<string | null>(null);
   const cambiosPieza = useRef(createCambiosPieza());
@@ -213,9 +214,12 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     if (cargando) controlIndicador.current?.iniciar(); else controlIndicador.current?.terminar();
   }, [cargando]);
 
-  const navegar = useCallback((next: CalendarioUrlState) => {
+  /** `reemplazar`: cambios por tecla (la búsqueda) no llenan el historial; «Atrás» vuelve a la vista o filtro anterior. */
+  const navegar = useCallback((next: CalendarioUrlState, { reemplazar = false }: { reemplazar?: boolean } = {}) => {
     setUrl(next);
-    window.history.pushState(window.history.state, "", `${window.location.pathname}${serializeCalendarioUrl(next, window.location.search, vistaCalendarioPorDefecto())}`);
+    const destino = `${window.location.pathname}${serializeCalendarioUrl(next, window.location.search, vistaCalendarioPorDefecto())}`;
+    if (reemplazar) window.history.replaceState(window.history.state, "", destino);
+    else window.history.pushState(window.history.state, "", destino);
   }, []);
 
   const brands = useMemo(() => mergeKnownBrands(marcasConocidas, snapshot?.brands ?? []), [marcasConocidas, snapshot]);
@@ -283,9 +287,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     setFormulario({ modo: "crear", valores: valoresDuplicarPieza(piece, todayDate, currentUserId, brands) });
   };
   const limpiarTodosFiltros = useCallback(() => {
-    setBusqueda("");
-    setSoloAtrasadas(false);
-    navegar({ ...url, filtros: {} });
+    navegar({ ...url, filtros: {}, busqueda: "", soloAtrasadas: false });
   }, [navegar, url]);
 
   const atajoHandlerRef = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -467,10 +469,10 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         exportar={exportar}
         marcasHref="/clientes"
         busqueda={busqueda}
-        onBusqueda={setBusqueda}
+        onBusqueda={(valor) => navegar({ ...url, busqueda: valor.slice(0, CALENDARIO_BUSQUEDA_MAX) }, { reemplazar: true })}
         resumen={snapshot !== null ? resumen : undefined}
         soloAtrasadas={soloAtrasadas}
-        onToggleAtrasadas={() => setSoloAtrasadas((prev) => !prev)}
+        onToggleAtrasadas={() => navegar({ ...url, soloAtrasadas: !soloAtrasadas })}
         onVista={(vista: CalendarioVista) => navegar({ ...url, vista })}
         onAnterior={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, -1) })}
         onSiguiente={() => navegar({ ...url, fecha: moverAnclaCalendario(url.vista, ancla, 1) })}
