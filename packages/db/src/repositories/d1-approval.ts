@@ -15,6 +15,7 @@ import {
   APPROVAL_DECISIONS,
   APPROVAL_LINK_LABEL_MAX,
   APPROVAL_LINK_MAX_PIECES,
+  APPROVAL_LINK_TTL_MAX_DAYS,
   APPROVAL_REVIEWER_NAME_MAX,
   canIssueApprovalLink,
   isPieceEligibleForApproval,
@@ -57,6 +58,20 @@ const MAX_LINKS_LIMIT = 100;
 const DEFAULT_HUB_APPROVAL_LIMIT = 6;
 const MAX_HUB_APPROVAL_LIMIT = 20;
 const QUERY_CHUNK_SIZE = 50;
+const APPROVAL_MAX_TTL_MS = APPROVAL_LINK_TTL_MAX_DAYS * 24 * 60 * 60 * 1000;
+// Contenido congelado o aprobado intacto por este mismo enlace (evita filtrar borradores WIP o ediciones post-aprobación).
+const PUBLIC_CONTENT_INTACT_SQL = `(
+  (lp.state = 'pendiente' AND p.status = 'aprobacion_cliente')
+  OR (
+    lp.state = 'aprobada'
+    AND p.client_approved = 1
+    AND p.status IN ('aprobada', 'publicada')
+    AND NOT EXISTS (
+      SELECT 1 FROM approval_link_pieces lp2
+      WHERE lp2.workspace_id = lp.workspace_id AND lp2.piece_id = lp.piece_id AND lp2.rowid > lp.rowid
+    )
+  )
+)`;
 
 const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, client_approved AS clientApproved, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
@@ -237,11 +252,27 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
       if (!UUID_RE.test(input.linkId)) {
         throw new ApprovalRequestError("VALIDATION", "ID de enlace de aprobación inválido.");
       }
+      const linkId = input.linkId.toLowerCase();
       if (!TOKEN_HASH_RE.test(input.tokenHash)) {
         throw new ApprovalRequestError("VALIDATION", "El hash del token debe ser SHA-256 hexadecimal de 64 caracteres.");
       }
       if (!isStrictUtcIso(input.createdAt) || !isStrictUtcIso(input.expiresAt)) {
         throw new ApprovalRequestError("VALIDATION", "Las fechas del enlace deben estar en formato ISO 8601 UTC.");
+      }
+      const createdMs = Date.parse(input.createdAt);
+      const expiresMs = Date.parse(input.expiresAt);
+      const nowMs = Date.now();
+      if (
+        expiresMs <= createdMs
+        || expiresMs - createdMs > APPROVAL_MAX_TTL_MS + 8_640
+        || createdMs > nowMs + 60_000
+        || expiresMs <= nowMs
+        || expiresMs > nowMs + APPROVAL_MAX_TTL_MS + 8_640
+      ) {
+        throw new ApprovalRequestError(
+          "VALIDATION",
+          `La vigencia del enlace debe estar activa y no superar los ${APPROVAL_LINK_TTL_MAX_DAYS} días.`,
+        );
       }
       const cleanLabel = input.label === null ? null : input.label.trim();
       const normalizedLabel = cleanLabel && cleanLabel.length > 0 ? cleanLabel : null;
@@ -262,7 +293,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
           throw new ApprovalRequestError("VALIDATION", "Hay piezas repetidas en el enlace.");
         }
         seen.add(lower);
-        pieceIds.push(rawId);
+        pieceIds.push(lower);
       }
 
       const placeholders = pieceIds.map(() => "?").join(", ");
@@ -325,11 +356,11 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
             `INSERT INTO approval_links (id, workspace_id, brand_id, token_hash, label, created_by, created_at, expires_at)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(input.linkId, scope.workspaceId, brandId, input.tokenHash, normalizedLabel, scope.userId, input.createdAt, input.expiresAt),
+          .bind(linkId, scope.workspaceId, brandId, input.tokenHash, normalizedLabel, scope.userId, input.createdAt, input.expiresAt),
         ...pieceIds.map((pieceId) =>
           binding
             .prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)")
-            .bind(scope.workspaceId, input.linkId, pieceId),
+            .bind(scope.workspaceId, linkId, pieceId),
         ),
         ...pieceIds.map((pieceId) =>
           binding
@@ -343,7 +374,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                      AND lp.link_id = ? AND lp.piece_id = content_pieces.id AND lp.state = 'pendiente'
                  )`,
             )
-            .bind(pieceTs, scope.workspaceId, pieceId, input.linkId),
+            .bind(pieceTs, scope.workspaceId, pieceId, linkId),
         ),
         ...pieceIds.map((pieceId) =>
           binding
@@ -362,7 +393,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
       }
 
       return {
-        id: input.linkId,
+        id: linkId,
         workspaceId: scope.workspaceId,
         brandId,
         label: normalizedLabel,
@@ -372,7 +403,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
         revokedAt: null,
         revokedBy: null,
         pieces: pieceIds.map((pieceId) => ({
-          linkId: input.linkId,
+          linkId,
           pieceId,
           state: "pendiente",
           decidedAt: null,
@@ -387,13 +418,14 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
       if (options?.pieceId !== undefined && !UUID_RE.test(options.pieceId)) {
         return [];
       }
+      const normalizedPieceId = options?.pieceId?.toLowerCase();
 
       const whereClauses: string[] = ["l.workspace_id = ?"];
       const binds: unknown[] = [scope.workspaceId];
       if (options?.onlyLive) {
         whereClauses.push("l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')");
       }
-      if (options?.pieceId) {
+      if (normalizedPieceId) {
         whereClauses.push(
           `EXISTS (
             SELECT 1 FROM approval_link_pieces lp
@@ -402,7 +434,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
               AND (p.visibility = 'workspace' OR p.created_by = ?)
           )`,
         );
-        binds.push(options.pieceId, scope.userId);
+        binds.push(normalizedPieceId, scope.userId);
       }
 
       const linksRes = await binding
@@ -422,22 +454,26 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
 
       const piecesByLink = new Map<string, ApprovalLinkPieceRecord[]>();
       const linkIds = linksRes.results.map((l) => l.id);
+      const chunkStmts: D1PreparedStatement[] = [];
       for (let i = 0; i < linkIds.length; i += QUERY_CHUNK_SIZE) {
         const chunk = linkIds.slice(i, i + QUERY_CHUNK_SIZE);
         const placeholders = chunk.map(() => "?").join(", ");
-        const piecesRes = await binding
-          .prepare(
-            `SELECT lp.link_id AS linkId, lp.piece_id AS pieceId, lp.state, lp.decided_at AS decidedAt
-             FROM approval_link_pieces lp
-             JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
-             WHERE lp.workspace_id = ? AND lp.link_id IN (${placeholders})
-               AND (p.visibility = 'workspace' OR p.created_by = ?)
-             ORDER BY lp.link_id ASC, lp.rowid ASC`,
-          )
-          .bind(scope.workspaceId, ...chunk, scope.userId)
-          .all<RawLinkPieceRow>();
-
-        for (const row of piecesRes.results) {
+        chunkStmts.push(
+          binding
+            .prepare(
+              `SELECT lp.link_id AS linkId, lp.piece_id AS pieceId, lp.state, lp.decided_at AS decidedAt
+               FROM approval_link_pieces lp
+               JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
+               WHERE lp.workspace_id = ? AND lp.link_id IN (${placeholders})
+                 AND (p.visibility = 'workspace' OR p.created_by = ?)
+               ORDER BY lp.link_id ASC, lp.rowid ASC`,
+            )
+            .bind(scope.workspaceId, ...chunk, scope.userId),
+        );
+      }
+      const chunkResults = await binding.batch(chunkStmts);
+      for (const piecesRes of chunkResults) {
+        for (const row of (piecesRes?.results ?? []) as RawLinkPieceRow[]) {
           const list = piecesByLink.get(row.linkId) ?? [];
           list.push({
             linkId: row.linkId,
@@ -456,6 +492,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
   async listPieceDecisions(workspaceId: string, pieceId: string): Promise<ApprovalDecisionRecord[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
       if (!UUID_RE.test(pieceId)) return [];
+      const normalizedPieceId = pieceId.toLowerCase();
       const res = await binding
         .prepare(
           `SELECT d.id, d.workspace_id AS workspaceId, d.link_id AS linkId, d.piece_id AS pieceId,
@@ -466,7 +503,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
              AND (p.visibility = 'workspace' OR p.created_by = ?)
            ORDER BY d.created_at ASC, d.id ASC`,
         )
-        .bind(scope.workspaceId, pieceId, scope.userId)
+        .bind(scope.workspaceId, normalizedPieceId, scope.userId)
         .all<RawDecisionRow>();
       return res.results.map(mapDecision);
     });
@@ -474,27 +511,33 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
 
   async listDecisionsForPieces(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ApprovalDecisionRecord[]>> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
-      const uniqueIds = Array.from(new Set(pieceIds.filter((id) => typeof id === "string" && UUID_RE.test(id))));
+      const uniqueIds = Array.from(
+        new Set(pieceIds.filter((id) => typeof id === "string" && UUID_RE.test(id)).map((id) => id.toLowerCase())),
+      );
       const grouped: Record<string, ApprovalDecisionRecord[]> = {};
       if (uniqueIds.length === 0) return grouped;
 
+      const chunkStmts: D1PreparedStatement[] = [];
       for (let i = 0; i < uniqueIds.length; i += QUERY_CHUNK_SIZE) {
         const chunk = uniqueIds.slice(i, i + QUERY_CHUNK_SIZE);
         const placeholders = chunk.map(() => "?").join(", ");
-        const res = await binding
-          .prepare(
-            `SELECT d.id, d.workspace_id AS workspaceId, d.link_id AS linkId, d.piece_id AS pieceId,
-                    d.decision, d.reviewer_name AS reviewerName, d.comment, d.created_at AS createdAt
-             FROM approval_decisions d
-             JOIN content_pieces p ON p.workspace_id = d.workspace_id AND p.id = d.piece_id
-             WHERE d.workspace_id = ? AND d.piece_id IN (${placeholders})
-               AND (p.visibility = 'workspace' OR p.created_by = ?)
-             ORDER BY d.piece_id ASC, d.created_at ASC, d.id ASC`,
-          )
-          .bind(scope.workspaceId, ...chunk, scope.userId)
-          .all<RawDecisionRow>();
-
-        for (const row of res.results) {
+        chunkStmts.push(
+          binding
+            .prepare(
+              `SELECT d.id, d.workspace_id AS workspaceId, d.link_id AS linkId, d.piece_id AS pieceId,
+                      d.decision, d.reviewer_name AS reviewerName, d.comment, d.created_at AS createdAt
+               FROM approval_decisions d
+               JOIN content_pieces p ON p.workspace_id = d.workspace_id AND p.id = d.piece_id
+               WHERE d.workspace_id = ? AND d.piece_id IN (${placeholders})
+                 AND (p.visibility = 'workspace' OR p.created_by = ?)
+               ORDER BY d.piece_id ASC, d.created_at ASC, d.id ASC`,
+            )
+            .bind(scope.workspaceId, ...chunk, scope.userId),
+        );
+      }
+      const chunkResults = await binding.batch(chunkStmts);
+      for (const res of chunkResults) {
+        for (const row of (res?.results ?? []) as RawDecisionRow[]) {
           const list = grouped[row.pieceId] ?? [];
           list.push(mapDecision(row));
           grouped[row.pieceId] = list;
@@ -536,11 +579,12 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
              WHERE p.workspace_id = ? AND p.status = 'borrador' AND p.archived_at IS NULL
                AND (p.visibility = 'workspace' OR p.created_by = ?)
                AND d.decision = 'cambios'
-               AND d.id = (
-                 SELECT d2.id FROM approval_decisions d2
-                 WHERE d2.workspace_id = p.workspace_id AND d2.piece_id = p.id
-                 ORDER BY d2.created_at DESC, d2.rowid DESC LIMIT 1
-               )
+               AND (
+                 SELECT e.actor_id = ('cliente:' || d.id) AND e.to_value = 'borrador'
+                 FROM content_piece_events e
+                 WHERE e.workspace_id = p.workspace_id AND e.piece_id = p.id AND e.kind = 'status'
+                 ORDER BY e.rowid DESC LIMIT 1
+               ) IS 1
              ORDER BY d.created_at DESC, p.id ASC
              LIMIT ?`,
           )
@@ -578,9 +622,33 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
         throw new TenantAccessError("Solo propietarios y administradores pueden revocar enlaces de aprobación");
       }
       if (!UUID_RE.test(input.linkId)) return null;
+      const linkId = input.linkId.toLowerCase();
       if (!isStrictUtcIso(input.revokedAt)) {
         throw new ApprovalRequestError("VALIDATION", "Fecha de revocación inválida.");
       }
+
+      const prevTimes = await binding
+        .prepare(
+          `SELECT max(p.updated_at) AS maxUpdatedAt,
+                  (
+                    SELECT max(e.at)
+                    FROM approval_link_pieces lp2
+                    JOIN content_piece_events e ON e.workspace_id = lp2.workspace_id AND e.piece_id = lp2.piece_id
+                    WHERE lp2.workspace_id = ? AND lp2.link_id = ? AND lp2.state = 'pendiente'
+                  ) AS maxEventAt
+           FROM approval_link_pieces lp
+           JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
+           WHERE lp.workspace_id = ? AND lp.link_id = ? AND lp.state = 'pendiente'`,
+        )
+        .bind(scope.workspaceId, linkId, scope.workspaceId, linkId)
+        .first<{ maxUpdatedAt: string | null; maxEventAt: string | null }>();
+      const maxObserved =
+        prevTimes?.maxUpdatedAt && prevTimes?.maxEventAt
+          ? prevTimes.maxUpdatedAt > prevTimes.maxEventAt
+            ? prevTimes.maxUpdatedAt
+            : prevTimes.maxEventAt
+          : (prevTimes?.maxUpdatedAt ?? prevTimes?.maxEventAt ?? null);
+      const pieceTs = nextTimestamp(maxObserved, input.revokedAt);
 
       let batchRes;
       try {
@@ -594,24 +662,26 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                          created_by AS createdBy, created_at AS createdAt, expires_at AS expiresAt,
                          revoked_at AS revokedAt, revoked_by AS revokedBy`,
             )
-            .bind(input.revokedAt, scope.userId, scope.workspaceId, input.linkId),
+            .bind(input.revokedAt, scope.userId, scope.workspaceId, linkId),
           binding
             .prepare(
               `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
                SELECT
                  lower(hex(randomblob(4)) || '-' || hex(randomblob(2)) || '-4' || substr(hex(randomblob(2)), 2) || '-' ||
                        substr('89ab', 1 + (random() & 3), 1) || substr(hex(randomblob(2)), 2) || '-' || hex(randomblob(6))),
-                 p.workspace_id, p.id, 'status', 'aprobacion_cliente', 'revision', ?, ?
+                 p.workspace_id, p.id, 'status', 'aprobacion_cliente', 'revision', ?,
+                 CASE WHEN ? > p.updated_at THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%fZ', p.updated_at, '+0.001 seconds') END
                FROM content_pieces p
                JOIN approval_link_pieces lp ON lp.workspace_id = p.workspace_id AND lp.piece_id = p.id
                WHERE changes() > 0 AND lp.workspace_id = ? AND lp.link_id = ?
                  AND lp.state = 'pendiente' AND p.status = 'aprobacion_cliente'`,
             )
-            .bind(scope.userId, input.revokedAt, scope.workspaceId, input.linkId),
+            .bind(scope.userId, pieceTs, pieceTs, scope.workspaceId, linkId),
           binding
             .prepare(
               `UPDATE content_pieces
-               SET status = 'revision', version = version + 1, updated_at = ?
+               SET status = 'revision', version = version + 1,
+                   updated_at = CASE WHEN ? > updated_at THEN ? ELSE strftime('%Y-%m-%dT%H:%M:%fZ', updated_at, '+0.001 seconds') END
                WHERE workspace_id = ? AND status = 'aprobacion_cliente'
                  AND EXISTS (
                    SELECT 1 FROM workspace_members m
@@ -625,7 +695,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                      AND l.revoked_at = ? AND l.revoked_by = ?
                  )`,
             )
-            .bind(input.revokedAt, scope.workspaceId, scope.userId, input.linkId, input.revokedAt, scope.userId),
+            .bind(pieceTs, pieceTs, scope.workspaceId, scope.userId, linkId, input.revokedAt, scope.userId),
           binding
             .prepare(
               `SELECT id, workspace_id AS workspaceId, brand_id AS brandId, label,
@@ -635,7 +705,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                WHERE workspace_id = ? AND id = ?
                LIMIT 1`,
             )
-            .bind(scope.workspaceId, input.linkId),
+            .bind(scope.workspaceId, linkId),
           binding
             .prepare(
               `SELECT lp.link_id AS linkId, lp.piece_id AS pieceId, lp.state, lp.decided_at AS decidedAt
@@ -645,7 +715,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                  AND (p.visibility = 'workspace' OR p.created_by = ?)
                ORDER BY lp.rowid ASC`,
             )
-            .bind(scope.workspaceId, input.linkId, scope.userId),
+            .bind(scope.workspaceId, linkId, scope.userId),
         ]);
       } catch (error) {
         translateApprovalSqlError(error);
@@ -684,19 +754,21 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
         throw new TenantAccessError("Solo propietarios y administradores pueden retirar piezas de aprobación");
       }
       if (!UUID_RE.test(input.pieceId)) return null;
+      const pieceId = input.pieceId.toLowerCase();
       if (!isStrictUtcIso(input.withdrawnAt)) {
         throw new ApprovalRequestError("VALIDATION", "Fecha de retirada inválida.");
       }
 
       const existing = await binding
         .prepare(
-          `SELECT status, updated_at AS updatedAt
-           FROM content_pieces
-           WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?)
+          `SELECT p.status, p.updated_at AS updatedAt,
+                  (SELECT max(e.at) FROM content_piece_events e WHERE e.workspace_id = p.workspace_id AND e.piece_id = p.id) AS maxEventAt
+           FROM content_pieces p
+           WHERE p.workspace_id = ? AND p.id = ? AND (p.visibility = 'workspace' OR p.created_by = ?)
            LIMIT 1`,
         )
-        .bind(scope.workspaceId, input.pieceId, scope.userId)
-        .first<{ status: ContentPieceStatus; updatedAt: string }>();
+        .bind(scope.workspaceId, pieceId, scope.userId)
+        .first<{ status: ContentPieceStatus; updatedAt: string; maxEventAt: string | null }>();
 
       if (!existing) {
         const liveRole = await binding
@@ -709,7 +781,8 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
         return null;
       }
 
-      const ts = nextTimestamp(existing.updatedAt, input.withdrawnAt);
+      const maxPrev = existing.maxEventAt && existing.maxEventAt > existing.updatedAt ? existing.maxEventAt : existing.updatedAt;
+      const ts = nextTimestamp(maxPrev, input.withdrawnAt);
       const [updateRes] = await binding.batch([
         binding
           .prepare(
@@ -723,7 +796,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
                )
              RETURNING ${PIECE_COLS}`,
           )
-          .bind(ts, scope.workspaceId, input.pieceId, scope.userId, scope.userId),
+          .bind(ts, scope.workspaceId, pieceId, scope.userId, scope.userId),
         binding
           .prepare(
             `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
@@ -731,7 +804,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
              FROM content_pieces p
              WHERE changes() > 0 AND p.workspace_id = ? AND p.id = ? AND p.status = 'revision' AND p.updated_at = ?`,
           )
-          .bind(crypto.randomUUID(), scope.userId, ts, scope.workspaceId, input.pieceId, ts),
+          .bind(crypto.randomUUID(), scope.userId, ts, scope.workspaceId, pieceId, ts),
       ]);
 
       const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
@@ -746,7 +819,7 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
       }
       const stillVisible = await binding
         .prepare("SELECT 1 AS ok FROM content_pieces WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?) LIMIT 1")
-        .bind(scope.workspaceId, input.pieceId, scope.userId)
+        .bind(scope.workspaceId, pieceId, scope.userId)
         .first<{ ok: number }>();
       if (!stillVisible) return null;
       throw new ApprovalRequestError("CONFLICT", "La pieza ya no está esperando aprobación del cliente.");
@@ -769,6 +842,7 @@ type RawPublicPieceRow = {
   body: string;
   state: ApprovalLinkPieceState;
   decidedAt: string | null;
+  contentSuperseded: number;
   decision: ApprovalDecision | null;
   reviewerName: string | null;
   comment: string | null;
@@ -800,52 +874,65 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
 
   async findLiveLinkByTokenHash(tokenHash: string): Promise<PublicApprovalPortalView | null> {
     return getPublicApprovalExecutor(this.publicDb).forLiveLinkByTokenHash(tokenHash, async (scope, binding) => {
+      // Revalida vigencia del enlace (`revoked_at IS NULL AND expires_at > now`) y pertenencia de marca (`p.brand_id IS l.brand_id`)
+      // atómicamente dentro del mismo batch: elimina TOCTOU de revocación y fugas cross-brand/post-decisión.
       const [headerRes, piecesRes, mediaRes] = await binding.batch([
         binding
           .prepare(
             `SELECT w.name AS workspaceName, b.name AS brandName, b.color AS brandColor
-             FROM workspaces w
+             FROM approval_links l
+             JOIN workspaces w ON w.id = l.workspace_id
              LEFT JOIN brands b
-               ON b.workspace_id = w.id AND b.id = ?
-               AND (b.visibility = 'workspace' OR (w.kind = 'personal' AND b.created_by = ?))
-             WHERE w.id = ?
+               ON b.workspace_id = l.workspace_id AND b.id = l.brand_id
+               AND (b.visibility = 'workspace' OR (w.kind = 'personal' AND b.created_by = l.created_by))
+             WHERE l.workspace_id = ? AND l.id = ?
+               AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
              LIMIT 1`,
           )
-          .bind(scope.brandId, scope.createdBy, scope.workspaceId),
+          .bind(scope.workspaceId, scope.linkId),
         binding
           .prepare(
             `SELECT p.id, p.title, p.channel, p.planned_date AS plannedDate, p.planned_time AS plannedTime,
-                    p.body, lp.state, lp.decided_at AS decidedAt,
+                    CASE WHEN ${PUBLIC_CONTENT_INTACT_SQL} THEN p.body ELSE '' END AS body,
+                    lp.state, lp.decided_at AS decidedAt,
+                    CASE WHEN ${PUBLIC_CONTENT_INTACT_SQL} THEN 0 ELSE 1 END AS contentSuperseded,
                     d.decision, d.reviewer_name AS reviewerName, d.comment, d.created_at AS decisionCreatedAt
              FROM approval_link_pieces lp
+             JOIN approval_links l ON l.workspace_id = lp.workspace_id AND l.id = lp.link_id
              JOIN workspaces w ON w.id = lp.workspace_id
              JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
              LEFT JOIN approval_decisions d
                ON d.workspace_id = lp.workspace_id AND d.link_id = lp.link_id AND d.piece_id = lp.piece_id
              WHERE lp.workspace_id = ? AND lp.link_id = ?
+               AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
                AND lp.state <> 'retirada'
                AND p.archived_at IS NULL
-               AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = ?))
+               AND p.brand_id IS l.brand_id
+               AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = l.created_by))
              ORDER BY p.planned_date ASC, (p.planned_time IS NULL) ASC, p.planned_time ASC, p.id ASC`,
           )
-          .bind(scope.workspaceId, scope.linkId, scope.createdBy),
+          .bind(scope.workspaceId, scope.linkId),
         binding
           .prepare(
             `SELECT pm.piece_id AS pieceId, a.id AS assetId, a.file_name AS fileName,
                     a.mime_type AS mimeType, a.byte_size AS byteSize, a.width, a.height, pm.position
              FROM approval_link_pieces lp
+             JOIN approval_links l ON l.workspace_id = lp.workspace_id AND l.id = lp.link_id
              JOIN workspaces w ON w.id = lp.workspace_id
              JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
              JOIN content_piece_media pm ON pm.workspace_id = lp.workspace_id AND pm.piece_id = lp.piece_id
              JOIN brand_media_assets a ON a.workspace_id = pm.workspace_id AND a.id = pm.asset_id
              WHERE lp.workspace_id = ? AND lp.link_id = ?
+               AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
                AND lp.state <> 'retirada'
                AND p.archived_at IS NULL
-               AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = ?))
-               AND (a.visibility = 'workspace' OR (w.kind = 'personal' AND a.created_by = ?))
+               AND p.brand_id IS l.brand_id
+               AND ${PUBLIC_CONTENT_INTACT_SQL}
+               AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = l.created_by))
+               AND (a.visibility = 'workspace' OR (w.kind = 'personal' AND a.created_by = l.created_by))
              ORDER BY pm.piece_id ASC, pm.position ASC, pm.created_at ASC, a.id ASC`,
           )
-          .bind(scope.workspaceId, scope.linkId, scope.createdBy, scope.createdBy),
+          .bind(scope.workspaceId, scope.linkId),
       ]);
 
       const header = (headerRes?.results?.[0] ?? null) as RawPublicHeaderRow | null;
@@ -875,6 +962,7 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
         body: p.body ?? "",
         state: p.state,
         decidedAt: p.decidedAt ?? null,
+        contentSuperseded: Boolean(p.contentSuperseded),
         decision:
           p.decision && p.reviewerName && p.decisionCreatedAt
             ? {
@@ -902,6 +990,7 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
     if (!UUID_RE.test(input.decisionId)) {
       throw new ApprovalRequestError("VALIDATION", "ID de decisión inválido.");
     }
+    const decisionId = input.decisionId.toLowerCase();
     if (!isStrictUtcIso(input.decidedAt)) {
       throw new ApprovalRequestError("VALIDATION", "Fecha de decisión inválida.");
     }
@@ -927,6 +1016,7 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
         if (!UUID_RE.test(input.pieceId)) {
           return { status: "piece_not_found" };
         }
+        const pieceId = input.pieceId.toLowerCase();
         try {
           await binding.batch([
             binding
@@ -935,10 +1025,10 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
                  VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
               )
               .bind(
-                input.decisionId,
+                decisionId,
                 scope.workspaceId,
                 scope.linkId,
-                input.pieceId,
+                pieceId,
                 input.decision,
                 reviewerName,
                 comment,
@@ -950,7 +1040,7 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
                  SET state = ?, decided_at = ?
                  WHERE workspace_id = ? AND link_id = ? AND piece_id = ? AND state = 'pendiente'`,
               )
-              .bind(input.decision, input.decidedAt, scope.workspaceId, scope.linkId, input.pieceId),
+              .bind(input.decision, input.decidedAt, scope.workspaceId, scope.linkId, pieceId),
           ]);
         } catch (error) {
           const msg = sqlErrorMessage(error);
@@ -977,7 +1067,7 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
                  WHERE l.workspace_id = ? AND l.id = ?
                  LIMIT 1`,
               )
-              .bind(input.pieceId, scope.workspaceId, scope.linkId)
+              .bind(pieceId, scope.workspaceId, scope.linkId)
               .first<{ linkLive: number; pieceState: ApprovalLinkPieceState | null }>();
 
             if (!stateRow || Number(stateRow.linkLive) !== 1) {
@@ -1001,10 +1091,10 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
           status: "recorded",
           linkId: scope.linkId,
           decision: {
-            id: input.decisionId,
+            id: decisionId,
             workspaceId: scope.workspaceId,
             linkId: scope.linkId,
-            pieceId: input.pieceId,
+            pieceId,
             decision: input.decision,
             reviewerName,
             comment,
@@ -1020,24 +1110,29 @@ export class D1ApprovalPublicRepository implements ApprovalPublicRepository {
 
   async resolveLiveMediaObject(linkId: string, assetId: string): Promise<PublicApprovalMediaObject | null> {
     if (!UUID_RE.test(assetId)) return null;
+    const normalizedAssetId = assetId.toLowerCase();
     return getPublicApprovalExecutor(this.publicDb).forLiveLinkById(linkId, async (scope, binding) => {
       const row = await binding
         .prepare(
           `SELECT a.id AS assetId, a.workspace_id AS workspaceId, a.object_path AS objectPath,
                   a.file_name AS fileName, a.mime_type AS mimeType, a.byte_size AS byteSize
            FROM approval_link_pieces lp
+           JOIN approval_links l ON l.workspace_id = lp.workspace_id AND l.id = lp.link_id
            JOIN workspaces w ON w.id = lp.workspace_id
            JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
            JOIN content_piece_media pm ON pm.workspace_id = lp.workspace_id AND pm.piece_id = lp.piece_id
            JOIN brand_media_assets a ON a.workspace_id = pm.workspace_id AND a.id = pm.asset_id
            WHERE lp.workspace_id = ? AND lp.link_id = ? AND a.id = ?
+             AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
              AND lp.state <> 'retirada'
              AND p.archived_at IS NULL
-             AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = ?))
-             AND (a.visibility = 'workspace' OR (w.kind = 'personal' AND a.created_by = ?))
+             AND p.brand_id IS l.brand_id
+             AND ${PUBLIC_CONTENT_INTACT_SQL}
+             AND (p.visibility = 'workspace' OR (w.kind = 'personal' AND p.created_by = l.created_by))
+             AND (a.visibility = 'workspace' OR (w.kind = 'personal' AND a.created_by = l.created_by))
            LIMIT 1`,
         )
-        .bind(scope.workspaceId, scope.linkId, assetId, scope.createdBy, scope.createdBy)
+        .bind(scope.workspaceId, scope.linkId, normalizedAssetId)
         .first<RawPublicMediaObjectRow>();
 
       if (!row) return null;

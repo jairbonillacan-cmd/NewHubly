@@ -195,6 +195,8 @@ export interface PublicApprovalPiece {
   body: string;
   state: ApprovalLinkPieceState;
   decidedAt: string | null;
+  /** `true` si la pieza ya cambió tras la decisión (o está en `cambios` editable) y no se muestra copy/medios en curso. */
+  contentSuperseded: boolean;
   decision: PublicApprovalPieceDecision | null;
   media: PublicApprovalMediaItem[];
 }

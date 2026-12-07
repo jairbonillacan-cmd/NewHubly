@@ -117,6 +117,7 @@ export class PublicApprovalDb {
       },
       forLiveLinkById: async (linkId, fn) => {
         if (typeof linkId !== "string" || !PUBLIC_APPROVAL_UUID_RE.test(linkId)) return null;
+        const normalizedLinkId = linkId.toLowerCase();
         await this.#ensureForeignKeys();
         const row = await this.#binding
           .prepare(
@@ -126,7 +127,7 @@ export class PublicApprovalDb {
              WHERE id = ? AND revoked_at IS NULL AND julianday(expires_at) > julianday('now')
              LIMIT 1`,
           )
-          .bind(linkId)
+          .bind(normalizedLinkId)
           .first<PublicApprovalLinkScope>();
         if (!row) return null;
         return fn(

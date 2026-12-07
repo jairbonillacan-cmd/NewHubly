@@ -3,6 +3,7 @@ import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
 import { ApprovalAccessError, ApprovalRequestError } from "@hubly/application";
+import { approvalActorId } from "@hubly/domain";
 import * as dbExports from "../src/index";
 import {
   D1ApprovalLinkRepository,
@@ -627,6 +628,287 @@ describe("ADR 0018 PR 3b: D1ApprovalLinkRepository y D1ApprovalPublicRepository 
       });
       const hubFuture = await teamRepo(U_OWNER).listHubApprovalSummary(agencyA, iso(3 * DAY_MS));
       expect(hubFuture.expiredPending.some((e) => e.pieceId === pWillExpire && e.linkId === expiringLink.id)).toBe(true);
+    });
+
+    it("regresión B1: bloquea fuga cross-brand tras cambios y oculta copy/medios editados o superados post-decisión", async () => {
+      const pCross = await newPiece(agencyA, { brandId: brandA1, title: "Pieza marca 1", body: "Copy original marca 1" });
+      const pEdit = await newPiece(agencyA, { brandId: brandA1, title: "Pieza aprobada y editada", body: "Copy aprobado v1" });
+      const pWip = await newPiece(agencyA, { brandId: brandA1, title: "Pieza con cambios WIP", body: "Copy original v1" });
+      const assetOrig = await attachMedia(agencyA, pEdit, { fileName: "v1.png", position: 0 });
+
+      const tokenHash1 = hashHex();
+      const link1 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: tokenHash1,
+        label: "Cliente Marca 1",
+        createdAt: iso(),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [pCross, pEdit, pWip],
+      });
+
+      // Cliente pide cambios en pCross y pWip, y aprueba pEdit.
+      expect((await publicRepo().recordDecision({ tokenHash: tokenHash1, pieceId: pCross, decisionId: uuid(), decision: "cambios", reviewerName: "C1", comment: "Ajustar", decidedAt: iso() })).status).toBe("recorded");
+      expect((await publicRepo().recordDecision({ tokenHash: tokenHash1, pieceId: pWip, decisionId: uuid(), decision: "cambios", reviewerName: "C1", comment: "Otro tono", decidedAt: iso() })).status).toBe("recorded");
+      expect((await publicRepo().recordDecision({ tokenHash: tokenHash1, pieceId: pEdit, decisionId: uuid(), decision: "aprobada", reviewerName: "C1", comment: null, decidedAt: iso() })).status).toBe("recorded");
+
+      // Mientras pEdit sigue aprobada intacta, L1 muestra su copy y medio.
+      const intactView = await publicRepo().findLiveLinkByTokenHash(tokenHash1);
+      const intactEdit = intactView?.pieces.find((p) => p.id === pEdit);
+      expect(intactEdit?.body).toBe("Copy aprobado v1");
+      expect(intactEdit?.contentSuperseded).toBe(false);
+      expect(intactEdit?.media.map((m) => m.assetId)).toEqual([assetOrig]);
+      expect((await publicRepo().resolveLiveMediaObject(link1.id, assetOrig))?.assetId).toBe(assetOrig);
+
+      // Vector B1a: el equipo mueve pCross a Marca Competidor 2, escribe copy confidencial y adjunta medio de Marca 2.
+      await contentRepo(U_OWNER).updatePiece({
+        workspaceId: agencyA,
+        pieceId: pCross,
+        brandId: brandA2,
+        title: "OFERTA CONFIDENCIAL COMPETIDOR 2",
+        body: "PRECIO SECRETO COMPETIDOR 2",
+      });
+      const assetBrand2 = await attachMedia(agencyA, pCross, { fileName: "competidor2.png", position: 0 });
+
+      // Vector B1b: el equipo edita pEdit (rompe client_approved) y adjunta borrador-v2.png; y edita pWip en borrador.
+      await contentRepo(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: pEdit, body: "BORRADOR V2 NO APROBADO" });
+      const assetV2 = await attachMedia(agencyA, pEdit, { fileName: "borrador-v2.png", position: 1 });
+      await contentRepo(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: pWip, body: "BORRADOR WIP INTERNO" });
+      const assetWip = await attachMedia(agencyA, pWip, { fileName: "wip.png", position: 0 });
+
+      const afterView = await publicRepo().findLiveLinkByTokenHash(tokenHash1);
+      expect(afterView).not.toBeNull();
+      const serialized = JSON.stringify(afterView);
+      // pCross desaparece por completo (ni título ni copy ni medio de Marca 2).
+      expect(afterView?.pieces.some((p) => p.id === pCross)).toBe(false);
+      expect(serialized).not.toContain("OFERTA CONFIDENCIAL COMPETIDOR 2");
+      expect(serialized).not.toContain("PRECIO SECRETO COMPETIDOR 2");
+      expect(await publicRepo().resolveLiveMediaObject(link1.id, assetBrand2)).toBeNull();
+
+      // pEdit y pWip conservan su recibo pero NO filtran copy ni medios en curso / no aprobados.
+      const viewEdit = afterView?.pieces.find((p) => p.id === pEdit);
+      expect(viewEdit?.contentSuperseded).toBe(true);
+      expect(viewEdit?.body).toBe("");
+      expect(viewEdit?.media).toEqual([]);
+      expect(serialized).not.toContain("BORRADOR V2 NO APROBADO");
+      expect(await publicRepo().resolveLiveMediaObject(link1.id, assetV2)).toBeNull();
+      expect(await publicRepo().resolveLiveMediaObject(link1.id, assetOrig)).toBeNull();
+
+      const viewWip = afterView?.pieces.find((p) => p.id === pWip);
+      expect(viewWip?.contentSuperseded).toBe(true);
+      expect(viewWip?.body).toBe("");
+      expect(viewWip?.media).toEqual([]);
+      expect(serialized).not.toContain("BORRADOR WIP INTERNO");
+      expect(await publicRepo().resolveLiveMediaObject(link1.id, assetWip)).toBeNull();
+
+      // Segundo ciclo L2 aprobado: L1 sigue superado y L2 sí sirve el contenido aprobado nuevo.
+      const tokenHash2 = hashHex();
+      const link2 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: tokenHash2,
+        label: "Ciclo 2",
+        createdAt: iso(),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [pEdit],
+      });
+      expect((await publicRepo().recordDecision({ tokenHash: tokenHash2, pieceId: pEdit, decisionId: uuid(), decision: "aprobada", reviewerName: "C1", comment: null, decidedAt: iso() })).status).toBe("recorded");
+      const viewL1AfterL2 = await publicRepo().findLiveLinkByTokenHash(tokenHash1);
+      expect(viewL1AfterL2?.pieces.find((p) => p.id === pEdit)?.contentSuperseded).toBe(true);
+      expect(await publicRepo().resolveLiveMediaObject(link1.id, assetV2)).toBeNull();
+      const viewL2 = await publicRepo().findLiveLinkByTokenHash(tokenHash2);
+      expect(viewL2?.pieces.find((p) => p.id === pEdit)?.contentSuperseded).toBe(false);
+      expect(viewL2?.pieces.find((p) => p.id === pEdit)?.body).toBe("BORRADOR V2 NO APROBADO");
+      expect((await publicRepo().resolveLiveMediaObject(link2.id, assetV2))?.assetId).toBe(assetV2);
+    });
+
+    it("regresión B2: cierra TOCTOU de revocación entre PublicApprovalDb y las lecturas públicas", async () => {
+      const piece = await newPiece(agencyA, { brandId: brandA1 });
+      await attachMedia(agencyA, piece);
+      const tokenHash = hashHex();
+      const link = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash,
+        label: null,
+        createdAt: iso(),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [piece],
+      });
+
+      // Proxy sobre D1 que revoca el enlace justo después de que PublicApprovalDb resuelva el scope y antes de la consulta del repo.
+      let revokeOnce = true;
+      const racingBinding = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === "batch") {
+            return async (stmts: D1PreparedStatement[]) => {
+              if (revokeOnce) {
+                revokeOnce = false;
+                await teamRepo(U_OWNER).revokeLink({ workspaceId: agencyA, linkId: link.id, revokedAt: iso(20) });
+              }
+              return target.batch(stmts);
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as D1Database;
+
+      const racingView = await new D1ApprovalPublicRepository(new PublicApprovalDb(racingBinding)).findLiveLinkByTokenHash(tokenHash);
+      expect(racingView).toBeNull();
+
+      // Mismo escenario TOCTOU para resolveLiveMediaObject (revocación entre forLiveLinkById y SELECT del activo).
+      const piece2 = await newPiece(agencyA, { brandId: brandA1 });
+      const asset2 = await attachMedia(agencyA, piece2);
+      const link2 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: hashHex(),
+        label: null,
+        createdAt: iso(),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [piece2],
+      });
+      let prepCount = 0;
+      const racingMediaBinding = new Proxy(db, {
+        get(target, prop, receiver) {
+          if (prop === "prepare") {
+            return (sql: string) => {
+              const stmt = target.prepare(sql);
+              if (sql.includes("FROM approval_link_pieces lp")) {
+                prepCount += 1;
+                const origFirst = stmt.first.bind(stmt);
+                return new Proxy(stmt, {
+                  get(st, sProp, sRec) {
+                    if (sProp === "bind") {
+                      return (...args: unknown[]) => {
+                        const bound = st.bind(...args);
+                        const bFirst = bound.first.bind(bound);
+                        return new Proxy(bound, {
+                          get(bt, bProp, bRec) {
+                            if (bProp === "first") {
+                              return async () => {
+                                await teamRepo(U_OWNER).revokeLink({ workspaceId: agencyA, linkId: link2.id, revokedAt: iso(20) });
+                                return bFirst();
+                              };
+                            }
+                            const bv = Reflect.get(bt, bProp, bRec);
+                            return typeof bv === "function" ? bv.bind(bt) : bv;
+                          },
+                        });
+                      };
+                    }
+                    if (sProp === "first") return origFirst;
+                    const sv = Reflect.get(st, sProp, sRec);
+                    return typeof sv === "function" ? sv.bind(st) : sv;
+                  },
+                });
+              }
+              return stmt;
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      }) as D1Database;
+
+      const racingMedia = await new D1ApprovalPublicRepository(new PublicApprovalDb(racingMediaBinding)).resolveLiveMediaObject(link2.id, asset2);
+      expect(prepCount).toBe(1);
+      expect(racingMedia).toBeNull();
+    });
+
+    it("regresión B3, B4, B5 y NB1–NB2: transitionPieceStatus post-trigger, orden cronológico en revokeLink, hub sin avisos resucitados, UUID en minúsculas y TTL caducado como VALIDATION", async () => {
+      // B3: transitionPieceStatus(aprobada -> revision) devuelve clientApproved: false coincidiendo con D1.
+      const pB3 = await newPiece(agencyA, { brandId: brandA1 });
+      const hashB3 = hashHex();
+      await teamRepo(U_OWNER).issueLink({ workspaceId: agencyA, linkId: uuid(), tokenHash: hashB3, label: null, createdAt: iso(), expiresAt: iso(7 * DAY_MS), pieceIds: [pB3] });
+      // NB1: decisionId en mayúsculas se normaliza a minúsculas y coincide con approvalActorId.
+      const upperDecisionId = uuid().toUpperCase();
+      const decB3 = await publicRepo().recordDecision({
+        tokenHash: hashB3,
+        pieceId: pB3,
+        decisionId: upperDecisionId,
+        decision: "aprobada",
+        reviewerName: "Lucía",
+        comment: null,
+        decidedAt: iso(),
+      });
+      expect(decB3.status).toBe("recorded");
+      if (decB3.status === "recorded") {
+        expect(decB3.decision.id).toBe(upperDecisionId.toLowerCase());
+      }
+      const eventsB3 = await contentRepo(U_OWNER).listPieceEvents(agencyA, pB3);
+      expect(eventsB3.some((e) => e.actorId === approvalActorId(upperDecisionId))).toBe(true);
+
+      const movedB3 = await contentRepo(U_OWNER).transitionPieceStatus({
+        workspaceId: agencyA,
+        pieceId: pB3,
+        status: "revision",
+        publishedDate: null,
+      });
+      expect(movedB3?.status).toBe("revision");
+      expect(movedB3?.clientApproved).toBe(false);
+      expect((await contentRepo(U_OWNER).findPieceById(agencyA, pB3))?.clientApproved).toBe(false);
+
+      // B4: revokeLink en el mismo ms (o tras reprogramar) no retrocede updated_at ni invierte el orden de eventos.
+      const pB4 = await newPiece(agencyA, { brandId: brandA1 });
+      const createdSameMs = (await contentRepo(U_OWNER).findPieceById(agencyA, pB4))!.updatedAt;
+      const linkB4 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: hashHex(),
+        label: null,
+        createdAt: createdSameMs,
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [pB4],
+      });
+      const afterIssue = (await contentRepo(U_OWNER).findPieceById(agencyA, pB4))!;
+      await contentRepo(U_OWNER).reschedulePiece({ workspaceId: agencyA, pieceId: pB4, plannedDate: "2026-12-28", plannedTime: "11:00" });
+      const afterReschedule = (await contentRepo(U_OWNER).findPieceById(agencyA, pB4))!;
+      await teamRepo(U_OWNER).revokeLink({ workspaceId: agencyA, linkId: linkB4.id, revokedAt: createdSameMs });
+      const afterRevoke = (await contentRepo(U_OWNER).findPieceById(agencyA, pB4))!;
+      expect(afterRevoke.updatedAt > afterIssue.updatedAt).toBe(true);
+      expect(afterRevoke.updatedAt > afterReschedule.updatedAt).toBe(true);
+      const eventsB4 = await contentRepo(U_OWNER).listPieceEvents(agencyA, pB4);
+      const statusPairs = eventsB4.filter((e) => e.kind === "status").map((e) => `${e.from}->${e.to}`);
+      expect(statusPairs).toEqual(["revision->aprobacion_cliente", "aprobacion_cliente->revision"]);
+
+      // B5: listHubApprovalSummary conserva aviso mientras siga en borrador por cambios del cliente, pero no lo resucita tras ciclo posterior.
+      const pB5 = await newPiece(agencyA, { brandId: brandA1 });
+      const hashB5 = hashHex();
+      await teamRepo(U_OWNER).issueLink({ workspaceId: agencyA, linkId: uuid(), tokenHash: hashB5, label: null, createdAt: iso(), expiresAt: iso(7 * DAY_MS), pieceIds: [pB5] });
+      await publicRepo().recordDecision({
+        tokenHash: hashB5,
+        pieceId: pB5,
+        decisionId: uuid(),
+        decision: "cambios",
+        reviewerName: "Cliente B5",
+        comment: "Cambio ciclo 1",
+        decidedAt: iso(),
+      });
+      // Editar en borrador mantiene visible el aviso.
+      await contentRepo(U_OWNER).updatePiece({ workspaceId: agencyA, pieceId: pB5, body: "Ajuste en borrador" });
+      expect((await teamRepo(U_OWNER).listHubApprovalSummary(agencyA, iso())).recentChangesRequested.some((c) => c.pieceId === pB5)).toBe(true);
+      // Subir a revision, reenviar en enlace 2, retirar y volver a borrador para trabajo interno: NO resucita el aviso viejo.
+      await contentRepo(U_OWNER).transitionPieceStatus({ workspaceId: agencyA, pieceId: pB5, status: "revision", publishedDate: null });
+      await teamRepo(U_OWNER).issueLink({ workspaceId: agencyA, linkId: uuid(), tokenHash: hashHex(), label: null, createdAt: iso(), expiresAt: iso(7 * DAY_MS), pieceIds: [pB5] });
+      await teamRepo(U_OWNER).withdrawPiece({ workspaceId: agencyA, pieceId: pB5, withdrawnAt: iso() });
+      await contentRepo(U_OWNER).transitionPieceStatus({ workspaceId: agencyA, pieceId: pB5, status: "borrador", publishedDate: null });
+      expect((await teamRepo(U_OWNER).listHubApprovalSummary(agencyA, iso())).recentChangesRequested.some((c) => c.pieceId === pB5)).toBe(false);
+
+      // NB2: issueLink con expiresAt ya caducado devuelve ApprovalRequestError con code === 'VALIDATION' (no CONFLICT).
+      const pNb2 = await newPiece(agencyA, { brandId: brandA1 });
+      await expect(
+        teamRepo(U_OWNER).issueLink({
+          workspaceId: agencyA,
+          linkId: uuid(),
+          tokenHash: hashHex(),
+          label: null,
+          createdAt: iso(-5 * DAY_MS),
+          expiresAt: iso(-1 * DAY_MS),
+          pieceIds: [pNb2],
+        }),
+      ).rejects.toMatchObject({ name: "ApprovalRequestError", code: "VALIDATION" });
     });
   });
 });

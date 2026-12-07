@@ -759,7 +759,7 @@ export class D1ContentRepository implements ContentRepository {
       if (!existing) return null;
 
       const ts = nextTimestamp(existing.updatedAt);
-      const [updateRes] = await binding.batch([
+      const batchRes = await binding.batch([
         binding
           .prepare(
             `UPDATE content_pieces
@@ -792,9 +792,13 @@ export class D1ContentRepository implements ContentRepository {
              WHERE changes() > 0 AND p.workspace_id = ? AND p.id = ? AND p.status = ? AND p.updated_at = ?`,
           )
           .bind(crypto.randomUUID(), existing.status, scope.userId, ts, scope.workspaceId, input.pieceId, input.status, ts),
+        // Releer tras triggers AFTER UPDATE (p. ej. apagado de client_approved al salir de aprobada en 0009).
+        binding
+          .prepare(`SELECT ${PIECE_COLS} FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1`)
+          .bind(scope.workspaceId, input.pieceId),
       ]);
-      const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
-      if (!row) {
+      const updatedRow = (batchRes[0]?.results?.[0] ?? null) as RawPieceRow | null;
+      if (!updatedRow) {
         const check = await binding
           .prepare(
             `SELECT
@@ -825,7 +829,8 @@ export class D1ContentRepository implements ContentRepository {
         }
         throw new Error("invalid_content_status_transition");
       }
-      return mapPiece(row);
+      const committedRow = (batchRes[2]?.results?.[0] ?? updatedRow) as RawPieceRow;
+      return mapPiece(committedRow);
     });
   }
 
