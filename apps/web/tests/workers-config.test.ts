@@ -98,6 +98,10 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     expect(prodRouting.workers_dev).toBe(false);
     expect(prodRouting.preview_urls).toBe(false);
     expect(prodRouting.routes).toEqual([{ pattern: "hubly.mx", custom_domain: true }]);
+    // Las listas de piloto y el lanzamiento general viven en el panel: un `wrangler deploy` no debe borrarlas (runbook §7).
+    expect((prod as unknown as { keep_vars?: boolean }).keep_vars).toBe(true);
+    // Los UUID de espacios de clientes nunca se escriben en el repo público.
+    for (const key of Object.keys(prod.vars)) expect(key).not.toMatch(/^HUBLY_(CHAT|CONTENT)_PILOT_WORKSPACE_IDS$/);
     expect(prod.d1_databases).toEqual([
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
