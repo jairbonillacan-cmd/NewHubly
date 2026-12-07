@@ -225,6 +225,77 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
     expect([...remaining]).toEqual([]);
   });
 
+  it("la carga de /hub no tiene N+1: el número de sentencias D1 no crece con marcas, piezas, notas, pendientes, miembros ni conversaciones (PRD 2.3)", async () => {
+    const agencyId = "33333333-3333-4333-8333-333333333333";
+    const instant = new Date("2026-11-04T18:00:00.000Z");
+    const iso = instant.toISOString();
+    setClockNowForTests(() => instant);
+    setTimeZoneResolverForTests(() => "America/Mexico_City");
+    vi.stubEnv("HUBLY_CHAT_PILOT_WORKSPACE_IDS", agencyId);
+    vi.stubEnv("HUBLY_CONTENT_PILOT_WORKSPACE_IDS", agencyId);
+
+    const localD1 = createTestD1Database();
+    seedTestUser(localD1, { id: "u-1", email: "ana@agencia.es" });
+    localD1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia Escala', 'escala', 'agency', ?, ?)").run(agencyId, iso, iso);
+    localD1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, 'u-1', 'owner', ?)").run(agencyId, iso);
+
+    let n = 0;
+    /** Añade `k` elementos de cada tipo que pinta /hub (todo visible para u-1 y dentro de la semana actual). */
+    const grow = (k: number) => {
+      for (let i = 0; i < k; i += 1) {
+        n += 1;
+        const peer = `peer-${n}`;
+        seedTestUser(localD1, { id: peer, email: `peer${n}@agencia.es` });
+        localD1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'editor', ?)").run(agencyId, peer, iso);
+        localD1.sqlite.prepare("INSERT INTO brands (id, workspace_id, created_by, visibility, name, created_at, updated_at) VALUES (?, ?, 'u-1', 'workspace', ?, ?, ?)").run(`b-${n}`, agencyId, `Marca ${n}`, iso, iso);
+        for (const [suffix, status, date, assignee] of [["hoy", "borrador", "2026-11-04", "u-1"], ["rev", "revision", "2026-11-05", null], ["venc", "idea", "2026-11-02", "u-1"]] as const) {
+          localD1.sqlite.prepare(
+            "INSERT INTO content_pieces (id, workspace_id, brand_id, created_by, visibility, title, channel, planned_date, assignee_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, 'workspace', 'Pieza', 'instagram', ?, ?, ?, ?, ?)",
+          ).run(`p-${suffix}-${n}`, agencyId, `b-${n}`, peer, date, assignee, status, iso, iso);
+        }
+        localD1.sqlite.prepare(
+          "INSERT INTO notes (id, workspace_id, created_by, visibility, title, content, is_pinned, is_archived, version, created_at, updated_at) VALUES (?, ?, 'u-1', 'workspace', 'Nota', '', 0, 0, 1, ?, ?)",
+        ).run(`n-${n}`, agencyId, iso, iso);
+        localD1.sqlite.prepare(
+          "INSERT INTO todos (id, workspace_id, created_by, visibility, title, detail, due_date, priority, is_done, brand_id, created_at, updated_at) VALUES (?, ?, 'u-1', 'workspace', 'Pendiente', '', '2026-11-04', 'medium', 0, ?, ?, ?)",
+        ).run(`t-${n}`, agencyId, `b-${n}`, iso, iso);
+        localD1.sqlite.prepare("INSERT INTO chat_conversations (workspace_id, id, kind, slug, created_at, last_message_number, last_change_number) VALUES (?, ?, 'channel', ?, ?, 0, 0)").run(agencyId, `c-${n}`, `canal-${n}`, iso);
+      }
+    };
+
+    let statements = 0;
+    const origPrepare = localD1.binding.prepare.bind(localD1.binding);
+    setD1DatabaseForTests({ ...localD1.binding, prepare(query: string) { statements += 1; return origPrepare(query); } } as typeof localD1.binding);
+    setSessionResolverForTests(() => ({ claims: { sub: "u-1", role: "authenticated" }, email: "ana@agencia.es", displayName: null }));
+
+    const countLoad = async () => {
+      statements = 0;
+      const dash = await loadWorkspaceDashboardAction(agencyId);
+      return { statements, dash };
+    };
+
+    try {
+      grow(1);
+      const small = await countLoad();
+      grow(24);
+      const large = await countLoad();
+
+      // Comprobación de que la carga grande sí pinta más datos (si no, la igualdad no probaría nada).
+      expect(large.dash.notes.length).toBeGreaterThan(small.dash.notes.length);
+      expect(large.dash.todos.length).toBeGreaterThan(small.dash.todos.length);
+      expect(large.dash.members.length).toBeGreaterThan(small.dash.members.length);
+      expect(large.dash.content).toMatchObject({ enabled: true });
+      const sum = (d: typeof small.dash) => d.content?.enabled ? d.content : null;
+      expect(sum(large.dash)?.brands?.length).toBeGreaterThan(sum(small.dash)?.brands?.length ?? 0);
+      expect(sum(large.dash)?.weekCount).toBeGreaterThan(sum(small.dash)?.weekCount ?? 0);
+      expect(small.statements).toBeGreaterThan(0);
+      expect(large.statements).toBe(small.statements);
+    } finally {
+      vi.unstubAllEnvs();
+      localD1.close();
+    }
+  });
+
   it("consolida todos en una sola lectura preservando prioridad y carga el resumen de chat en paralelo con fallback (issue 291)", async () => {
     const agencyId = "11111111-1111-4111-8111-111111111111";
     const peerId = "22222222-2222-4222-8222-222222222222";
