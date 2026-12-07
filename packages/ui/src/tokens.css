@@ -393,6 +393,17 @@ button, [role="button"], summary { user-select: none; -webkit-user-select: none;
 }
 h1, h2, h3 { text-wrap: balance; }
 p { text-wrap: pretty; }
+/* Respuesta táctil inmediata (movimiento.md: 100–150 ms ease-out) y elevación suave de tarjetas acotada a puntero fino. */
+.hubly-press { transition: transform var(--motion-quick) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+.hubly-press:active:not(:disabled) { transform: scale(0.97); }
+.hubly-card-hover { transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease); }
+@media (hover: hover) and (pointer: fine) {
+  .hubly-card-hover:hover { border-color: var(--border-control); box-shadow: var(--bento-card-shadow); transform: translateY(-0.125rem); }
+}
+/* Acordeón de preguntas y menú móvil de la landing: revelación breve sin saltar el diseño. */
+.hubly-faq-panel:not([hidden]) { animation: hubly-ui-enter var(--motion-fast) var(--motion-ease) both; }
+.hubly-faq-icon-v { transform-box: fill-box; transform-origin: center; transition: transform var(--motion-fast) var(--motion-ease), rotate var(--motion-fast) var(--motion-ease), opacity var(--motion-quick) var(--motion-ease); }
+details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
 
 :focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -717,4 +728,4 @@ p { text-wrap: pretty; }
 .hubly-aurora-1 { top: -25%; left: -15%; width: 60vmax; height: 60vmax; }
 .hubly-aurora-2 { top: 25%; right: -20%; width: 55vmax; height: 55vmax; animation-duration: 31s; animation-direction: reverse; } /* exento-movimiento: fondo elegido #250 */
 .hubly-aurora-3 { bottom: -33%; left: 25%; width: 50vmax; height: 50vmax; animation-duration: 38s; } /* exento-movimiento: fondo elegido #250 */
-@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } .hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; } .hubly-card-hover, .hubly-faq-icon-v { transition: none; } .hubly-faq-panel:not([hidden]), details[open] > .hubly-nav-menu { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; } }

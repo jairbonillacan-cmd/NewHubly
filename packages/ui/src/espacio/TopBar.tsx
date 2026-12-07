@@ -226,9 +226,7 @@ const CONTROL = "size-(--dock-control) min-w-(--dock-control) text-(--text-secon
 function ControlPopover({ icon, label, title, children }: { icon: IconName; label: string; title: string; children: ReactNode }) {
   return (
     <Popover>
-      <Popover.Trigger>
-        <Button isIconOnly variant="ghost" aria-label={label} className={CONTROL}><Icon name={icon} className="size-5" /></Button>
-      </Popover.Trigger>
+      <Button isIconOnly variant="ghost" aria-label={label} className={CONTROL}><Icon name={icon} className="size-5" /></Button>
       <Popover.Content placement="bottom end" className="hubly-pop-surface hubly-popover-scroll w-72 rounded-2xl p-4 text-(--text-primary)">
         <Popover.Dialog aria-label={title} className="flex flex-col gap-3 outline-none">
           <Popover.Heading className="m-0 text-sm font-semibold">{title}</Popover.Heading>
@@ -277,7 +275,7 @@ function Controls({ focusMode, onToggleFocus, onOpenPalette, onOpenBackground, p
           </ul>
         </ControlPopover>
         <Dropdown>
-          <Dropdown.Trigger aria-label="Vista y aspecto" className={`flex cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent hover:bg-(--hover-acento) ${CONTROL}`}>
+          <Dropdown.Trigger aria-label="Vista y aspecto" className={`hubly-press flex cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent hover:bg-(--hover-acento) ${CONTROL}`}>
             <Icon name="ajustes" className="size-5" />
           </Dropdown.Trigger>
           <Dropdown.Popover placement="bottom end" className={MENU}>

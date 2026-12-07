@@ -89,5 +89,12 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     ];
     const offenders = productDirs.flatMap(walk).filter((file) => /\bhubly-enter\b/.test(readFileSync(file, "utf8")));
     expect(offenders, `Pantallas de producto usando .hubly-enter (900 ms de landing):\n${offenders.join("\n")}`).toEqual([]);
+
+    // Microinteracciones táctiles, tarjetas con elevación acotada a puntero fino y revelación de acordeón/menú móvil.
+    expect(css).toContain(".hubly-press:active:not(:disabled) { transform: scale(0.97); }");
+    expect(css).toMatch(/@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{[^}]*\.hubly-card-hover:hover/);
+    expect(css).toContain(".hubly-faq-panel:not([hidden])");
+    expect(css).toContain("details[open] > .hubly-nav-menu");
+    expect(css).toContain(".hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; }");
   });
 });

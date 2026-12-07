@@ -112,16 +112,19 @@ export function ClientesPanel(props: ClientesPanelProps) {
           {archivadas.length > 0 && (
             <RadioGroup aria-label="Mostrar marcas" orientation="horizontal" value={pestanaVisible} onChange={(v) => setPestana(v as Pestana)} className="flex gap-1 self-start rounded-xl bg-(--glass-hover) p-1">
               {([["activas", `Activas · ${activas.length}`], ["archivadas", `Archivadas · ${archivadas.length}`]] as const).map(([id, texto]) => (
-                <Radio key={id} value={id} className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center rounded-lg px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary)" : "text-(--text-secondary)"}`}>
+                <Radio key={id} value={id} className={({ isSelected, isFocusVisible }) => `hubly-press flex min-h-11 cursor-pointer items-center rounded-lg px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--bento-card-shadow)" : "text-(--text-secondary) hover:text-(--text-primary)"}`}>
                   {texto}
                 </Radio>
               ))}
             </RadioGroup>
           )}
           {visibles.length === 0 ? (
-            <p role="status" className="m-0 py-8 text-center text-sm text-(--text-secondary)">
-              {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
-            </p>
+            <div role="status" className="hubly-ui-enter flex grow flex-col items-center justify-center gap-3 py-8 text-center">
+              <Hubi pose="comunidad" tamano={96} decorativo />
+              <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
+                {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
+              </p>
+            </div>
           ) : (
             <ul aria-label={pestanaVisible === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
               {visibles.map((marca) => (
@@ -173,7 +176,7 @@ function MarcaTarjeta({ marca, puedeGestionar, puedeCompartir, calendarioHref, o
 }) {
   const tituloId = `marca-${marca.id}`;
   return (
-    <li aria-labelledby={tituloId} data-brand-color={marca.color} className="flex min-h-28 flex-col gap-3 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-4">
+    <li aria-labelledby={tituloId} data-brand-color={marca.color} className="hubly-card-hover flex min-h-28 flex-col gap-3 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-4">
       <div className="flex items-start gap-3">
         <span aria-hidden="true" className={`size-10 shrink-0 rounded-lg border border-(--glass-line-strong) ${MARCA_COLOR_BG[marca.color]}`} />
         <div className="flex min-w-0 grow flex-col gap-1">
@@ -186,7 +189,7 @@ function MarcaTarjeta({ marca, puedeGestionar, puedeCompartir, calendarioHref, o
       </div>
       <div className="mt-auto flex flex-wrap items-center gap-1">
         {!marca.archivada && (
-          <a href={calendarioHref} className="flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold text-(--accent-primary) hover:bg-(--hover-acento)">
+          <a href={calendarioHref} className="hubly-press flex min-h-11 items-center rounded-xl px-2 text-sm font-semibold text-(--accent-primary) hover:bg-(--hover-acento)">
             Ver en el calendario
           </a>
         )}
@@ -249,7 +252,7 @@ function MarcaDialog({ formulario, puedeCompartir, onClose, onGuardar }: {
                 <RadioGroup aria-labelledby="marca-color-label" orientation="horizontal" value={color} onChange={(v) => setColor(v as CalendarioColorMarca)} className="flex gap-2">
                   {COLORES_MARCA.map((opcion) => (
                     <Radio key={opcion.id} value={opcion.id} aria-label={opcion.nombre}
-                      className={({ isSelected, isFocusVisible }) => `flex size-11 cursor-pointer items-center justify-center rounded-xl border-2 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary)" : "border-transparent"}`}>
+                      className={({ isSelected, isFocusVisible }) => `hubly-press flex size-11 cursor-pointer items-center justify-center rounded-xl border-2 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary)" : "border-transparent hover:border-(--glass-line-strong)"}`}>
                       <span aria-hidden="true" className={`size-8 rounded-lg border border-(--glass-line-strong) ${MARCA_COLOR_BG[opcion.id]}`} />
                     </Radio>
                   ))}

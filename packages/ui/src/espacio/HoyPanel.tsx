@@ -46,7 +46,7 @@ function TodoRow({ todo, note, todayDate, fresh, onToggle, onChangeVisibility }:
             <Checkbox.Indicator />
           </Checkbox.Control>
           <span className="flex min-w-0 grow flex-col gap-0.5">
-            <span className={`text-sm font-medium transition-colors ${todo.isDone ? "text-(--text-muted) line-through" : "text-(--text-primary)"}`}>{todo.title}</span>
+            <span className={`text-sm font-medium transition-[color,opacity] duration-(--motion-fast) ease-(--motion-ease) ${todo.isDone ? "opacity-65 text-(--text-muted) line-through" : "text-(--text-primary)"}`}>{todo.title}</span>
             {meta && <span className="truncate text-xs text-(--text-muted)">{meta}</span>}
             {todo.visibility === "workspace" && <span className="text-xs text-(--accent-primary)">Compartido con la agencia</span>}
           </span>
@@ -97,7 +97,7 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
                 type="button"
                 data-hoy-calendario-semana={calendarioChip.cantidad === null ? "sin-dato" : String(calendarioChip.cantidad)}
                 onClick={calendarioChip.onAbrir}
-                className="hubly-zona-tactil relative inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--accent-primary-subtle) px-2.5 py-1 text-xs font-semibold text-(--accent-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                className="hubly-press hubly-zona-tactil relative inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--accent-primary-subtle) px-2.5 py-1 text-xs font-semibold text-(--accent-primary) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
               >
                 <span>{calendarioChip.etiqueta}</span>
               </button>
@@ -139,7 +139,7 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       {!filter && done.length > 0 && (
         <Disclosure className="border-t border-(--glass-line) px-1 pb-2">
           <Disclosure.Heading>
-            <Disclosure.Trigger className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-3 py-3 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase hover:bg-(--hover-acento)">
+            <Disclosure.Trigger className="flex w-full cursor-pointer items-center justify-between rounded-lg border-0 bg-transparent px-3 py-3 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento)">
               Hechos · {done.length}
               <Disclosure.Indicator />
             </Disclosure.Trigger>

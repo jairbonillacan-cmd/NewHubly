@@ -14,7 +14,7 @@ export function PricingPlans() {
       <div role="radiogroup" aria-label="Forma de pago" data-delay="1" className="hubly-enter mx-auto mt-8 flex w-fit gap-1 rounded-full bg-(--landing-ice) p-1">
         {(["mensual", "anual"] as const).map((opcion) => (
           <button key={opcion} type="button" role="radio" aria-checked={periodo === opcion} onClick={() => setPeriodo(opcion)}
-            className="min-h-11 cursor-pointer rounded-full px-5 text-sm font-semibold text-(--text-secondary) aria-checked:bg-(--landing-card) aria-checked:text-(--text-primary) aria-checked:shadow-(--landing-shadow)">
+            className="hubly-press min-h-11 cursor-pointer rounded-full px-5 text-sm font-semibold text-(--text-secondary) aria-checked:bg-(--landing-card) aria-checked:text-(--text-primary) aria-checked:shadow-(--landing-shadow)">
             {opcion === "mensual" ? "Mensual" : "Anual"}
           </button>
         ))}
@@ -25,7 +25,7 @@ export function PricingPlans() {
           return (
             <li key={plan.id} className="flex">
               <Reveal retraso={(index + 1) as 1 | 2 | 3} className="flex w-full">
-                <article aria-labelledby={`plan-${plan.id}`} className={`relative flex w-full flex-col gap-4 rounded-(--landing-panel-radius) p-6 lg:p-7 ${plan.destacado ? "bg-(--landing-end) text-(--landing-on-end)" : "border border-(--border-default) bg-(--landing-card)"}`}>
+                <article aria-labelledby={`plan-${plan.id}`} className={`relative flex w-full flex-col gap-4 rounded-(--landing-panel-radius) p-6 lg:p-7 ${plan.destacado ? "bg-(--landing-end) text-(--landing-on-end)" : "hubly-card-hover border border-(--border-default) bg-(--landing-card)"}`}>
                   {plan.destacado && (
                     <div aria-hidden="true" className="hubly-peek absolute -top-14 right-6">
                       <Hubi pose="comunidad" tamano={96} decorativo priority="deferred" className="hubly-wiggle size-24" sizing="css" />
@@ -43,7 +43,7 @@ export function PricingPlans() {
                       </li>
                     ))}
                   </ul>
-                  <a href={plan.cta.href} className={`mt-auto inline-flex min-h-12 items-center justify-center rounded-full px-6 font-semibold hover:underline ${plan.destacado ? "bg-(--landing-on-end) text-(--landing-end)" : "bg-(--accent-primary) text-(--text-on-accent)"}`}>{plan.cta.label}</a>
+                  <a href={plan.cta.href} className={`hubly-press mt-auto inline-flex min-h-12 items-center justify-center rounded-full px-6 font-semibold hover:underline ${plan.destacado ? "bg-(--landing-on-end) text-(--landing-end)" : "bg-(--accent-primary) text-(--text-on-accent) hover:bg-(--accent-primary-hover)"}`}>{plan.cta.label}</a>
                 </article>
               </Reveal>
             </li>

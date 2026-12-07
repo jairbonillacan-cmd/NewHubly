@@ -20,7 +20,7 @@ export interface CarrilProps {
 }
 
 /** Compacto: botón cuadrado del alto del token, centrado. Completo: ocupa el ancho del carril. */
-const ITEM = "hubly-carril-item relative min-h-(--rail-item) shrink-0 cursor-pointer rounded-xl border-0";
+const ITEM = "hubly-carril-item relative min-h-(--rail-item) shrink-0 cursor-pointer rounded-xl border-0 active:scale-97 motion-reduce:transform-none";
 const FORMA = (expandido: boolean) => (expandido ? "h-(--rail-item) w-full justify-start gap-3 px-3" : "h-(--rail-item) w-(--rail-item) min-w-(--rail-item) justify-center px-0");
 
 function Item({ herramienta, activa, expandido, ficha, onSelect }: { herramienta: Herramienta; activa: boolean; expandido: boolean; ficha: string | null; onSelect: () => void }) {
@@ -106,7 +106,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
     </nav>
       {/* Botón redondo sobre el borde derecho del carril (issues 142 y 150): mismo cristal y borde; sale solo lo que mide el hueco. */}
       <Button variant="ghost" aria-expanded={expandido} aria-label={expandido ? "Contraer el carril" : "Expandir el carril"} onPress={onToggleExpandido}
-        className="hubly-carril-asa hubly-zona-tactil absolute z-10 flex size-6 min-w-6 items-center justify-center rounded-full p-0 text-(--text-secondary) data-[hovered]:text-(--text-primary)">
+        className="hubly-carril-asa hubly-zona-tactil absolute hubly-press z-10 flex size-6 min-w-6 items-center justify-center rounded-full p-0 text-(--text-secondary) data-[hovered]:text-(--text-primary)">
         <Icon name="chevron" className={`size-3.5 transition-transform duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none ${expandido ? "rotate-180" : ""}`} />
       </Button>
     </div>

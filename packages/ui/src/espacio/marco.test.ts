@@ -90,6 +90,16 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     const source = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
     expect(source).toContain("calendarHelpShortcuts");
   });
+
+  it("la barra superior no anida <button> dentro de <button> y el aviso del espacio pausa al interactuar", () => {
+    const html = render();
+    expect(html).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*<button\b/s);
+    const topbar = readFileSync(new URL("./TopBar.tsx", import.meta.url), "utf8");
+    expect(topbar).not.toContain("<Popover.Trigger>");
+    const espacio = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
+    expect(espacio).toContain("visibilitychange");
+    expect(espacio).toContain("setToastPaused");
+  });
 });
 
 describe("Carril de herramientas", () => {

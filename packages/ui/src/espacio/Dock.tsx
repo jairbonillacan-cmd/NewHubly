@@ -410,7 +410,7 @@ function DockDetails({ config, sinVista = false }: { config: DockConfig; sinVist
         {config.views.map((view) => (
           <label key={view.id} title={view.label} className="cursor-pointer">
             <input type="radio" name={name} aria-label={view.label} checked={view.selected} onChange={view.run} className="peer sr-only" />
-            <span className="flex size-(--dock-control) items-center justify-center rounded-md text-(--text-secondary) peer-checked:bg-(--surface-raised) peer-checked:text-(--accent-primary) peer-focus-visible:ring-2 peer-focus-visible:ring-(--accent-primary)"><Icon name={view.icon} /></span>
+            <span className="flex size-(--dock-control) items-center justify-center rounded-md text-(--text-secondary) transition-[background-color,color] duration-(--motion-fast) ease-(--motion-ease) peer-checked:bg-(--surface-raised) peer-checked:text-(--accent-primary) peer-focus-visible:ring-2 peer-focus-visible:ring-(--accent-primary)"><Icon name={view.icon} /></span>
           </label>
         ))}
       </div>
@@ -421,7 +421,7 @@ function DockDetails({ config, sinVista = false }: { config: DockConfig; sinVist
 
 function DockActions({ actions }: Pick<DockConfig, "actions">) {
   return actions.map((action) => (
-    <button key={action.key} type="button" onClick={action.run} title={`${action.label} (${action.key})`} className="flex h-(--dock-control) shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-(--text-secondary) hover:bg-(--hover-acento) focus-visible:ring-2 focus-visible:ring-(--accent-primary)">
+    <button key={action.key} type="button" onClick={action.run} title={`${action.label} (${action.key})`} className="hubly-press flex h-(--dock-control) shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-(--text-secondary) hover:bg-(--hover-acento) focus-visible:ring-2 focus-visible:ring-(--accent-primary)">
       <Icon name={action.icon} className="size-4 rounded-sm bg-(--icon-fill) text-(--accent-primary)" />{action.label}
     </button>
   ));

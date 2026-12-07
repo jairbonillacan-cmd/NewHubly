@@ -186,7 +186,7 @@ export function WidgetsCajon({ activos: puestos, onToggle, triggerClassName }: {
               return (
                 <li key={widget.id}>
                   <button type="button" aria-pressed={puesto} onClick={() => onToggle(widget.id)}
-                    className={`flex h-full w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left focus-visible:ring-2 focus-visible:ring-(--accent-primary) ${puesto ? "border-(--accent-primary) bg-(--hover-acento)" : "border-(--glass-line) hover:bg-(--hover-acento)"}`}>
+                    className={`hubly-press flex h-full w-full cursor-pointer flex-col items-start gap-1.5 rounded-xl border p-2.5 text-left focus-visible:ring-2 focus-visible:ring-(--accent-primary) ${puesto ? "border-(--accent-primary) bg-(--hover-acento)" : "border-(--glass-line) hover:bg-(--hover-acento)"}`}>
                     <span className="flex w-full items-center justify-between">
                       <span className="flex size-8 items-center justify-center rounded-lg bg-(--accent-primary-subtle) text-(--accent-primary)"><Icon name={widget.icon} className="size-4" /></span>
                       <span className="text-xs font-semibold text-(--accent-primary)">{puesto ? "Quitar" : "Agregar"}</span>
