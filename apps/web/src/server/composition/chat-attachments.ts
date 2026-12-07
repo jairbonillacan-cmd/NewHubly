@@ -12,7 +12,7 @@ import {
   type D1ChatAttachmentReservation,
 } from "@hubly/db";
 import { getVerifiedServerSession } from "./auth";
-import { isChatEnabled } from "./chat";
+import { isChatEnabledInRuntime } from "./chat";
 import { getD1Database } from "./d1-runtime";
 import { getStoragePort, resolveStorageRuntime } from "./storage";
 import { sanitizeWallpaperImage, sniffWallpaperType, WallpaperImageError } from "./wallpaper-image";
@@ -191,7 +191,7 @@ export function sanitizeChatAttachment(input: Uint8Array, rawName = "adjunto"): 
 
 async function openAttachmentRepo(workspaceId: string, requestHeaders?: Headers): Promise<D1ChatAttachmentRepository> {
   const { claims } = await getVerifiedServerSession(requestHeaders);
-  if (!isChatEnabled(workspaceId)) throw new ChatAccessError();
+  if (!(await isChatEnabledInRuntime(workspaceId))) throw new ChatAccessError();
   const tenant = new TenantDb(await getD1Database(), { userId: claims.sub });
   return new D1ChatAttachmentRepository(tenant, workspaceId);
 }
