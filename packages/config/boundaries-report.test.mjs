@@ -15,6 +15,7 @@ import {
   findHeroUiCssViolations,
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
+  findRawErrorLogViolations,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -417,6 +418,30 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations).toHaveLength(2);
     expect(violations[0]).toContain("uso prohibido de dangerouslySetInnerHTML sin comentario de excepción justificado");
     expect(violations[1]).toContain("asignación directa a innerHTML/outerHTML prohibida");
+  });
+
+  it("Regla 6 (Cero secretos en logs): el código del Worker no registra errores completos, solo { name, code } (NV-12)", () => {
+    expect(findRawErrorLogViolations(allCodeFiles, { repoRoot })).toEqual([]);
+
+    const violations = findRawErrorLogViolations(
+      [
+        { path: "apps/web/src/server/a.ts", content: 'console.error("fallo", err);' },
+        { path: "apps/web/src/server/b.ts", content: '\n/* bloque\nde\ncomentario */\n\nconsole.warn("x", { id }, error.message);' },
+        { path: "packages/db/src/c.ts", content: 'console.log(`ctx`, e.stack)' },
+        // Permitidos: solo campos saneados, texto fijo, comentarios y código fuera del Worker.
+        { path: "apps/web/src/server/ok.ts", content: 'console.error("fallo", { name: (error as Error | null)?.name, code });' },
+        { path: "apps/web/src/server/ok2.ts", content: 'console.error("fallo", logSafeError(err)); console.error("a, b", errors);' },
+        { path: "apps/web/src/server/ok3.ts", content: '// console.error("fallo", err);' },
+        { path: "apps/web/scripts/cli.ts", content: 'console.error(error);' },
+        { path: "apps/web/tests/x.test.ts", content: 'console.error(err);' },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      "apps/web/src/server/a.ts:1: no registres el error completo («err»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+      "apps/web/src/server/b.ts:6: no registres el error completo («error.message»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+      "packages/db/src/c.ts:1: no registres el error completo («e.stack»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+    ]);
   });
 
   it("registra packages/integrations, d1-client-cerrado, cloudflare:* y directorios de build Cloudflare (ADR 0015)", () => {

@@ -301,6 +301,62 @@ export function findHardcodedTenantViolations(files, options = {}) {
   return violations;
 }
 
+// Regla 6 (ADR 0016, «cero secretos en logs»): el código que corre en el Worker no registra errores completos.
+// Un error de D1, Better Auth o un adaptador puede arrastrar correos, tokens o SQL en `message`/`stack`/`cause`;
+// se registra solo `{ name, code }` (patrón de `api/chat/route.ts`). Detectado en `invitations.ts` (auditoría NV-12).
+const CONSOLE_CALL_RE = /\bconsole\s*\.\s*(?:error|warn|log|info|debug)\s*\(/g;
+const RAW_ERROR_ARG_RE = /^(?:err|error|e|ex|exception|cause|failure|reason)(?:\s*\.\s*(?:message|stack|cause))?$/;
+const isRuntimeSourcePath = (rel) => /^(?:apps|packages)\/[^/]+\/src\//.test(rel);
+
+/** Argumentos de nivel superior de una llamada que empieza en `openIndex` (el paréntesis de apertura). */
+function topLevelCallArgs(text, openIndex) {
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let start = openIndex + 1;
+  for (let i = openIndex; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) {
+        args.push(text.slice(start, i).trim());
+        return args;
+      }
+    } else if (ch === "," && depth === 1) {
+      args.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
+export function findRawErrorLogViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    if (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel)) continue;
+    // Como `stripComments`, pero conservando los saltos de línea para reportar la línea real.
+    const stripped = content
+      .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
+      .replace(/^[ \t]*\/\/.*$/gm, "");
+    for (const match of stripped.matchAll(CONSOLE_CALL_RE)) {
+      const openIndex = (match.index ?? 0) + match[0].length - 1;
+      const raw = topLevelCallArgs(stripped, openIndex).find((arg) => RAW_ERROR_ARG_RE.test(arg));
+      if (raw) {
+        const line = stripped.slice(0, openIndex).split("\n").length;
+        violations.push(`${rel}:${line}: no registres el error completo («${raw}»); registra solo { name, code } (ADR 0016, cero secretos en logs)`);
+      }
+    }
+  }
+  return violations;
+}
+
 // Regla 5 (#69): Sin HTML sin sanitizar (dangerouslySetInnerHTML o asignación a innerHTML/outerHTML).
 const JUSTIFIED_DANGER_COMMENT_RE = /hubly-allow-dangerously-set-inner-html:\s*\S+/;
 
