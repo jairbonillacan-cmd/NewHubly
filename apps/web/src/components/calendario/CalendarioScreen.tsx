@@ -456,7 +456,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   );
 
   return (
-    <section aria-labelledby="calendario-titulo" className="hubly-glass hubly-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
+    <section aria-labelledby="calendario-titulo" className="hubly-glass hubly-ui-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
       <h1 id="calendario-titulo" className="sr-only">Calendario editorial</h1>
       <CalendarioBarra
         titulo={tituloPeriodoCalendario(url.vista, ancla)}

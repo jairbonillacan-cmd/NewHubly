@@ -74,7 +74,7 @@ export function ClientesPanel(props: ClientesPanelProps) {
   const visibles = pestanaVisible === "activas" ? activas : archivadas;
 
   return (
-    <section aria-labelledby="clientes-titulo" className="hubly-glass hubly-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
+    <section aria-labelledby="clientes-titulo" className="hubly-glass hubly-ui-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
       <header className="flex flex-wrap items-center gap-3">
         <div className="flex min-w-0 grow flex-col">
           <h2 id="clientes-titulo" className="m-0 text-xl font-bold tracking-(--tracking-tight)">Clientes</h2>

@@ -445,7 +445,7 @@ export const Dock = forwardRef<HTMLInputElement, { config: DockConfig; extra?: R
     <div className="flex min-w-0 flex-col items-center">
       <DockStatus suggestion={config.suggestion ?? null} />
       {/* Dock en cápsulas separadas: acciones, captura y estado, cada una con su propio cristal. */}
-      <div role="toolbar" aria-label={config.label} data-delay="3" className="hubly-enter flex max-w-full min-w-0 items-center gap-2">
+      <div role="toolbar" aria-label={config.label} data-delay="3" className="hubly-ui-enter flex max-w-full min-w-0 items-center gap-2">
         <div className={DOCK_GROUP}>
           <span className={`shrink-0 px-1.5 text-xs font-semibold ${sinVista ? "hidden xl:block" : ""}`}>{config.context}</span>
           <DockActions actions={config.actions} />

@@ -39,11 +39,25 @@ const listeners = new Set<() => void>();
 
 const notify = () => listeners.forEach((listener) => listener());
 
+function syncThemeColor(): void {
+  if (typeof document === "undefined" || typeof getComputedStyle !== "function" || typeof document.querySelector !== "function") return;
+  const surface = getComputedStyle(document.documentElement).getPropertyValue("--surface-canvas").trim();
+  if (!HEX_TOKEN.test(surface)) return;
+  let meta = document.querySelector('meta[name="theme-color"]');
+  if (!meta && document.head && typeof document.createElement === "function") {
+    meta = document.createElement("meta");
+    meta.setAttribute("name", "theme-color");
+    document.head.appendChild(meta);
+  }
+  meta?.setAttribute("content", surface);
+}
+
 function apply(next: HublyThemePreference): void {
   preference = next;
   currentTheme = next === "system" ? systemTheme() : next;
   if (typeof document !== "undefined") document.documentElement.setAttribute("data-theme", currentTheme);
   reajustarAcento();
+  syncThemeColor();
 }
 
 function ensureInitialized(): void {
@@ -67,6 +81,7 @@ function ensureInitialized(): void {
     } else if (event.key === ESTILO_STORAGE_KEY && isEstilo(value)) {
       mostrarEstilo(value);
       reajustarAcento();
+      syncThemeColor();
       estiloListeners.forEach((listener) => listener());
     } else if (event.key === ACCENT_STORAGE_KEY && isAccent(value)) {
       mostrarAcento(value);
@@ -394,6 +409,7 @@ export function setEstilo(next: HublyEstilo): void {
   mostrarEstilo(next);
   setThemePreference(estilo.base);
   reajustarAcento();
+  syncThemeColor();
   estiloListeners.forEach((listener) => listener());
 }
 
@@ -486,5 +502,5 @@ export function useHublyHud() {
   return [current, setHud] as const;
 }
 
-// Al cargar en el navegador, el acento libre que pintó el arranque se ajusta al tema y estilo reales (issue 239).
-if (typeof window !== "undefined") queueMicrotask(reajustarAcento);
+// Al cargar en el navegador, el acento libre y la barra de estado móvil (theme-color) se ajustan al tema y estilo reales (issue 239).
+if (typeof window !== "undefined") queueMicrotask(() => { reajustarAcento(); syncThemeColor(); });

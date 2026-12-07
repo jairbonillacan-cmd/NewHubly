@@ -149,7 +149,7 @@ function ConversationView({ props, conversation, people }: {
           onJumpToMessage={props.onJumpToMessage}
           onToggleReaction={props.onToggleReaction} />
         {replyingTo && conversation.writable && (
-          <div role="status" aria-label="Contexto de respuesta" className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-sunken) px-3 py-2 text-xs">
+          <div role="status" aria-label="Contexto de respuesta" className="flex flex-wrap items-center justify-between gap-2 border-t border-(--border-subtle) bg-(--surface-subtle) px-3 py-2 text-xs">
             <div className="min-w-0 truncate">
               <span className="font-semibold text-(--accent-primary)">
                 Respondiendo a {replyingTo.authorId === props.userId ? "Tú" : personName(replyingTo.authorId, people.get(replyingTo.authorId))}:

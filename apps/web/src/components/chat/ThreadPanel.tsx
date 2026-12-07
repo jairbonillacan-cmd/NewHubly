@@ -173,7 +173,7 @@ export function ThreadPanel({
       <Button size="sm" variant="ghost" className={control} onPress={onClose}>Cerrar hilo</Button>
     </div>
     <div className="min-h-0 grow space-y-3 overflow-y-auto p-3">
-      <article aria-label="Mensaje principal del hilo" className="flex gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-sunken) p-3">
+      <article aria-label="Mensaje principal del hilo" className="flex gap-2.5 rounded-xl border border-(--border-subtle) bg-(--surface-subtle) p-3">
         <ChatAvatar person={rootPerson} fallbackName={rootMessage.authorId === userId ? "Tú" : undefined} />
         <div className="min-w-0 grow">
           <div className="flex flex-wrap items-baseline gap-x-2">
