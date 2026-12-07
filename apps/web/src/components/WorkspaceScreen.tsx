@@ -231,12 +231,28 @@ export function WorkspaceScreen({
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>(initialMembers);
   const [invitations, setInvitations] = useState<WorkspaceInvitationSummary[]>(initialPendingInvitations);
   const [inviteLink, setInviteLink] = useState<string | null>(null);
-  const [welcomeOpen, setWelcomeOpen] = useState(showWelcome && !initialPreferences?.onboardingCompletedAt);
-  // Persiste onboardingCompletedAt en user_preferences (#387) y limpia la URL para que recargar nunca lo reabra.
+  const isInviteWelcome = welcomeVariant === "invitacion";
+  const initialWelcomeOpen = isInviteWelcome
+    ? showWelcome && initialActiveWorkspace?.kind === "agency"
+    : showWelcome && !initialPreferences?.onboardingCompletedAt;
+  const [welcomeOpen, setWelcomeOpen] = useState(initialWelcomeOpen);
+  // Limpia ?bienvenida=... de la URL incluso cuando el onboarding ya estaba completado o no aplica en el espacio actual (P1-1, #387).
+  useEffect(() => {
+    if (welcomeOpen || typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    if (!params.has("bienvenida")) return;
+    params.delete("bienvenida");
+    const qs = params.toString();
+    window.history.replaceState(window.history.state, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
+  }, [welcomeOpen]);
+  // Persiste onboardingCompletedAt de forma atómica en user_preferences (#387) y limpia la URL para que recargar nunca lo reabra.
   const closeWelcome = () => {
     setWelcomeOpen(false);
     if (typeof window !== "undefined") {
-      window.history.replaceState(window.history.state, "", window.location.pathname);
+      const params = new URLSearchParams(window.location.search);
+      params.delete("bienvenida");
+      const qs = params.toString();
+      window.history.replaceState(window.history.state, "", `${window.location.pathname}${qs ? `?${qs}` : ""}`);
     }
     void completeUserOnboardingAction().catch(() => undefined);
   };
@@ -598,51 +614,88 @@ export function WorkspaceScreen({
       .catch(() => undefined);
   };
 
+  const isSessionRedirect = (err: unknown): boolean => {
+    const msg = err instanceof Error ? err.message : "";
+    const digest = (err as { digest?: unknown } | null)?.digest;
+    return msg.includes("Sesión caducada")
+      || msg.includes("No hay una sesión activa")
+      || (typeof digest === "string" && digest.startsWith("NEXT_REDIRECT"));
+  };
+
   const handleOnboardingAgency = async (name: string): Promise<string | null> => {
+    let created: WorkspaceSummary;
     try {
-      const created = await createAgencyWorkspaceAction({ name });
-      setInviteLink(null);
-      await reload(created.id);
-      return null;
+      created = await createAgencyWorkspaceAction({ name });
     } catch (err) {
+      if (isSessionRedirect(err)) {
+        redirectLogin();
+        return "Tu sesión caducó. Redirigiendo…";
+      }
       const msg = err instanceof Error ? err.message : "";
       const digest = (err as { digest?: unknown } | null)?.digest;
-      if (msg.includes("Sesión caducada") || msg.includes("No hay una sesión activa") || (typeof digest === "string" && digest.startsWith("NEXT_REDIRECT"))) {
-        redirectLogin();
-        return null;
-      }
       return typeof digest === "string" || !msg ? "No se pudo crear la agencia. Inténtalo de nuevo." : msg;
     }
+    setInviteLink(null);
+    // La agencia ya se creó en D1: si falla el reload, se actualiza el estado activo para no crear una agencia duplicada (P2-2).
+    try {
+      await reload(created.id);
+    } catch (err) {
+      if (isSessionRedirect(err)) {
+        redirectLogin();
+        return "Tu sesión caducó. Redirigiendo…";
+      }
+      activeWorkspaceIdRef.current = created.id;
+      setActiveWs(created);
+      setWorkspaces((prev) => [created, ...prev.filter((w) => w.id !== created.id)]);
+    }
+    return null;
   };
 
   const handleOnboardingBrand = async (input: { nombre: string; color: CalendarioColorMarca; compartida: boolean }): Promise<{ id?: string; error?: string | null }> => {
     const targetWsId = activeWorkspaceIdRef.current;
     if (!targetWsId) return { error: "No se pudo identificar el espacio activo." };
     const visibility = activeWs?.kind === "agency" || input.compartida ? "workspace" : "private";
-    const res = await createBrandAction(targetWsId, {
-      name: input.nombre,
-      color: input.color,
-      visibility,
-    }).catch(() => null);
-    if (!res?.ok) return { error: res?.message ?? "No se pudo crear la marca." };
-    return { id: res.data.id };
+    try {
+      const res = await createBrandAction(targetWsId, {
+        name: input.nombre,
+        color: input.color,
+        visibility,
+      });
+      if (!res.ok) return { error: res.message };
+      setContentBrands((prev) => [...prev.filter((b) => b.id !== res.data.id), res.data]);
+      return { id: res.data.id };
+    } catch (err) {
+      if (isSessionRedirect(err)) {
+        redirectLogin();
+        return { error: "Tu sesión caducó. Redirigiendo…" };
+      }
+      return { error: "No se pudo crear la marca. Inténtalo de nuevo." };
+    }
   };
 
   const handleOnboardingPiece = async (input: { titulo: string; canal: CalendarioCanal; marcaId?: string | null }): Promise<string | null> => {
     const targetWsId = activeWorkspaceIdRef.current;
     if (!targetWsId) return "No se pudo identificar el espacio activo.";
-    const res = await createContentPieceAction(targetWsId, {
-      title: input.titulo,
-      channel: input.canal,
-      plannedDate: todayDate,
-      brandId: input.marcaId ?? null,
-      assigneeId: currentUserId || null,
-      status: "borrador",
-      visibility: activeWs?.kind === "agency" ? "workspace" : "private",
-    }).catch(() => null);
-    if (!res?.ok) return res?.message ?? "No se pudo crear la pieza.";
-    refreshContentWeekCount(targetWsId);
-    return null;
+    try {
+      const res = await createContentPieceAction(targetWsId, {
+        title: input.titulo,
+        channel: input.canal,
+        plannedDate: todayDate,
+        brandId: input.marcaId ?? null,
+        assigneeId: currentUserId || null,
+        status: "borrador",
+        visibility: activeWs?.kind === "agency" ? "workspace" : "private",
+      });
+      if (!res.ok) return res.message;
+      refreshContentWeekCount(targetWsId);
+      return null;
+    } catch (err) {
+      if (isSessionRedirect(err)) {
+        redirectLogin();
+        return "Tu sesión caducó. Redirigiendo…";
+      }
+      return "No se pudo crear la pieza. Inténtalo de nuevo.";
+    }
   };
 
   const effectiveWelcomeVariant: BienvenidaVariante = welcomeVariant

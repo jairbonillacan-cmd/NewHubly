@@ -13,10 +13,18 @@ export async function HoyPage({ todayDate, showWelcome = false, welcomeVariant, 
     const data = await loadWorkspaceDashboardAction();
     // El espacio sale de la cookie: al volver atrás o recargar /chat tras cambiar a un espacio sin chat, se va a Hoy en vez de dar 404.
     if (chatMode && !data.chat) redirect("/hub");
-    // Persistencia en user_preferences (#387): recargar ?bienvenida=1 no reabre el onboarding si ya fue completado o descartado.
-    const shouldShowWelcome = showWelcome && !data.preferences.onboardingCompletedAt;
-    const effectiveVariant: BienvenidaVariante = welcomeVariant
-      ?? (data.activeWorkspace.kind === "agency" && data.activeWorkspace.role !== "owner" ? "invitacion" : "nuevo");
+    // Persistencia en user_preferences (#387):
+    // - ?bienvenida=invitacion solo se abre en espacios de agencia (incluso para cuentas ya registradas que aceptan una nueva invitación).
+    // - ?bienvenida=1 se abre únicamente mientras `onboardingCompletedAt` siga vacío (recargar nunca lo reabre).
+    const isInviteWelcome = welcomeVariant === "invitacion";
+    const shouldShowWelcome = isInviteWelcome
+      ? showWelcome && data.activeWorkspace.kind === "agency"
+      : showWelcome && !data.preferences.onboardingCompletedAt;
+    const effectiveVariant: BienvenidaVariante = isInviteWelcome
+      ? "invitacion"
+      : data.activeWorkspace.kind === "agency" && data.activeWorkspace.role !== "owner"
+        ? "invitacion"
+        : "nuevo";
     return (
       <WorkspaceScreen
         initialChat={data.chat ?? null}

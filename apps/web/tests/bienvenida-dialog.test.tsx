@@ -1,8 +1,12 @@
 // @vitest-environment happy-dom
+import { DEFAULT_USER_PREFERENCES } from "@hubly/contracts";
 import { BienvenidaDialog } from "@hubly/ui";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
+import { WorkspaceScreen } from "../src/components/WorkspaceScreen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -14,6 +18,12 @@ function setNativeInputValue(el: HTMLInputElement, value: string) {
   const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
   setter.call(el, value);
   el.dispatchEvent(new Event("input", { bubbles: true }));
+}
+
+function clickSubmitButton() {
+  const btn = document.body.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!;
+  expect(btn).not.toBeNull();
+  btn.click();
 }
 
 async function mountDialog(el: React.ReactElement) {
@@ -29,10 +39,11 @@ afterEach(async () => {
   container?.remove();
   root = null;
   container = null;
+  window.history.replaceState({}, "", "/hub");
 });
 
-describe("BienvenidaDialog interactivo: Onboarding 60 s y variante invitada (PRD Módulo 2.4)", () => {
-  it("recorre los 3 pasos (Tu agencia -> primera marca -> primera pieza), persiste datos reales y cierra", async () => {
+describe("BienvenidaDialog interactivo: Onboarding 60 s, Esc, viewer y limpieza de URL (PRD Módulo 2.4)", () => {
+  it("recorre los 3 pasos pulsando los botones submit reales (Tu agencia -> primera marca -> primera pieza)", async () => {
     const onClose = vi.fn();
     const onCreateAgency = vi.fn().mockResolvedValue(null);
     const onCreateBrand = vi.fn().mockResolvedValue({ id: "brand-1" });
@@ -63,67 +74,87 @@ describe("BienvenidaDialog interactivo: Onboarding 60 s y variante invitada (PRD
 
     const agencyInput = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="text"], [role="dialog"] input:not([type])')!;
     await act(async () => { setNativeInputValue(agencyInput, "Estudio Norte"); });
-    await act(async () => { document.body.querySelector<HTMLFormElement>("#onboarding-step-1")!.requestSubmit(); });
+    await act(async () => { clickSubmitButton(); });
     await flush();
 
     expect(onCreateAgency).toHaveBeenCalledWith("Estudio Norte");
     expect(document.body.textContent).toContain("Paso 2 de 3");
 
-    // Paso 2: crear primera marca.
+    // Paso 2: crear primera marca pulsando el botón submit.
     const brandInput = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="text"], [role="dialog"] input:not([type])')!;
     await act(async () => { setNativeInputValue(brandInput, "Café Aurora"); });
-    await act(async () => { document.body.querySelector<HTMLFormElement>("#onboarding-step-2")!.requestSubmit(); });
+    await act(async () => { clickSubmitButton(); });
     await flush();
 
     expect(onCreateBrand).toHaveBeenCalledWith({ nombre: "Café Aurora", color: "azul", compartida: true });
     expect(document.body.textContent).toContain("Paso 3 de 3");
 
-    // Paso 3: crear primera pieza ligada a la marca recién creada.
+    // Paso 3: crear primera pieza ligada a la marca pulsando el botón submit.
     const pieceInput = document.body.querySelector<HTMLInputElement>('[role="dialog"] input[type="text"], [role="dialog"] input:not([type])')!;
     await act(async () => { setNativeInputValue(pieceInput, "Carrusel de bienvenida"); });
-    await act(async () => { document.body.querySelector<HTMLFormElement>("#onboarding-step-final")!.requestSubmit(); });
+    await act(async () => { clickSubmitButton(); });
     await flush();
 
     expect(onCreateFirstPiece).toHaveBeenCalledWith({ titulo: "Carrusel de bienvenida", canal: "instagram", marcaId: "brand-1" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
-  it("permite omitir desde el paso 1 y en variante invitacion muestra el rol real sin ofrecer crear agencia", async () => {
-    const onClose = vi.fn();
+  it("permite cerrar con tecla Esc y en variante invitacion adapta el texto al rol viewer sin prometer compartir", async () => {
+    const onCloseEsc = vi.fn();
     await mountDialog(
       <BienvenidaDialog
         isOpen
-        onClose={onClose}
+        onClose={onCloseEsc}
         workspaceName="Mi espacio"
         contentEnabled={false}
         onCreateFirstTodo={vi.fn()}
       />,
     );
     expect(document.body.textContent).toContain("Paso 1 de 2");
-    const omitir = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent === "Omitir por ahora")!;
-    await act(async () => { omitir.click(); });
-    expect(onClose).toHaveBeenCalledTimes(1);
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+    await act(async () => {
+      dialog.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    await flush();
+    expect(onCloseEsc).toHaveBeenCalledTimes(1);
 
     await act(async () => root?.unmount());
     container?.remove();
 
-    const onCloseInvite = vi.fn();
+    const onCloseViewer = vi.fn();
     await mountDialog(
       <BienvenidaDialog
         isOpen
-        onClose={onCloseInvite}
+        onClose={onCloseViewer}
         variant="invitacion"
         workspaceName="Estudio Norte"
-        workspaceRole="editor"
+        workspaceRole="viewer"
         onCreateAgency={vi.fn()}
       />,
     );
     expect(document.body.textContent).toContain("¡Te uniste a Estudio Norte!");
-    expect(document.body.textContent).toContain("Editor");
-    expect(document.body.textContent).not.toContain("Tu agencia");
+    expect(document.body.textContent).toContain("Lectura");
+    expect(document.body.textContent).toContain("solo lectura");
+    expect(document.body.textContent).not.toContain("puedes compartirlo");
     expect(document.body.textContent).not.toContain("Nombre de tu agencia");
     const entrar = Array.from(document.body.querySelectorAll("button")).find((b) => b.textContent === "Entrar al espacio")!;
     await act(async () => { entrar.click(); });
-    expect(onCloseInvite).toHaveBeenCalledTimes(1);
+    expect(onCloseViewer).toHaveBeenCalledTimes(1);
+  });
+
+  it("WorkspaceScreen no abre BienvenidaDialog si onboardingCompletedAt ya existe y limpia ?bienvenida=1 de la URL", async () => {
+    window.history.replaceState({}, "", "/hub?bienvenida=1");
+    await mountDialog(
+      <WorkspaceScreen
+        initialStatus="ready"
+        todayDate="2026-12-07"
+        currentUserId="u1"
+        showWelcome
+        initialActiveWorkspace={{ id: "ws1", name: "Mi espacio", slug: "mi-espacio", kind: "personal", role: "owner" }}
+        initialPreferences={{ ...DEFAULT_USER_PREFERENCES, onboardingCompletedAt: "2026-12-07T18:00:00.000Z" }}
+      />,
+    );
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(window.location.search).toBe("");
   });
 });

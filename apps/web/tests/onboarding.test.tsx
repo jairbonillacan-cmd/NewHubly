@@ -59,15 +59,29 @@ describe("Onboarding 60 s en /hub?bienvenida=1 y variante invitada sobre D1 loca
     // Recargar /hub?bienvenida=1 ya NO vuelve a abrir el diálogo.
     const reloadEl = await HoyPage({ showWelcome: true, todayDate: "2026-12-07" });
     expect((reloadEl as React.ReactElement<{ showWelcome?: boolean }>).props.showWelcome).toBe(false);
+
+    // En un espacio personal, ?bienvenida=invitacion nunca abre diálogo de agencia (P1-1).
+    const personalInviteEl = await HoyPage({ showWelcome: true, welcomeVariant: "invitacion", todayDate: "2026-12-07" });
+    expect((personalInviteEl as React.ReactElement<{ showWelcome?: boolean }>).props.showWelcome).toBe(false);
   });
 
-  it("un usuario invitado a una agencia entra con variante invitacion y su rol real sin ofrecer crear agencia", async () => {
+  it("un usuario ya registrado que acepta una invitación entra con variante invitacion y rol real, incluso tras haber completado onboarding previo", async () => {
     d1 = createTestD1Database();
     setD1DatabaseForTests(d1.binding);
     const ownerId = crypto.randomUUID();
     const invitedId = crypto.randomUUID();
     seedTestUser(d1, { id: ownerId, email: "dueno@agencia.mx", emailVerified: true });
     seedTestUser(d1, { id: invitedId, email: "editora@agencia.mx", emailVerified: true });
+
+    // La persona invitada ya completó onboarding en su cuenta anteriormente.
+    setSessionResolverForTests(() => ({
+      claims: { sub: invitedId, role: "authenticated" },
+      email: "editora@agencia.mx",
+      emailVerified: true,
+      displayName: "Editora",
+    }));
+    const prevCtx = await ensureAuthenticatedWorkspace();
+    await completeUserOnboardingUseCase(prevCtx)();
 
     setSessionResolverForTests(() => ({
       claims: { sub: ownerId, role: "authenticated" },
@@ -88,6 +102,7 @@ describe("Onboarding 60 s en /hub?bienvenida=1 y variante invitada sobre D1 loca
     }));
     await acceptWorkspaceInvitationByToken(invitationPath, d1.binding);
 
+    // ?bienvenida=invitacion abre la bienvenida breve de agencia incluso si onboardingCompletedAt ya estaba guardado (P1-1).
     const inviteEl = await HoyPage({ showWelcome: true, welcomeVariant: "invitacion", todayDate: "2026-12-07" });
     const props = (inviteEl as React.ReactElement<{ showWelcome?: boolean; welcomeVariant?: string }>).props;
     expect(props.showWelcome).toBe(true);

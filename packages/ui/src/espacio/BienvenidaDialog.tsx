@@ -173,7 +173,9 @@ export function BienvenidaDialog({
                 </p>
               </div>
               <p className="m-0 rounded-xl bg-(--glass-hover) px-3.5 py-2.5 text-xs leading-relaxed text-(--text-secondary)">
-                Lo que crees como <strong className="text-(--text-primary)">privado</strong> solo lo ves tú; cuando esté listo, puedes compartirlo con la agencia.
+                {workspaceRole === "viewer"
+                  ? "Tu acceso es de solo lectura sobre el contenido compartido del equipo. Tus notas y pendientes personales siguen siendo privados."
+                  : <>Lo que crees como <strong className="text-(--text-primary)">privado</strong> solo lo ves tú; cuando esté listo, puedes compartirlo con la agencia.</>}
               </p>
             </div>
             <div className="shrink-0 border-t border-(--glass-line) px-5 pt-3 pb-4 sm:px-6">

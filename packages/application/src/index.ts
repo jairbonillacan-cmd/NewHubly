@@ -549,10 +549,12 @@ export async function changeTodoVisibility(
   await todoRepo.save(updated); return updated;
 }
 
-// Preferencias visuales por persona (#83). La tabla solo deja leer y escribir las propias (RLS); aquí se validan y se completan.
+// Preferencias visuales por persona (#83). La tabla solo deja leer y escribir las propias (TenantDb); aquí se validan y se completan.
 export interface UserPreferencesRepository {
   get(userId: string): Promise<UserPreferences | null>;
   upsert(userId: string, preferences: UserPreferences): Promise<UserPreferences>;
+  /** Actualización atómica dedicada que no pisa preferencias visuales concurrentes (Issue #387). */
+  markOnboardingCompleted?(userId: string, completedAt: string): Promise<UserPreferences>;
 }
 
 export async function getUserPreferences(repo: UserPreferencesRepository, ctx: Pick<AppContext, 'userId'>): Promise<UserPreferences> {
@@ -570,11 +572,19 @@ export async function saveUserPreferences(repo: UserPreferencesRepository, patch
   return repo.upsert(ctx.userId, userPreferencesSchema.parse({ ...current, ...changes }));
 }
 
-/** Marca el onboarding de 60 s como completado/descartado usando el reloj del servidor (idempotente y monotónico, Issue #387). */
+/** Marca el onboarding de 60 s como completado/descartado usando el reloj del servidor (atómico, idempotente y monotónico, Issue #387). */
 export async function completeUserOnboarding(repo: UserPreferencesRepository, clock: Clock, ctx: Pick<AppContext, 'userId'>): Promise<UserPreferences> {
+  const nowIso = clock.now().toISOString();
+  if (repo.markOnboardingCompleted) {
+    const saved = await repo.markOnboardingCompleted(ctx.userId, nowIso);
+    const parsed = userPreferencesSchema.safeParse(saved);
+    return parsed.success
+      ? { ...parsed.data, onboardingCompletedAt: parsed.data.onboardingCompletedAt ?? nowIso }
+      : { ...DEFAULT_USER_PREFERENCES, visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels], onboardingCompletedAt: nowIso };
+  }
   const current = await getUserPreferences(repo, ctx);
   if (current.onboardingCompletedAt) return current;
-  return repo.upsert(ctx.userId, userPreferencesSchema.parse({ ...current, onboardingCompletedAt: clock.now().toISOString() }));
+  return repo.upsert(ctx.userId, userPreferencesSchema.parse({ ...current, onboardingCompletedAt: nowIso }));
 }
 
 

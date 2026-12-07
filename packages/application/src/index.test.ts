@@ -178,6 +178,21 @@ describe('Preferencias por persona (#83 y #387)', () => {
     // Un cambio posterior de tema conserva onboardingCompletedAt y tampoco acepta falsificarlo en el patch.
     const saved = await saveUserPreferences(repo, { theme: 'dark', onboardingCompletedAt: null } as never, { userId: 'u-1' });
     expect(saved).toMatchObject({ wallpaper: 'tinta', panelOpacity: 64, theme: 'dark', layoutMode: 'free', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
+    // Si el repositorio implementa markOnboardingCompleted atómico, completeUserOnboarding lo usa directamente sin read-modify-write.
+    let atomicCalled = 0;
+    const atomicRepo = {
+      ...repo,
+      markOnboardingCompleted: async (userId: string, at: string) => {
+        atomicCalled += 1;
+        const cur = (store.get(userId) as Record<string, unknown> | undefined) ?? {
+          wallpaper: 'tinta', panelOpacity: 64, layoutMode: 'free', visiblePanels: ['today'], theme: 'dark',
+        };
+        return { ...cur, onboardingCompletedAt: (cur.onboardingCompletedAt as string | null) ?? at } as never;
+      },
+    };
+    const atomicRes = await completeUserOnboarding(atomicRepo, clk2, { userId: 'u-1' });
+    expect(atomicCalled).toBe(1);
+    expect(atomicRes).toMatchObject({ theme: 'dark', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
     expect(await getUserPreferences(repo, { userId: 'u-2' })).toMatchObject({ wallpaper: 'contornos', onboardingCompletedAt: null });
     await expect(saveUserPreferences(repo, { panelOpacity: 20 }, { userId: 'u-1' })).rejects.toThrow();
   });

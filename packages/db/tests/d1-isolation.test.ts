@@ -219,21 +219,31 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
       wsOutsider.createInvitationWithTokenHash({ workspaceId: lastAgency, email: "inv21@hubly.mx", role: "viewer", tokenHash: await sha256Hex("inv-21") }),
     ).rejects.toThrow(/20 invitaciones/i);
 
-    // Preferencias: ni siquiera un compañero de la misma agencia puede leer o escribir preferencias ajenas; onboardingCompletedAt es monotónico (0008)
+    // Preferencias: aislamiento cross-user, CHECK en onboarding_completed_at y markOnboardingCompleted atómico sin lost-update (0008, #387)
     const prefsOwner = new D1UserPreferencesRepository(tenantOf(U_OWNER));
     const prefsAdmin = new D1UserPreferencesRepository(tenantOf(U_ADMIN));
     await prefsOwner.upsert(U_OWNER, { wallpaper: "aurora", panelOpacity: 85, layoutMode: "focus", visiblePanels: ["today"], theme: "dark" });
     expect((await prefsOwner.get(U_OWNER))?.wallpaper).toBe("aurora");
     expect((await prefsOwner.get(U_OWNER))?.onboardingCompletedAt).toBeNull();
+    // CHECK SQL rechaza cadenas vacías o en blanco en onboarding_completed_at.
+    await expect(
+      testEnv.DB.prepare("UPDATE user_preferences SET onboarding_completed_at = '   ' WHERE user_id = ?").bind(U_OWNER).run(),
+    ).rejects.toThrow();
     const firstOnboarding = "2026-12-07T18:00:00.000Z";
-    const completed = await prefsOwner.upsert(U_OWNER, { wallpaper: "aurora", panelOpacity: 85, layoutMode: "focus", visiblePanels: ["today"], theme: "dark", onboardingCompletedAt: firstOnboarding });
-    expect(completed.onboardingCompletedAt).toBe(firstOnboarding);
-    // Escritura concurrente o posterior sin onboardingCompletedAt o con fecha distinta conserva el valor inicial.
+    const marked = await prefsOwner.markOnboardingCompleted(U_OWNER, firstOnboarding);
+    // Conserva las preferencias visuales existentes (aurora/dark/focus) y establece onboardingCompletedAt.
+    expect(marked).toMatchObject({ wallpaper: "aurora", panelOpacity: 85, layoutMode: "focus", theme: "dark", onboardingCompletedAt: firstOnboarding });
+    // Una segunda llamada posterior con fecha distinta conserva el timestamp original sin sobrescribir preferencias visuales.
+    const markedAgain = await prefsOwner.markOnboardingCompleted(U_OWNER, "2026-12-09T09:00:00.000Z");
+    expect(markedAgain).toMatchObject({ wallpaper: "aurora", theme: "dark", onboardingCompletedAt: firstOnboarding });
+    // Escritura visual posterior sin onboardingCompletedAt también conserva el timestamp inicial.
     const preserved = await prefsOwner.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 80, layoutMode: "free", visiblePanels: ["today"], theme: "light", onboardingCompletedAt: null });
     expect(preserved.onboardingCompletedAt).toBe(firstOnboarding);
     expect((await prefsOwner.get(U_OWNER))?.onboardingCompletedAt).toBe(firstOnboarding);
+    // Aislamiento estricto: ni admin de la misma agencia puede leer, escribir ni marcar onboarding ajeno.
     await expect(prefsAdmin.get(U_OWNER)).rejects.toThrow(TenantAccessError);
     await expect(prefsAdmin.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 70, layoutMode: "free", visiblePanels: ["today"], theme: "light" })).rejects.toThrow(TenantAccessError);
+    await expect(prefsAdmin.markOnboardingCompleted(U_OWNER, firstOnboarding)).rejects.toThrow(TenantAccessError);
 
     // Presencia y avatares: visible para compañero activo de agencia, pero ya no tras remoción ni para un tercero
     const presOwner = new D1UserPresenceRepository(tenantOf(U_OWNER));
