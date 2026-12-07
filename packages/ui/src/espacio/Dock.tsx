@@ -3,6 +3,7 @@
 import { Button, Chip, Kbd, Popover, Slider, Switch, ToggleButton } from "@heroui/react";
 import { forwardRef, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ColorArea, ColorField, ColorPicker, ColorSlider, ColorSwatch, ColorSwatchPicker, ColorSwatchPickerItem, ColorThumb, FileTrigger, Input, Radio, RadioGroup, SliderTrack, parseColor, type Color } from "react-aria-components";
+import { MARCA_COLOR_BG } from "../calendario/types";
 import { HubiFace } from "../components/brand/HublyLogo";
 import { HUBLY_ACCENTS, HUBLY_ESTILOS, HUBLY_HUD, setAccentColor, useHublyAccent, useHublyAccentColor, useHublyEstilo, useHublyHud, useHublyTheme, type HublyAccent, type HublyEstilo, type HublyHud } from "../landing/ThemeToggle";
 import { Icon } from "./icons";
@@ -344,10 +345,13 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
   );
 }
 
-export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(function CaptureField({ label, hint, shortcut, submitIcon, chips, linked, onSubmit, error }, ref) {
+export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(function CaptureField({ label, hint, shortcut, submitIcon, chips, linked, brandPicker, onSubmit, error }, ref) {
   const [text, setText] = useState("");
   const tokens = text.trim() ? chips(text) : [];
   const errorId = useId();
+  const selectedBrand = brandPicker?.selectedBrandId
+    ? brandPicker.brands.find((b) => b.id === brandPicker.selectedBrandId) ?? null
+    : null;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!text.trim()) return;
@@ -356,9 +360,15 @@ export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(func
   };
   return (
     <form onSubmit={submit} className="relative flex min-w-0 grow items-center gap-1.5">
-      {(tokens.length > 0 || linked) && (
+      {(tokens.length > 0 || linked || selectedBrand) && (
         <div className="hubly-pop hubly-pop-surface absolute right-0 bottom-full left-0 mb-2 flex flex-wrap items-center gap-1 rounded-xl p-2">
           {linked && <Button size="sm" variant="secondary" onPress={linked.remove} aria-label={`Quitar el vínculo con la nota ${linked.label}`} className="min-h-(--dock-control)">Nota: {linked.label} ×</Button>}
+          {selectedBrand && brandPicker && (
+            <Button size="sm" variant="secondary" onPress={() => brandPicker.onSelect(null)} aria-label={`Quitar marca ${selectedBrand.nombre}`} className="min-h-(--dock-control) gap-1.5">
+              <span aria-hidden="true" className={`size-2 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[selectedBrand.color]}`} />
+              Marca: {selectedBrand.nombre} ×
+            </Button>
+          )}
           {tokens.map((chip) => <Chip key={chip.label} color={chip.color} variant="soft" size="sm">{chip.label}</Chip>)}
         </div>
       )}
@@ -368,6 +378,50 @@ export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(func
           className="min-w-0 grow border-0 bg-transparent text-base text-(--text-primary) outline-none placeholder:text-(--text-muted) lg:text-sm" />
         <Kbd className="hidden shrink-0 xl:inline-flex"><Kbd.Content>{shortcut}</Kbd.Content></Kbd>
       </label>
+      {brandPicker && brandPicker.brands.length > 0 && (
+        <Popover>
+          <Button
+            type="button"
+            variant="ghost"
+            isIconOnly
+            aria-label={selectedBrand ? `Marca vinculada: ${selectedBrand.nombre}. Cambiar marca` : "Vincular marca al pendiente"}
+            className="h-(--dock-control) w-(--dock-control) min-w-(--dock-control) shrink-0"
+          >
+            {selectedBrand ? (
+              <span aria-hidden="true" className={`size-3 rounded-full border border-(--accent-primary) ${MARCA_COLOR_BG[selectedBrand.color]}`} />
+            ) : (
+              <Icon name="equipo" className="size-4 text-(--text-secondary)" />
+            )}
+          </Button>
+          <Popover.Content placement="top" className="hubly-pop-surface hubly-popover-scroll w-56 rounded-xl p-2 text-(--text-primary)">
+            <Popover.Dialog aria-label="Elegir marca para el pendiente" className="flex flex-col gap-1 outline-none">
+              <Popover.Heading className="m-0 px-2 py-1 text-xs font-semibold text-(--text-secondary)">Marca (opcional)</Popover.Heading>
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedBrand === null ? "secondary" : "ghost"}
+                className="min-h-11 justify-start text-xs"
+                onPress={() => brandPicker.onSelect(null)}
+              >
+                Sin marca
+              </Button>
+              {brandPicker.brands.map((brand) => (
+                <Button
+                  key={brand.id}
+                  type="button"
+                  size="sm"
+                  variant={selectedBrand?.id === brand.id ? "secondary" : "ghost"}
+                  className="min-h-11 justify-start gap-2 text-xs"
+                  onPress={() => brandPicker.onSelect(brand.id)}
+                >
+                  <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[brand.color]}`} />
+                  <span className="truncate">{brand.nombre}</span>
+                </Button>
+              ))}
+            </Popover.Dialog>
+          </Popover.Content>
+        </Popover>
+      )}
       <Button type="submit" variant="primary" className="h-(--dock-control) shrink-0 gap-1 px-2">{submitIcon} Agregar</Button>
       {error && <span id={errorId} role="alert" className="sr-only">{error}</span>}
     </form>

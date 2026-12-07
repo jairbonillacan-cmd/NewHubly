@@ -15,7 +15,13 @@ export async function HoyPage({ todayDate, showWelcome = false, herramienta, cha
     if (chatMode && !data.chat) redirect("/hub");
     return (
       <WorkspaceScreen
-        initialChat={data.chat ?? null} initialContentEnabled={data.content?.enabled ?? false} initialContentWeekCount={data.content?.weekCount ?? null} chatMode={chatMode} initiallyUnread={initiallyUnread}
+        initialChat={data.chat ?? null}
+        initialContentEnabled={data.content?.enabled ?? false}
+        initialContentWeekCount={data.content?.weekCount ?? null}
+        initialContentHubSummary={data.content?.hubSummary ?? null}
+        initialContentBrands={data.content?.brands ?? []}
+        chatMode={chatMode}
+        initiallyUnread={initiallyUnread}
         initialStatus="ready" todayDate={todayDate ?? data.todayDate} initialTimezone={data.timezone}
         initialNotes={data.notes} initialHasMoreNotes={data.hasMoreNotes} initialTodos={data.todos} currentUserId={data.currentUserId}
         initialActiveWorkspace={data.activeWorkspace} initialWorkspaces={data.workspaces}

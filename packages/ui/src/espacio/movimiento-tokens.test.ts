@@ -84,6 +84,7 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
       resolve(root, "packages/ui/src/espacio"),
       resolve(root, "packages/ui/src/calendario"),
       resolve(root, "packages/ui/src/clientes"),
+      resolve(root, "packages/ui/src/contenido"),
       resolve(root, "apps/web/src/components"),
       resolve(root, "apps/web/src/app/(public)/login"),
     ];

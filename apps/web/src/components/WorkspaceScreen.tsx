@@ -1,9 +1,9 @@
 "use client";
-import { canEditItem, parseQuickCapture, suggestOverdueTodos } from "@hubly/application";
+import { canEditItem, parseQuickCapture, suggestOverdueTodos, type Brand, type HubContentSummary } from "@hubly/application";
 import { createTodoSchema, type PresenceStatus, type UserPreferences } from "@hubly/contracts";
-import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, type HerramientaId, type CaptureInput, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
+import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type HerramientaId, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
 import dynamic from "next/dynamic";
-import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   archiveNoteAction, changeNoteVisibilityAction, changeTodoVisibilityAction, changeWorkspaceMemberRoleAction, createAgencyWorkspaceAction,
   createNoteAction, createTodoAction, createTodoFromNoteAction, exportWorkspaceAction, inviteWorkspaceMemberAction, loadMoreNotesAction, loadWorkspaceDashboardAction,
@@ -12,7 +12,7 @@ import {
   type WorkspaceInvitationSummary, type WorkspaceMemberSummary, type WorkspaceNote, type WorkspaceSummary, type WorkspaceTodo, type WorkspaceTodoView,
 } from "../actions";
 import { signOutAction } from "../actions/auth";
-import { countWeekContentPiecesAction } from "../actions/content";
+import { countWeekContentPiecesAction, loadHubContentSummaryAction } from "../actions/content";
 import { createLatestWins } from "./latest-wins";
 import { createNoteSaveQueue } from "./note-save-queue";
 import { syncDocumentTitleMentions } from "./chat/title-mentions";
@@ -31,6 +31,11 @@ const CalendarioScreen = dynamic(() => import("./calendario/CalendarioScreen").t
 const ClientesScreen = dynamic(() => import("./clientes/ClientesScreen").then((mod) => mod.ClientesScreen), {
   ssr: false,
   loading: () => <section aria-label="Cargando clientes" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+});
+// Contenido (compositor y biblioteca de medios, ADR 0017): solo se descarga al abrirla en espacios del piloto.
+const ContenidoScreen = dynamic(() => import("./contenido/ContenidoScreen").then((mod) => mod.ContenidoScreen), {
+  ssr: false,
+  loading: () => <section aria-label="Cargando contenido" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
 });
 
 export type ScreenStatus = "loading" | "unauthenticated" | "error" | "ready";
@@ -60,6 +65,10 @@ export interface WorkspaceScreenProps {
   initialContentEnabled?: boolean;
   /** Piezas planeadas esta semana para el chip de Hoy (issue 196). */
   initialContentWeekCount?: number | null;
+  /** Resumen editorial de Hoy (ADR 0017): piezas para hoy/atrasadas y en revisión. */
+  initialContentHubSummary?: HubContentSummary | null;
+  /** Marcas activas visibles en el espacio (ADR 0017) para vincular pendientes y distintivos en Hoy. */
+  initialContentBrands?: Brand[];
   chatMode?: boolean;
   initiallyUnread?: boolean;
   onSavePreferences?: (patch: Partial<UserPreferences>) => Promise<unknown>;
@@ -147,7 +156,12 @@ export function itemPermissions(ws: WorkspaceSummary | undefined, currentUserId:
 
 const toEspacioTodo = (t: WorkspaceTodo, ws: WorkspaceSummary | undefined, userId: string): EspacioTodo => {
   const { canChangeVisibility } = itemPermissions(ws, userId, t.createdBy);
-  return { id: t.id, title: t.title, detail: t.detail, priority: t.priority, dueDate: t.dueDate ?? null, isDone: t.isDone, noteId: t.noteId ?? null, ...(ws?.kind === "agency" ? { visibility: t.visibility ?? "private", canChangeVisibility: Boolean(canChangeVisibility) } : {}) };
+  return {
+    id: t.id, title: t.title, detail: t.detail, priority: t.priority, dueDate: t.dueDate ?? null, isDone: t.isDone, noteId: t.noteId ?? null,
+    ...(t.brandId !== undefined ? { brandId: t.brandId } : {}),
+    ...(t.pieceId !== undefined ? { pieceId: t.pieceId } : {}),
+    ...(ws?.kind === "agency" ? { visibility: t.visibility ?? "private", canChangeVisibility: Boolean(canChangeVisibility) } : {}),
+  };
 };
 const toEspacioNote = (n: WorkspaceNote, ws: WorkspaceSummary | undefined, userId: string): EspacioNote => {
   const { canChangeVisibility, readOnly } = itemPermissions(ws, userId, n.createdBy);
@@ -195,7 +209,7 @@ export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
   todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
   currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, onSavePreferences,
-  initialChat = null, initialContentEnabled = false, initialContentWeekCount = null, chatMode = false, initiallyUnread = false,
+  initialChat = null, initialContentEnabled = false, initialContentWeekCount = null, initialContentHubSummary = null, initialContentBrands = [], chatMode = false, initiallyUnread = false,
   onRetry, onLoginRedirect, onTimezoneRefresh, onSignOut, onSaveNote, onCreateTodo, onToggleTodo, onExport,
 }: WorkspaceScreenProps) {
   const [todos, setTodos] = useState<WorkspaceTodo[]>(initialTodos);
@@ -208,6 +222,9 @@ export function WorkspaceScreen({
   const [chat, setChat] = useState(initialChat);
   const [contentEnabled, setContentEnabled] = useState(initialContentEnabled);
   const [contentWeekCount, setContentWeekCount] = useState<number | null>(initialContentWeekCount);
+  const [contentHubSummary, setContentHubSummary] = useState<HubContentSummary | null>(initialContentHubSummary);
+  const [contentBrands, setContentBrands] = useState<Brand[]>(initialContentBrands);
+  const [selectedContentPieceId, setSelectedContentPieceId] = useState<string | null>(null);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>(initialMembers);
@@ -284,6 +301,33 @@ export function WorkspaceScreen({
     }
   }, [initialTimezone, onTimezoneRefresh]);
 
+  const contenidoMarcas = useMemo<EspacioMarcaBadge[]>(
+    () => (contentEnabled ? contentBrands.map((b) => ({ id: b.id, nombre: b.name, color: b.color })) : []),
+    [contentEnabled, contentBrands],
+  );
+  const contenidoResumen = useMemo<EspacioContenidoResumen | undefined>(() => {
+    if (!contentEnabled || !contentHubSummary) return undefined;
+    const brandMap = new Map(contentBrands.map((b) => [b.id, b]));
+    const mapItem = (p: HubContentSummary["dueTodayOrOverdue"][number]) => {
+      const b = p.brandId ? brandMap.get(p.brandId) : undefined;
+      return {
+        id: p.id,
+        titulo: p.title,
+        marcaId: p.brandId,
+        marcaNombre: b?.name ?? null,
+        marcaColor: b?.color ?? null,
+        canal: p.channel,
+        estado: p.status,
+        fecha: p.plannedDate,
+        atrasada: esPiezaAtrasada({ fecha: p.plannedDate, estado: p.status }, todayDate),
+      };
+    };
+    return {
+      paraHoyOAtrasadas: contentHubSummary.dueTodayOrOverdue.map(mapItem),
+      enRevision: contentHubSummary.pendingReview.map(mapItem),
+    };
+  }, [contentEnabled, contentHubSummary, contentBrands, todayDate]);
+
   if (initialStatus !== "ready") {
     if (initialStatus === "loading") return <EspacioEstado busy message="Cargando tu espacio de trabajo…" />;
     if (initialStatus === "unauthenticated") {
@@ -299,16 +343,27 @@ export function WorkspaceScreen({
   }
 
   const handleCapture = async (input: CaptureInput): Promise<boolean> => {
-    const parsed = createTodoSchema.safeParse({ title: input.title, priority: input.priority, dueDate: input.dueDate, noteId: input.noteId });
+    const parsed = createTodoSchema.safeParse({
+      title: input.title,
+      priority: input.priority,
+      dueDate: input.dueDate,
+      noteId: input.noteId,
+      ...(input.brandId ? { brandId: input.brandId } : {}),
+      ...(input.pieceId ? { pieceId: input.pieceId } : {}),
+    });
     if (!parsed.success) { setCaptureError(parsed.error.issues[0]?.message ?? "Datos inválidos"); return false; }
     setCaptureError(null);
     let created = false;
     await runSafe("No se pudo crear el pendiente.", async () => {
+      const linkFields = {
+        ...(parsed.data.brandId ? { brandId: parsed.data.brandId } : {}),
+        ...(parsed.data.pieceId ? { pieceId: parsed.data.pieceId } : {}),
+      };
       const todo = onCreateTodo
         ? await onCreateTodo({ title: parsed.data.title, priority: parsed.data.priority, dueDate: parsed.data.dueDate ?? null, noteId: parsed.data.noteId ?? null })
         : parsed.data.noteId
-          ? await createTodoFromNoteAction(parsed.data.noteId, { title: parsed.data.title, priority: parsed.data.priority, dueDate: parsed.data.dueDate ?? todayDate }, wsId)
-          : await createTodoAction({ title: parsed.data.title, priority: parsed.data.priority, dueDate: parsed.data.dueDate ?? null }, wsId);
+          ? await createTodoFromNoteAction(parsed.data.noteId, { title: parsed.data.title, priority: parsed.data.priority, dueDate: parsed.data.dueDate ?? todayDate, ...linkFields }, wsId)
+          : await createTodoAction({ title: parsed.data.title, priority: parsed.data.priority, dueDate: parsed.data.dueDate ?? null, ...linkFields }, wsId);
       setTodos((prev) => [todo, ...prev.filter((t) => t.id !== todo.id)]);
       created = true;
     });
@@ -444,6 +499,9 @@ export function WorkspaceScreen({
     setChat(fresh.chat ?? null);
     setContentEnabled(fresh.content?.enabled ?? false);
     setContentWeekCount(fresh.content?.weekCount ?? null);
+    setContentHubSummary(fresh.content?.hubSummary ?? null);
+    setContentBrands(fresh.content?.brands ?? []);
+    if (!sameWorkspace) setSelectedContentPieceId(null);
     activeWorkspaceIdRef.current = fresh.activeWorkspace.id;
     setActiveWs(fresh.activeWorkspace); setWorkspaces(fresh.workspaces); setMembers(fresh.members); setInvitations(fresh.pendingInvitations);
     if (sameWorkspace) {
@@ -529,6 +587,11 @@ export function WorkspaceScreen({
         if (res.ok && activeWorkspaceIdRef.current === targetWsId) setContentWeekCount(res.data);
       })
       .catch(() => undefined);
+    void loadHubContentSummaryAction(targetWsId, todayDate)
+      .then((res) => {
+        if (res.ok && activeWorkspaceIdRef.current === targetWsId) setContentHubSummary(res.data);
+      })
+      .catch(() => undefined);
   };
 
   return (
@@ -536,10 +599,14 @@ export function WorkspaceScreen({
     <BienvenidaDialog isOpen={welcomeOpen} onClose={closeWelcome} {...(activeWs ? { workspaceName: activeWs.name } : {})} />
     <EspacioHoy
       {...(contentEnabled && activeWs ? {
-        // key: al cambiar de espacio el calendario se monta de nuevo y nunca muestra piezas del anterior (movimiento.md).
+        // key: al cambiar de espacio el calendario y contenido se montan de nuevo y nunca muestran piezas del anterior (movimiento.md).
         calendarioResumen: { piezasSemana: contentWeekCount },
+        contenidoResumen,
+        contenidoMarcas,
+        onAbrirContenidoPieza: (pieceId) => setSelectedContentPieceId(pieceId),
         herramientas: {
           calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} onSemanaCambio={() => refreshContentWeekCount(activeWs.id)} />,
+          contenido: <ContenidoScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} initialPieceId={selectedContentPieceId} onContenidoCambio={() => refreshContentWeekCount(activeWs.id)} />,
           clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
         },
       } : {})}

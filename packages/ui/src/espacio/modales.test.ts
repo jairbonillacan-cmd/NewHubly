@@ -31,7 +31,9 @@ describe("Modales que no se cortan", () => {
   it("los menús y ventanas emergentes se desplazan si no caben", () => {
     expect(read("./TopBar.tsx")).toContain("hubly-popover-scroll");
     expect(read("./EquipoDialog.tsx")).toContain("hubly-popover-scroll");
-    expect(read("./Dock.tsx").match(/hubly-popover-scroll/g)).toHaveLength(3);
+    expect(read("./Dock.tsx").match(/hubly-popover-scroll/g)).toHaveLength(4);
+    expect(read("../contenido/ContenidoPanel.tsx")).toContain("hubly-popover-scroll");
+    expect(read("../contenido/BibliotecaMedios.tsx")).toContain("hubly-popover-scroll");
   });
 
   it("la barra inferior móvil y la superior respetan las zonas seguras", () => {
