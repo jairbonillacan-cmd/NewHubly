@@ -38,7 +38,7 @@ Cada decisión relevante de arquitectura o seguridad tiene un ADR breve en esta 
 | [0016](0016-reglas-agiles-corrections-as-code.md) | Reglas ágiles («Corrections as Code»), anti-prompt injection y revisión proporcional al riesgo | Aceptado | Vigente; reemplaza [0005](0005-modelo-unico-gemini-argon.md) |
 | [0017](0017-compositor-contenido-medios-r2-y-hub.md) | Compositor `/contenido`, biblioteca de medios privada en R2 por marca e integración con `/hub` | Aceptado | Enmienda [0011](0011-marcas-piezas-y-calendario-editorial.md); habilita implementación de Módulos 2.1–2.3 (Issue #379) |
 
-> **Próxima numeración disponible:** `0018` (ver cola priorizada en [docs/producto/PRD.md](../producto/PRD.md#pr%C3%B3ximos-3-adrs-priorizados-cola-lista-a%C3%BAn-sin-redactar)).
+> **Próxima numeración disponible:** `0018` (ver cola priorizada en [docs/producto/PRD.md](../producto/PRD.md#pr%C3%B3ximos-adrs-priorizados)).
 
 ---
 
