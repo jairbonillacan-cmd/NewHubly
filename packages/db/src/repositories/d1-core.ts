@@ -904,6 +904,7 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
       return {
         wallpaper: row.wallpaper, panelOpacity: row.panelOpacity, layoutMode: row.layoutMode,
         visiblePanels: JSON.parse(row.visiblePanels), theme: row.theme,
+        onboardingCompletedAt: row.onboardingCompletedAt ?? null,
       } as StoredPreferences;
     });
   }
@@ -912,14 +913,24 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
       if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
       const panels = JSON.stringify(prefs.visiblePanels), ts = nowIso();
+      const onboardingAt = prefs.onboardingCompletedAt ?? null;
       await db.insert(userPreferences).values({
         userId: session.userId, wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity,
-        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts,
+        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme,
+        onboardingCompletedAt: onboardingAt, updatedAt: ts,
       }).onConflictDoUpdate({
         target: userPreferences.userId,
-        set: { wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts },
+        set: {
+          wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode,
+          visiblePanels: panels, theme: prefs.theme,
+          // Monotónico: una vez completado el onboarding, nunca vuelve a null por escrituras concurrentes.
+          onboardingCompletedAt: sql`COALESCE(${userPreferences.onboardingCompletedAt}, ${onboardingAt})`,
+          updatedAt: ts,
+        },
       });
-      return prefs;
+      const [saved] = await db.select({ onboardingCompletedAt: userPreferences.onboardingCompletedAt })
+        .from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
+      return { ...prefs, onboardingCompletedAt: saved?.onboardingCompletedAt ?? onboardingAt };
     });
   }
 }

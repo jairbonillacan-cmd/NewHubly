@@ -136,6 +136,7 @@ export const userPreferences = sqliteTable("user_preferences", {
   layoutMode: text("layout_mode", { enum: ["free", "side_by_side", "focus"] }).notNull().default("free"),
   visiblePanels: text("visible_panels").notNull(),
   theme: text("theme", { enum: ["light", "dark", "system"] }).notNull().default("light"),
+  onboardingCompletedAt: text("onboarding_completed_at"),
   updatedAt: text("updated_at").notNull(),
 });
 

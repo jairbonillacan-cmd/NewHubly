@@ -558,13 +558,23 @@ export interface UserPreferencesRepository {
 export async function getUserPreferences(repo: UserPreferencesRepository, ctx: Pick<AppContext, 'userId'>): Promise<UserPreferences> {
   const stored = await repo.get(ctx.userId);
   const parsed = stored ? userPreferencesSchema.safeParse(stored) : null;
-  return parsed?.success ? parsed.data : { ...DEFAULT_USER_PREFERENCES, visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels] };
+  if (!parsed?.success) {
+    return { ...DEFAULT_USER_PREFERENCES, visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels] };
+  }
+  return { ...parsed.data, onboardingCompletedAt: parsed.data.onboardingCompletedAt ?? null };
 }
 
 export async function saveUserPreferences(repo: UserPreferencesRepository, patch: UpdateUserPreferencesInput, ctx: Pick<AppContext, 'userId'>): Promise<UserPreferences> {
   const changes = updateUserPreferencesSchema.parse(patch);
   const current = await getUserPreferences(repo, ctx);
   return repo.upsert(ctx.userId, userPreferencesSchema.parse({ ...current, ...changes }));
+}
+
+/** Marca el onboarding de 60 s como completado/descartado usando el reloj del servidor (idempotente y monotónico, Issue #387). */
+export async function completeUserOnboarding(repo: UserPreferencesRepository, clock: Clock, ctx: Pick<AppContext, 'userId'>): Promise<UserPreferences> {
+  const current = await getUserPreferences(repo, ctx);
+  if (current.onboardingCompletedAt) return current;
+  return repo.upsert(ctx.userId, userPreferencesSchema.parse({ ...current, onboardingCompletedAt: clock.now().toISOString() }));
 }
 
 

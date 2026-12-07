@@ -219,11 +219,19 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
       wsOutsider.createInvitationWithTokenHash({ workspaceId: lastAgency, email: "inv21@hubly.mx", role: "viewer", tokenHash: await sha256Hex("inv-21") }),
     ).rejects.toThrow(/20 invitaciones/i);
 
-    // Preferencias: ni siquiera un compañero de la misma agencia puede leer o escribir preferencias ajenas
+    // Preferencias: ni siquiera un compañero de la misma agencia puede leer o escribir preferencias ajenas; onboardingCompletedAt es monotónico (0008)
     const prefsOwner = new D1UserPreferencesRepository(tenantOf(U_OWNER));
     const prefsAdmin = new D1UserPreferencesRepository(tenantOf(U_ADMIN));
     await prefsOwner.upsert(U_OWNER, { wallpaper: "aurora", panelOpacity: 85, layoutMode: "focus", visiblePanels: ["today"], theme: "dark" });
     expect((await prefsOwner.get(U_OWNER))?.wallpaper).toBe("aurora");
+    expect((await prefsOwner.get(U_OWNER))?.onboardingCompletedAt).toBeNull();
+    const firstOnboarding = "2026-12-07T18:00:00.000Z";
+    const completed = await prefsOwner.upsert(U_OWNER, { wallpaper: "aurora", panelOpacity: 85, layoutMode: "focus", visiblePanels: ["today"], theme: "dark", onboardingCompletedAt: firstOnboarding });
+    expect(completed.onboardingCompletedAt).toBe(firstOnboarding);
+    // Escritura concurrente o posterior sin onboardingCompletedAt o con fecha distinta conserva el valor inicial.
+    const preserved = await prefsOwner.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 80, layoutMode: "free", visiblePanels: ["today"], theme: "light", onboardingCompletedAt: null });
+    expect(preserved.onboardingCompletedAt).toBe(firstOnboarding);
+    expect((await prefsOwner.get(U_OWNER))?.onboardingCompletedAt).toBe(firstOnboarding);
     await expect(prefsAdmin.get(U_OWNER)).rejects.toThrow(TenantAccessError);
     await expect(prefsAdmin.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 70, layoutMode: "free", visiblePanels: ["today"], theme: "light" })).rejects.toThrow(TenantAccessError);
 

@@ -1,7 +1,7 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import {
-  archiveNote, changeTodoVisibility, createNote, createTodo, createTodoFromNote, exportWorkspaceData,
+  archiveNote, changeTodoVisibility, completeUserOnboarding, createNote, createTodo, createTodoFromNote, exportWorkspaceData,
   getUserPreferences, listNotes, listTodosByView, listTodosForDashboard, pinNote, saveUserPreferences, toggleTodoDone, updateNote, updateTodo,
   type AppContext, type Clock, type IdGenerator, type NoteFilter, type TodoContentLinkOptions,
 } from "@hubly/application";
@@ -249,8 +249,10 @@ export const removeOrLeaveMemberUseCase = (ctx: CompositionContext) => async (ta
   if (parsed.targetUserId === ctx.userId) await persistActiveWorkspaceCookie(null);
   return { leftCurrentWorkspace: parsed.targetUserId === ctx.userId };
 };
-// Preferencias visuales por persona (#83): no dependen del espacio activo, solo del usuario de la sesión.
+// Preferencias visuales por persona (#83) y estado monotónico de onboarding (#387): no dependen del espacio activo, solo del usuario de la sesión.
 export const getUserPreferencesUseCase = (ctx: CompositionContext) => () =>
   getUserPreferences(new D1UserPreferencesRepository(ctx.tenant), ctx);
 export const saveUserPreferencesUseCase = (ctx: CompositionContext) => (patch: UpdateUserPreferencesInput) =>
   saveUserPreferences(new D1UserPreferencesRepository(ctx.tenant), patch, ctx);
+export const completeUserOnboardingUseCase = (ctx: CompositionContext) => () =>
+  completeUserOnboarding(new D1UserPreferencesRepository(ctx.tenant), repos(ctx).clock, ctx);

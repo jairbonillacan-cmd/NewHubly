@@ -55,9 +55,12 @@ describe("Esquema y migraciones SQL de Cloudflare D1 (ADR 0015)", () => {
     expect("createRawD1Database" in dbPublicExports).toBe(false);
     expect("ensureD1ForeignKeys" in dbPublicExports).toBe(false);
 
-    // Verifica que user.avatar_updated_at existe (migración 0003) y que user_preferences.wallpaper coincide con el CHECK SQL real en D1.
+    // Verifica que user.avatar_updated_at (0003) y user_preferences.onboarding_completed_at (0008) existen, y el CHECK de wallpaper coincide con D1.
     const userCols = await testEnv.DB.prepare("PRAGMA table_info(user)").all<{ name: string }>();
     expect(userCols.results.map((c) => c.name)).toContain("avatar_updated_at");
+
+    const prefCols = await testEnv.DB.prepare("PRAGMA table_info(user_preferences)").all<{ name: string }>();
+    expect(prefCols.results.map((c) => c.name)).toContain("onboarding_completed_at");
 
     const prefTable = await testEnv.DB.prepare(
       "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'user_preferences'",

@@ -9,7 +9,7 @@ import {
 } from "@hubly/contracts";
 import {
   acceptWorkspaceInvitationSafely, archiveNoteUseCase, changeMemberRoleUseCase, changeNoteVisibilityUseCase,
-  changeTodoVisibilityUseCase, createAgencyWorkspaceUseCase, createNoteUseCase, createTodoFromNoteUseCase,
+  changeTodoVisibilityUseCase, completeUserOnboardingUseCase, createAgencyWorkspaceUseCase, createNoteUseCase, createTodoFromNoteUseCase,
   createTodoUseCase, ensureAuthenticatedWorkspace, exportDataUseCase, getUserPreferencesUseCase, issueWorkspaceInvitation, listDashboardTodosUseCase, listNotesUseCase,
   listPendingInvitationsUseCase, listTodosUseCase, listUserWorkspacesUseCase, listWorkspaceMembersUseCase,
   WallpaperImageError, persistActiveWorkspaceCookie, pinNoteUseCase, removeOrLeaveMemberUseCase, removeUserWallpaper, revokePendingWorkspaceInvitation, saveUserPreferencesUseCase,
@@ -214,9 +214,14 @@ export async function changeTodoVisibilityAction(input: { todoId: string; visibi
   return changeTodoVisibilityUseCase(await ensureAuthenticatedWorkspace(workspaceId))(parsed.todoId, parsed.visibility);
 }
 
-/** Guarda las preferencias visuales de la persona de la sesión (#83). Solo puede tocar las suyas: lo impone RLS. */
+/** Guarda las preferencias visuales de la persona de la sesión (#83). Solo puede tocar las suyas: lo impone TenantDb. */
 export async function saveUserPreferencesAction(patch: UpdateUserPreferencesInput): Promise<UserPreferences> {
   return saveUserPreferencesUseCase(await ensureAuthenticatedWorkspace())(updateUserPreferencesSchema.parse(patch));
+}
+
+/** Registra de forma monotónica (reloj del servidor) que la persona completó u omitió el onboarding de 60 s (#387). */
+export async function completeUserOnboardingAction(): Promise<UserPreferences> {
+  return completeUserOnboardingUseCase(await ensureAuthenticatedWorkspace())();
 }
 
 export type UploadWallpaperResult = { ok: true; url: string } | { ok: false; message: string };
