@@ -341,9 +341,12 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
 
   it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos externos y condicionales por cliente permitiendo dominios oficiales/placeholder (ADR 0016)", () => {
     expect(findHardcodedTenantViolations(allCodeFiles, { repoRoot })).toEqual([]);
-    for (const domain of ["hubly.mx", "hubly.es", "agencia.es", "example.com"]) {
+    for (const domain of ["hubly.mx", "hubly.es", "agencia.es", "example.com", "hubly.test"]) {
       expect(ALLOWED_UI_EMAIL_DOMAINS.has(domain)).toBe(true);
     }
+    // Solo el TLD reservado exacto: un dominio real que lo imite sigue prohibido.
+    expect(ALLOWED_UI_EMAIL_DOMAINS.has("hubly.test.com")).toBe(false);
+    expect(ALLOWED_UI_EMAIL_DOMAINS.has("test.com")).toBe(false);
 
     const violations = findHardcodedTenantViolations(
       [

@@ -40,6 +40,9 @@ export const ALLOWED_UI_EMAIL_DOMAINS = new Set([
   "example.com",
   "example.org",
   "ejemplo.com",
+  // TLD reservado `.test` (RFC 2606): nunca enrutable, así que jamás es un cliente real. Solo cuentas sintéticas de
+  // `pnpm dev:seed` (apps/web/scripts/dev-seed.ts), que además rechaza cualquier otro dominio.
+  "hubly.test",
 ]);
 
 const IGNORED_DIRS = new Set(["node_modules", ".next", ".turbo", ".git", "dist", ".wrangler", ".vinext", ".cloudflare"]);
