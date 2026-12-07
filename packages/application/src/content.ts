@@ -299,13 +299,17 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       }
       const [rawBrands, rawPieces, members] = await guarded(() =>
         Promise.all([
-          repo.listBrands(ctx.workspaceId, cleanFilter?.includeArchived),
+          repo.listBrands(ctx.workspaceId, true),
           repo.listPieces(ctx.workspaceId, cleanFilter),
           repo.listMembers(ctx.workspaceId),
         ]),
       );
-      const brands = rawBrands.filter((b) => canReadItem(b, actor.userId));
       const pieces = rawPieces.filter((p) => canReadItem(p, actor.userId));
+      const referencedBrandIds = new Set(pieces.map((p) => p.brandId).filter((id): id is string => id !== null));
+      if (cleanFilter?.brandId) referencedBrandIds.add(cleanFilter.brandId);
+      const brands = rawBrands.filter(
+        (b) => canReadItem(b, actor.userId) && (cleanFilter?.includeArchived || b.archivedAt === null || referencedBrandIds.has(b.id)),
+      );
       const campaigns = Array.from(new Set(pieces.map((p) => p.campaign.trim()).filter(Boolean))).sort((a, b) =>
         a.localeCompare(b, 'es'),
       );

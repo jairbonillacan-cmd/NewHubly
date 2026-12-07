@@ -1,7 +1,7 @@
 "use client";
 import { canEditItem, parseQuickCapture, suggestOverdueTodos } from "@hubly/application";
 import { createTodoSchema, type PresenceStatus, type UserPreferences } from "@hubly/contracts";
-import { BienvenidaDialog, EspacioEstado, EspacioHoy, type HerramientaId, type CaptureInput, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
+import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, type HerramientaId, type CaptureInput, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
 import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
@@ -12,6 +12,7 @@ import {
   type WorkspaceInvitationSummary, type WorkspaceMemberSummary, type WorkspaceNote, type WorkspaceSummary, type WorkspaceTodo, type WorkspaceTodoView,
 } from "../actions";
 import { signOutAction } from "../actions/auth";
+import { countWeekContentPiecesAction } from "../actions/content";
 import { createLatestWins } from "./latest-wins";
 import { createNoteSaveQueue } from "./note-save-queue";
 import { syncDocumentTitleMentions } from "./chat/title-mentions";
@@ -57,6 +58,8 @@ export interface WorkspaceScreenProps {
   initialChat?: { unread: number | null; unreadMentions?: number | null | undefined } | null;
   /** Piloto del calendario editorial activo en el espacio inicial (ADR 0011). */
   initialContentEnabled?: boolean;
+  /** Piezas planeadas esta semana para el chip de Hoy (issue 196). */
+  initialContentWeekCount?: number | null;
   chatMode?: boolean;
   initiallyUnread?: boolean;
   onSavePreferences?: (patch: Partial<UserPreferences>) => Promise<unknown>;
@@ -192,7 +195,7 @@ export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
   todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
   currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, onSavePreferences,
-  initialChat = null, initialContentEnabled = false, chatMode = false, initiallyUnread = false,
+  initialChat = null, initialContentEnabled = false, initialContentWeekCount = null, chatMode = false, initiallyUnread = false,
   onRetry, onLoginRedirect, onTimezoneRefresh, onSignOut, onSaveNote, onCreateTodo, onToggleTodo, onExport,
 }: WorkspaceScreenProps) {
   const [todos, setTodos] = useState<WorkspaceTodo[]>(initialTodos);
@@ -204,6 +207,7 @@ export function WorkspaceScreen({
   const [loadingMoreNotes, setLoadingMoreNotes] = useState<boolean>(false);
   const [chat, setChat] = useState(initialChat);
   const [contentEnabled, setContentEnabled] = useState(initialContentEnabled);
+  const [contentWeekCount, setContentWeekCount] = useState<number | null>(initialContentWeekCount);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>(initialMembers);
@@ -439,6 +443,7 @@ export function WorkspaceScreen({
     if (chatMode && (!sameWorkspace || !fresh.chat)) { window.location.assign("/hub"); return; }
     setChat(fresh.chat ?? null);
     setContentEnabled(fresh.content?.enabled ?? false);
+    setContentWeekCount(fresh.content?.weekCount ?? null);
     activeWorkspaceIdRef.current = fresh.activeWorkspace.id;
     setActiveWs(fresh.activeWorkspace); setWorkspaces(fresh.workspaces); setMembers(fresh.members); setInvitations(fresh.pendingInvitations);
     if (sameWorkspace) {
@@ -517,14 +522,24 @@ export function WorkspaceScreen({
     redirectLogin();
   });
 
+  const refreshContentWeekCount = (targetWsId: string) => {
+    const { from, to } = calendarioRango("semana", todayDate);
+    void countWeekContentPiecesAction(targetWsId, from, to)
+      .then((res) => {
+        if (res.ok && activeWorkspaceIdRef.current === targetWsId) setContentWeekCount(res.data);
+      })
+      .catch(() => undefined);
+  };
+
   return (
     <>
     <BienvenidaDialog isOpen={welcomeOpen} onClose={closeWelcome} {...(activeWs ? { workspaceName: activeWs.name } : {})} />
     <EspacioHoy
       {...(contentEnabled && activeWs ? {
         // key: al cambiar de espacio el calendario se monta de nuevo y nunca muestra piezas del anterior (movimiento.md).
+        calendarioResumen: { piezasSemana: contentWeekCount },
         herramientas: {
-          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
+          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} onSemanaCambio={() => refreshContentWeekCount(activeWs.id)} />,
           clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
         },
       } : {})}

@@ -24,9 +24,18 @@ describe("Reprogramar arrastrando (issue 196)", () => {
     expect(arrastrable(lectura, "propia")).toBe(false);
   });
 
-  it.each(["CalendarioSemana", "CalendarioMes"])("%s no apaga el resaltado al pasar sobre una ficha del mismo día", (nombre) => {
+  it.each(["CalendarioSemana", "CalendarioMes"])("%s no apaga el resaltado al pasar sobre una ficha del mismo día y limpia al cancelar el arrastre", (nombre) => {
     const source = readFileSync(new URL(`./${nombre}.tsx`, import.meta.url), "utf8");
     expect(source).toContain("e.currentTarget.contains(e.relatedTarget as Node | null)");
+    expect(source).toContain("onDragEnd={limpiarArrastre}");
+    expect(source).toContain("draggingFromDate");
+  });
+
+  it("PiezaChip muestra cursor de arrastre solo cuando es movible y conserva la hora en celdas estrechas", () => {
+    const movible = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[0]!, draggable: true, onSelect: vi.fn() }));
+    const fija = renderToStaticMarkup(createElement(PiezaChip, { pieza: PIEZAS[1]!, draggable: false, onSelect: vi.fn() }));
+    expect(movible).toContain("cursor-grab");
+    expect(fija).not.toContain("cursor-grab");
   });
 
   it("el detalle ofrece «Mover a» como alternativa al arrastre (WCAG 2.5.7)", () => {

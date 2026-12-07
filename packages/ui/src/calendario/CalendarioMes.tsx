@@ -37,14 +37,20 @@ export function CalendarioMes({
   const weeks = buildMonthGrid(anchorDate, todayDate);
   const [expandedDates, setExpandedDates] = useState<ReadonlySet<string>>(() => new Set(defaultExpandedDates));
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [draggingFromDate, setDraggingFromDate] = useState<string | null>(null);
   const byDate = new Map<string, CalendarioPiezaItem[]>();
   for (const pieza of piezas) {
     byDate.set(pieza.fecha, [...(byDate.get(pieza.fecha) ?? []), pieza]);
   }
+  const limpiarArrastre = () => {
+    setDragOverDate(null);
+    setDraggingFromDate(null);
+  };
 
   return (
-    <section className={`flex flex-col gap-2 ${className ?? ""}`}>
-      <div role="grid" aria-label="Calendario mensual" className="flex flex-col gap-2">
+    <section className={`flex flex-col gap-2 ${className ?? ""}`} onDragEnd={limpiarArrastre}>
+      <div className="hubly-scroll overflow-x-auto pb-1">
+      <div role="grid" aria-label="Calendario mensual" className="flex min-w-(--calendario-mes-min) flex-col gap-2">
         <div role="row" className="grid grid-cols-7 gap-2 px-1 text-center text-xs font-semibold text-(--text-secondary)">
           {CALENDARIO_WEEKDAYS_SHORT.map((day) => (
             <div key={day} role="columnheader" className="py-1">
@@ -69,7 +75,7 @@ export function CalendarioMes({
                     onDragOver={(e) => {
                       if (canEdit && onDropPieceOnDate) {
                         e.preventDefault();
-                        setDragOverDate(cell.date);
+                        setDragOverDate(draggingFromDate === cell.date ? null : cell.date);
                       }
                     }}
                     onDragLeave={(e) => {
@@ -80,7 +86,7 @@ export function CalendarioMes({
                     onDrop={(e) => {
                       if (!canEdit || !onDropPieceOnDate) return;
                       e.preventDefault();
-                      setDragOverDate(null);
+                      limpiarArrastre();
                       const id = e.dataTransfer?.getData("text/plain");
                       if (id) onDropPieceOnDate(id, cell.date);
                     }}
@@ -94,7 +100,7 @@ export function CalendarioMes({
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span
-                        className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-semibold ${
+                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
                           cell.isToday
                             ? "bg-(--accent-primary) text-(--text-on-accent)"
                             : cell.inCurrentMonth
@@ -122,6 +128,8 @@ export function CalendarioMes({
                           pieza={pieza}
                           compact
                           draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
+                          onDragPieceStart={(item) => setDraggingFromDate(item.fecha)}
+                          onDragPieceEnd={limpiarArrastre}
                           selected={selectedPiezaId === pieza.id}
                           onSelect={onSelectPieza}
                         />
@@ -145,6 +153,7 @@ export function CalendarioMes({
             </div>
           ))}
         </div>
+      </div>
       </div>
     </section>
   );

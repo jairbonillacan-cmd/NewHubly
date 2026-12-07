@@ -26,6 +26,8 @@ export interface HoyPanelProps {
   recentlyDone: ReadonlySet<string>;
   /** Pendientes recién creados: entran con animación. */
   freshIds: ReadonlySet<string>;
+  /** Chip compacto «N piezas esta semana» del calendario editorial en el piloto (issue 196). */
+  calendarioChip?: { etiqueta: string; cantidad: number | null; onAbrir: () => void } | undefined;
   onToggle: (id: string) => void;
   onChangeVisibility?: ((id: string, visibility: EspacioVisibility) => void) | undefined;
   onClearFilter: () => void;
@@ -68,7 +70,7 @@ function TodoRow({ todo, note, todayDate, fresh, onToggle, onChangeVisibility }:
 }
 
 /** Panel «Hoy» del espacio (#75, sección 1): vencidos, hoy, próximos y sin fecha; los hechos quedan aparte. */
-export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
+export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
   const notesById = new Map(notes.map((note) => [note.id, note]));
   const active = todos.filter((todo) => !todo.isDone || recentlyDone.has(todo.id));
   const done = todos.filter((todo) => todo.isDone && !recentlyDone.has(todo.id));
@@ -88,10 +90,24 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       onClose={onClose}
       className={className}
       actions={
-        filter && (
-          <Button size="sm" variant="tertiary" onPress={onClearFilter} className="hubly-pop">
-            Quitar filtro ×
-          </Button>
+        (calendarioChip || filter) && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {calendarioChip && (
+              <button
+                type="button"
+                data-hoy-calendario-semana={calendarioChip.cantidad === null ? "sin-dato" : String(calendarioChip.cantidad)}
+                onClick={calendarioChip.onAbrir}
+                className="hubly-zona-tactil relative inline-flex cursor-pointer items-center gap-1.5 rounded-full bg-(--accent-primary-subtle) px-2.5 py-1 text-xs font-semibold text-(--accent-primary) transition-colors hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+              >
+                <span>{calendarioChip.etiqueta}</span>
+              </button>
+            )}
+            {filter && (
+              <Button size="sm" variant="tertiary" onPress={onClearFilter} className="hubly-pop">
+                Quitar filtro ×
+              </Button>
+            )}
+          </div>
         )
       }
     >

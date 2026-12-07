@@ -117,6 +117,8 @@ export interface EspacioHoyProps {
    * Una herramienta con contenido aparece disponible en el carril; sin él, muestra su página «Próximamente».
    */
   herramientas?: Partial<Record<Exclude<HerramientaId, "hoy">, ReactNode>> | undefined;
+  /** Resumen semanal del calendario editorial para el chip en Hoy (issue 196); sin él no se muestra. */
+  calendarioResumen?: { piezasSemana: number | null } | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -376,9 +378,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
   };
 
   const paletteActions: PaletteAction[] = [
-    ...(chat?.active ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
+    ...(chat?.active || herramienta !== "hoy" ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
     ...(chat && !chat.active ? [{ id: "chat", label: "Abrir chat", hint: "Canales y mensajes de tu agencia", icon: "chat" as const,
       run: () => window.location.assign(chat.href) }] : []),
+    ...(!chat?.active && habilitadas.has("calendario") && herramienta !== "calendario" ? [{ id: "calendario", label: "Abrir calendario", hint: "Piezas por mes, semana o lista", icon: "hoy" as const, run: () => selectHerramienta("calendario") }] : []),
+    ...(!chat?.active && habilitadas.has("clientes") && herramienta !== "clientes" ? [{ id: "clientes", label: "Abrir clientes", hint: "Marcas del espacio", icon: "equipo" as const, run: () => selectHerramienta("clientes") }] : []),
     { id: "pendiente", label: "Nuevo pendiente", hint: "Escríbelo en la captura de Hoy", icon: "mas", run: () => { selectHerramienta("hoy"); setTimeout(focusCapture, 0); } },
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
     { id: "fondo", label: "Cambiar fondo", hint: "Elige el fondo de tu espacio", icon: "imagen", run: () => setTimeout(openBackground, 0) },
@@ -441,6 +445,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
   useEffect(() => attachStableKeydownListener(window, () => shortcutHandlerRef.current), []);
 
+  const calendarioChip = habilitadas.has("calendario") && props.calendarioResumen ? (() => {
+    const n = props.calendarioResumen.piezasSemana;
+    const etiqueta = n === null ? "Calendario editorial" : n === 0 ? "Sin piezas esta semana" : n === 1 ? "1 pieza esta semana" : `${n} piezas esta semana`;
+    return { etiqueta, cantidad: n, onAbrir: () => selectHerramienta("calendario") };
+  })() : undefined;
+
   const hoyPanel = (className: string) => (
     <HoyPanel
       todos={todos}
@@ -449,6 +459,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       filter={filter}
       recentlyDone={recentlyDone}
       freshIds={freshIds}
+      calendarioChip={calendarioChip}
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}

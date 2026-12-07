@@ -58,6 +58,30 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     expect(props?.actions.find((action) => action.id === "hoy")?.label).toBe("Volver al Hub");
     expect(props?.examples?.[0]).toBe("Volver al Hub");
   });
+
+  it("muestra el chip semanal del calendario en Hoy y sus accesos en la paleta solo con el piloto activo (issue 196)", () => {
+    using palette = vi.spyOn(commandPalette, "CommandPalette");
+    const sinPiloto = render({ calendarioResumen: { piezasSemana: 3 } });
+    expect(sinPiloto).not.toContain("data-hoy-calendario-semana");
+    expect(palette.mock.lastCall?.[0]?.actions.some((a) => a.id === "calendario")).toBe(false);
+
+    const conPiloto = render({
+      herramientas: { calendario: createElement("div", null, "Cal"), clientes: createElement("div", null, "Cli") },
+      calendarioResumen: { piezasSemana: 3 },
+    });
+    expect(conPiloto).toContain('data-hoy-calendario-semana="3"');
+    expect(conPiloto).toContain("3 piezas esta semana");
+    // Vive dentro de la cabecera del panel Hoy para no encimarse nunca con el lienzo libre en escritorio.
+    expect(conPiloto.indexOf('id="panel-hoy"')).toBeLessThan(conPiloto.indexOf('data-hoy-calendario-semana="3"'));
+    const ids = palette.mock.lastCall?.[0]?.actions.map((a) => a.id) ?? [];
+    expect(ids).toContain("calendario");
+    expect(ids).toContain("clientes");
+
+    const una = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 1 } });
+    expect(una).toContain("1 pieza esta semana");
+    const cero = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 0 } });
+    expect(cero).toContain("Sin piezas esta semana");
+  });
 });
 
 describe("Carril de herramientas", () => {

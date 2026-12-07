@@ -250,4 +250,20 @@ describe('Resumen de marcas para Clientes', () => {
     expect((await createContentService({ ...baseCtx, role: 'viewer' }, makeRepo()).getBrandsOverview()).canManage).toBe(false);
     await expect(createContentService({ ...baseCtx, enabled: false }, makeRepo()).getBrandsOverview()).rejects.toMatchObject({ code: 'PILOT_DISABLED' });
   });
+
+  it('getSnapshot conserva marcas archivadas referenciadas por piezas o por filtro brandId sin exponer archivadas privadas ajenas ni huérfanas', async () => {
+    const usedArchived: Brand = { ...baseBrand, id: '22222222-2222-4222-8222-222222222230', name: 'Vieja en uso', archivedAt: '2026-11-01T10:00:00Z' };
+    const filteredArchived: Brand = { ...baseBrand, id: '22222222-2222-4222-8222-222222222231', name: 'Filtrada archivada', archivedAt: '2026-11-01T10:00:00Z' };
+    const unusedArchived: Brand = { ...baseBrand, id: '22222222-2222-4222-8222-222222222232', name: 'Sin uso', archivedAt: '2026-11-01T10:00:00Z' };
+    const otherPrivateArchived: Brand = { ...privateBrand, id: '22222222-2222-4222-8222-222222222233', name: 'Ajena archivada', createdBy: otherUserId, archivedAt: '2026-11-01T10:00:00Z' };
+    const pieceOnArchived: ContentPiece = { ...basePiece, brandId: usedArchived.id };
+    const repo = makeRepo({
+      listBrands: vi.fn().mockResolvedValue([baseBrand, usedArchived, filteredArchived, unusedArchived, otherPrivateArchived]),
+      listPieces: vi.fn().mockResolvedValue([pieceOnArchived]),
+    });
+    const svc = createContentService(baseCtx, repo);
+
+    const snap = await svc.getSnapshot({ from: '2026-11-01', to: '2026-11-30', brandId: filteredArchived.id });
+    expect(snap.brands.map((b) => b.name)).toEqual(['Lumen', 'Vieja en uso', 'Filtrada archivada']);
+  });
 });
