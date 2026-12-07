@@ -594,4 +594,41 @@ describe("Adjuntos de chat sobre Cloudflare D1 + R2 (StoragePort): cuarentena, P
       expect(res.headers.get("content-disposition")).toMatch(/^attachment; filename="[^"]+"; filename\*=UTF-8''/);
     }
   });
+
+  it("lanzamiento general (PRD 2.5): abre el chat a agencias, pero un espacio personal o una persona ajena no obtienen acceso", async () => {
+    const PERSONAL_ID = "22222222-2222-4222-8222-222222222222";
+    const ts = new Date().toISOString();
+    d1.sqlite.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Personal', 'personal-ajeno', 'personal', ?, ?)").run(PERSONAL_ID, ts, ts);
+    d1.sqlite.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?)").run(PERSONAL_ID, OUTSIDER_ID, ts);
+    delete process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
+    process.env.HUBLY_CHAT_ROLLOUT = "general";
+    try {
+      actAs(OUTSIDER_ID);
+      // En su espacio personal no hay chat: ni arranque de #general ni reserva de adjuntos.
+      const boot = await chatPOST(chatRequest({ kind: "bootstrap", workspaceId: PERSONAL_ID }));
+      expect(boot.status).toBeGreaterThanOrEqual(400);
+      const ownReserve = await POST(jsonRequest({
+        op: "reserve", workspaceId: PERSONAL_ID, conversationId: crypto.randomUUID(), messageId: crypto.randomUUID(),
+        files: [{ fileName: "a.png", mimeType: "image/png", byteSize: 100 }],
+      }));
+      expect(ownReserve.status).toBeGreaterThanOrEqual(400);
+      // Tampoco entra en la conversación de una agencia de la que no es miembro.
+      const foreign = await POST(jsonRequest({
+        op: "reserve", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId,
+        files: [{ fileName: "a.png", mimeType: "image/png", byteSize: 100 }],
+      }));
+      expect(foreign.status).toBeGreaterThanOrEqual(400);
+      expect(d1.sqlite.prepare("SELECT count(*) AS n FROM chat_attachment_reservations").get()).toEqual({ n: 0 });
+
+      // La agencia, en cambio, sí funciona sin estar en la lista.
+      actAs(EDITOR_ID);
+      const ok = await POST(jsonRequest({
+        op: "reserve", workspaceId: WS_ID, conversationId: generalConvId, messageId: editorMsgId,
+        files: [{ fileName: "a.png", mimeType: "image/png", byteSize: 100 }],
+      }));
+      expect(ok.status).toBe(200);
+    } finally {
+      delete process.env.HUBLY_CHAT_ROLLOUT;
+    }
+  });
 });

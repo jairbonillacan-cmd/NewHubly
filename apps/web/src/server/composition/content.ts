@@ -4,24 +4,25 @@ import { safeIdentifierSchema } from "@hubly/contracts";
 import { D1BrandMediaRepository, D1ContentRepository, D1WorkspaceRepository, TenantDb, type UserWorkspaceSummary } from "@hubly/db";
 import { getVerifiedServerClaims, getVerifiedServerSession, resolveRuntimeEnv } from "./auth";
 import { getD1Database } from "./d1-runtime";
+import { isWorkspaceInPilot } from "./pilot";
 
 /**
- * Comprueba si el piloto de calendario editorial está habilitado para el espacio indicado (ADR 0011).
- * Falla cerrado si la variable está vacía, ausente o no incluye el identificador normalizado.
+ * Comprueba si el módulo de contenido (calendario, marcas y compositor) está activo para el espacio (ADR 0011,
+ * PRD 2.5). Falla cerrado si la lista está vacía o ausente y no hay lanzamiento general (`pilot.ts`).
+ * Con argumentos explícitos no lee `process.env`: `allowlist` y `rollout` ausentes cuentan como vacíos.
  */
 export function isContentEnabled(
   workspaceId: string,
-  ...rest: [allowlist?: string | undefined]
+  ...rest: [allowlist?: string | undefined, rollout?: string | undefined]
 ): boolean {
-  const allowlist = rest.length > 0 ? rest[0] : process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
-  const id = workspaceId.trim().toLowerCase();
-  return Boolean(id) && (allowlist ?? "").split(",").some((entry) => entry.trim().toLowerCase() === id);
+  if (rest.length > 0) return isWorkspaceInPilot(workspaceId, rest[0], rest[1]);
+  return isWorkspaceInPilot(workspaceId, process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS, process.env.HUBLY_CONTENT_ROLLOUT);
 }
 
-/** Resuelve la bandera del piloto leyendo el entorno fusionado (`process.env` + bindings de Cloudflare Workers). */
+/** Resuelve la bandera leyendo el entorno fusionado (`process.env` + bindings de Cloudflare Workers). */
 export async function isContentEnabledInRuntime(workspaceId: string): Promise<boolean> {
   const env = await resolveRuntimeEnv();
-  return isContentEnabled(workspaceId, env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS);
+  return isContentEnabled(workspaceId, env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS, env.HUBLY_CONTENT_ROLLOUT);
 }
 
 export function composeContentService(

@@ -34,6 +34,7 @@ describe("Composición autenticada del chat sobre D1 (ADR 0015)", () => {
   });
 
   afterEach(() => {
+    vi.unstubAllEnvs();
     setD1DatabaseForTests(null);
     d1.close();
   });
@@ -79,6 +80,28 @@ describe("Composición autenticada del chat sobre D1 (ADR 0015)", () => {
     vi.mocked(getVerifiedServerClaims).mockRejectedValue(new SessionExpiredError());
     await expect(getChatService(agency, { readOnly: true })).rejects.toBeInstanceOf(SessionExpiredError);
     expect(prepareSpy).not.toHaveBeenCalled();
+  });
+
+  it("lanzamiento general (PRD 2.5): HUBLY_CHAT_ROLLOUT=general abre agencias, nunca espacios personales ni ajenos", async () => {
+    vi.stubEnv("HUBLY_CHAT_PILOT_WORKSPACE_IDS", "");
+    vi.mocked(getVerifiedServerSession).mockResolvedValue(session);
+    await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
+
+    // Solo el valor exacto abre: «true», «1» o «*» no son un lanzamiento general.
+    for (const value of ["true", "1", "*", "generalx"]) {
+      vi.stubEnv("HUBLY_CHAT_ROLLOUT", value);
+      expect(isChatEnabled(agency)).toBe(false);
+    }
+
+    vi.stubEnv("HUBLY_CHAT_ROLLOUT", "GENERAL");
+    expect(isChatEnabled(agency)).toBe(true);
+    await expect(getChatService(agency)).resolves.toBeTruthy();
+    await expect(getChatService(personal)).rejects.toBeInstanceOf(ChatAccessError);
+    await expect(getChatService("dddddddd-dddd-4ddd-8ddd-dddddddddddd")).rejects.toBeInstanceOf(ChatAccessError);
+
+    // Revertir es quitar la variable.
+    vi.stubEnv("HUBLY_CHAT_ROLLOUT", "");
+    await expect(getChatService(agency)).rejects.toBeInstanceOf(ChatAccessError);
   });
 
   it("compone el servicio con el rol que viene de la membresía real en D1", async () => {

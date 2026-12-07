@@ -285,3 +285,34 @@ Una vez cumplidos 7 días estables en `https://hubly.mx` sin errores `1102`, sin
 3. **Dar de baja** el proyecto en Vercel y pausar/eliminar el proyecto en Supabase (conservando constancia de cancelación de cobros).
 4. **Endurecer HSTS permanente** en Cloudflare (`Max Age = 31536000` / 12 meses, `includeSubDomains = On`; `Preload = On` solo si confirmas HTTPS permanente en todos los subdominios) y activar `HUBLY_HSTS_HARDENED=true` en `env.production.vars` cuando corresponda.
 5. **Añadir rutas retiradas** (`/auth/callback`, `/auth/confirm`) a la regla WAF `CR-1` si aparece ruido automatizado sobre ellas.
+
+## 7. Graduación de pilotos a disponibilidad general (PRD Módulo 2.5)
+
+Abre `/calendario`, `/clientes` y `/contenido` a todos los espacios, y `/chat` a todas las agencias, **sin desplegar código**. Es solo un cambio de variables en `hubly-web-prod`. La lógica vive en `apps/web/src/server/composition/pilot.ts`.
+
+| Variable | Valor que abre | Cualquier otro valor, vacío o ausente |
+|---|---|---|
+| `HUBLY_CONTENT_ROLLOUT` | `general` (exacto, sin distinguir mayúsculas) | Se usa la lista `HUBLY_CONTENT_PILOT_WORKSPACE_IDS` (falla cerrado si está vacía) |
+| `HUBLY_CHAT_ROLLOUT` | `general` | Se usa la lista `HUBLY_CHAT_PILOT_WORKSPACE_IDS`. El chat **nunca** se abre en espacios `personal` |
+
+Abrir un módulo no cambia permisos. Roles, visibilidad `private`/`workspace` y `TenantDb` siguen decidiendo qué ve cada persona. Valores como `true`, `1` o `*` **no** abren nada (lo cubren las pruebas).
+
+### 7.1 Puertas previas (todas obligatorias, PRD §2.5)
+
+1. **Workers Paid (`$5/mes`)** activo en la cuenta (§5, criterio 1).
+2. **Contenido:** ≥ 1 semana de uso real del dueño en producción sin `5xx` ni incidencias P0/P1 en `/calendario`, `/clientes`, `/contenido`, `/api/contenido` y `/api/media/brands*` (Workers → `hubly-web-prod` → Observability, filtrando `status >= 500`).
+3. **Chat:** prueba real en dos sesiones (laptop y teléfono, ≥ 2 miembros) según [piloto-chat.md](piloto-chat.md), y lecturas D1 sostenibles con el sondeo de `2–3 s` (D1 → `hubly-prod` → Metrics).
+4. CI completo en verde en el commit desplegado de `produccion`.
+
+### 7.2 Activar
+
+1. **Workers & Pages → `hubly-web-prod` → Settings → Variables and Secrets → Add** (tipo *Text*, no *Secret*): `HUBLY_CONTENT_ROLLOUT = general`. *Deploy*. Así se crea una versión nueva con el mismo código.
+2. Comprobar con una cuenta sintética **fuera** de la lista: `/calendario` carga, crea una pieza y la exporta. Con otra cuenta sintética, comprobar que no ve la pieza del primer espacio.
+3. Vigilar `5xx` y CPU durante 24 h antes de repetir con `HUBLY_CHAT_ROLLOUT = general`.
+4. Anotar fecha y versión del Worker en §5.1 o en un registro nuevo, y actualizar el estado del PRD (§2) a «Disponible en producción».
+
+> **Variables del panel y `wrangler deploy`:** `wrangler.jsonc` no define `keep_vars`, y Wrangler reemplaza las variables de texto del panel por las de `env.production.vars` en cada despliegue. Esto vale igual para `HUBLY_*_ROLLOUT` y para las listas `HUBLY_*_PILOT_WORKSPACE_IDS`, que hoy no están en `wrangler.jsonc`. Tras cada despliegue manual, comprueba en el panel que siguen presentes. Lo duradero es declararlas en `env.production.vars` en el PR `main → produccion` que siga a la activación. Si se pierden, el módulo se cierra (falla cerrado, sin pérdida de datos).
+
+### 7.3 Revertir (segundos)
+
+Borrar la variable o cambiarla a cualquier otro valor, y pulsar *Deploy*. Los espacios de la lista de piloto siguen funcionando, y el resto vuelve a «Próximamente» (contenido) o sin chat. Los datos en D1 y R2 quedan intactos, igual que al vaciar la lista ([piloto-chat.md](piloto-chat.md)).

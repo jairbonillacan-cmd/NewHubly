@@ -3,10 +3,18 @@ import { ChatAccessError, createChatService } from "@hubly/application";
 import { D1ChatRepository, D1WorkspaceRepository, TenantDb, type UserWorkspaceSummary } from "@hubly/db";
 import { getVerifiedServerClaims, getVerifiedServerSession } from "./auth";
 import { getD1Database } from "./d1-runtime";
+import { isWorkspaceInPilot } from "./pilot";
 
-export function isChatEnabled(workspaceId: string, allowlist = process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS): boolean {
-  const id = workspaceId.trim().toLowerCase();
-  return Boolean(id) && (allowlist ?? "").split(",").some((entry) => entry.trim().toLowerCase() === id);
+/**
+ * Chat activo para el espacio (ADR 0010, PRD 2.5): lista de espacios o `HUBLY_CHAT_ROLLOUT=general` (`pilot.ts`).
+ * No basta por sí solo: el chat exige además un espacio `agency` (`getChatService` y el carril en `actions`).
+ */
+export function isChatEnabled(
+  workspaceId: string,
+  allowlist = process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS,
+  rollout = process.env.HUBLY_CHAT_ROLLOUT,
+): boolean {
+  return isWorkspaceInPilot(workspaceId, allowlist, rollout);
 }
 
 export function composeChatService(workspace: UserWorkspaceSummary, tenant: TenantDb) {

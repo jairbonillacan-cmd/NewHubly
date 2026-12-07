@@ -79,6 +79,32 @@ describe("Composición y Server Actions del calendario editorial sobre D1 (ADR 0
     expect(await isContentEnabledInRuntime(agencyId)).toBe(false);
   });
 
+  it("lanzamiento general (PRD 2.5): HUBLY_CONTENT_ROLLOUT=general abre todos los espacios y quitarlo revierte", async () => {
+    vi.stubEnv("HUBLY_CONTENT_PILOT_WORKSPACE_IDS", "");
+    expect(isContentEnabled(disabledId)).toBe(false);
+
+    vi.stubEnv("HUBLY_CONTENT_ROLLOUT", " General ");
+    expect(isContentEnabled(disabledId)).toBe(true);
+    expect(isContentEnabled("")).toBe(false);
+    // Con argumentos explícitos no se hereda el lanzamiento del entorno.
+    expect(isContentEnabled(disabledId, "")).toBe(false);
+
+    // El binding del Worker (`vars` en wrangler) también lo activa y lo revierte en caliente.
+    vi.stubEnv("HUBLY_CONTENT_ROLLOUT", "");
+    setCloudflareEnvForTests({ HUBLY_CONTENT_ROLLOUT: "general" });
+    expect(await isContentEnabledInRuntime(disabledId)).toBe(true);
+    setCloudflareEnvForTests({ HUBLY_CONTENT_ROLLOUT: "" });
+    expect(await isContentEnabledInRuntime(disabledId)).toBe(false);
+
+    // Abrir el módulo no abre espacios ajenos: la membresía real en D1 sigue mandando.
+    setCloudflareEnvForTests({ HUBLY_CONTENT_ROLLOUT: "general" });
+    vi.mocked(getVerifiedServerSession).mockResolvedValue(ownerSession);
+    const service = await getContentService(disabledId);
+    expect(service).toBeTruthy();
+    vi.mocked(getVerifiedServerSession).mockResolvedValue(editorSession);
+    await expect(getContentService(disabledId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+  });
+
   it("exige sesión verificada y piloto habilitado antes de consultar D1", async () => {
     vi.mocked(getVerifiedServerSession).mockRejectedValueOnce(new SessionExpiredError());
     const prepareSpy = vi.spyOn(d1.binding, "prepare");
