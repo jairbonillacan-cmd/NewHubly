@@ -71,6 +71,8 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     });
     expect(conPiloto).toContain('data-hoy-calendario-semana="3"');
     expect(conPiloto).toContain("3 piezas esta semana");
+    // Vive dentro de la cabecera del panel Hoy para no encimarse nunca con el lienzo libre en escritorio.
+    expect(conPiloto.indexOf('id="panel-hoy"')).toBeLessThan(conPiloto.indexOf('data-hoy-calendario-semana="3"'));
     const ids = palette.mock.lastCall?.[0]?.actions.map((a) => a.id) ?? [];
     expect(ids).toContain("calendario");
     expect(ids).toContain("clientes");

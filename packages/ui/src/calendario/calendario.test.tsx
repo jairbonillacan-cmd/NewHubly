@@ -58,6 +58,9 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     );
     expect(html).toContain('role="grid"');
     expect(html).toContain('aria-label="Calendario mensual"');
+    expect(html).toContain('overflow-x-auto');
+    expect(html).toContain('min-w-(--calendario-mes-min)');
+    expect(html).toContain('size-6 shrink-0');
     expect(html).toContain('role="gridcell"');
     const headers = Array.from(html.matchAll(/role="columnheader"[^>]*>([^<]+)<\/div>/g), (m) => m[1]);
     expect(headers).toEqual(["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]);

@@ -49,7 +49,8 @@ export function CalendarioMes({
 
   return (
     <section className={`flex flex-col gap-2 ${className ?? ""}`} onDragEnd={limpiarArrastre}>
-      <div role="grid" aria-label="Calendario mensual" className="flex flex-col gap-2">
+      <div className="hubly-scroll overflow-x-auto pb-1">
+      <div role="grid" aria-label="Calendario mensual" className="flex min-w-(--calendario-mes-min) flex-col gap-2">
         <div role="row" className="grid grid-cols-7 gap-2 px-1 text-center text-xs font-semibold text-(--text-secondary)">
           {CALENDARIO_WEEKDAYS_SHORT.map((day) => (
             <div key={day} role="columnheader" className="py-1">
@@ -99,7 +100,7 @@ export function CalendarioMes({
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span
-                        className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-semibold ${
+                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
                           cell.isToday
                             ? "bg-(--accent-primary) text-(--text-on-accent)"
                             : cell.inCurrentMonth
@@ -152,6 +153,7 @@ export function CalendarioMes({
             </div>
           ))}
         </div>
+      </div>
       </div>
     </section>
   );

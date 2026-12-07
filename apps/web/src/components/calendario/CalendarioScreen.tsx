@@ -50,6 +50,15 @@ export function buildCalendarioExportUrls(
   };
 }
 
+/** Combina las marcas del periodo con las ya conocidas del mismo espacio para no perder nombre/color archivado si una pieza abierta sale del periodo visible. */
+export function mergeKnownBrands(
+  prev: ReadonlyMap<string, Brand>,
+  incoming: readonly Brand[],
+): Map<string, Brand> {
+  const next = new Map(prev);
+  for (const brand of incoming) next.set(brand.id, brand);
+  return next;
+}
 /** Actualiza una pieza en el rango visible: la reemplaza o reincorpora si cae dentro, o la retira si salió del periodo. */
 export function upsertPieceInRange(
   pieces: readonly ContentPiece[],
@@ -114,6 +123,7 @@ export function memberNames(members: ContentWorkspaceSnapshot["members"], curren
 export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind, onSemanaCambio }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined" ? { vista: "mes", fecha: null, filtros: {} } : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
   const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
+  const [marcasConocidas, setMarcasConocidas] = useState<ReadonlyMap<string, Brand>>(() => new Map());
   const [claveGuardado, setClaveGuardado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
@@ -153,7 +163,12 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     void latestWins.current(async (isCurrent) => {
       const result = await loadContentSnapshotAction(workspaceId, filtro).catch(() => null);
       if (!isCurrent()) return;
-      if (result?.ok) { setGuardado(result.data); setClaveGuardado(clave); setError(null); } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
+      if (result?.ok) {
+        setGuardado(result.data);
+        setMarcasConocidas((prev) => mergeKnownBrands(prev, result.data.brands));
+        setClaveGuardado(clave);
+        setError(null);
+      } else { setError(result && !result.ok ? result.message : "No se pudo cargar el calendario."); }
     }, () => setCargando(false));
   }, [workspaceId, filtro, clave, reintento]);
 
@@ -172,7 +187,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     window.history.pushState(window.history.state, "", `${window.location.pathname}${serializeCalendarioUrl(next, window.location.search, vistaCalendarioPorDefecto())}`);
   }, []);
 
-  const brands = useMemo(() => new Map((snapshot?.brands ?? []).map((brand) => [brand.id, brand])), [snapshot]);
+  const brands = useMemo(() => mergeKnownBrands(marcasConocidas, snapshot?.brands ?? []), [marcasConocidas, snapshot]);
   const nombres = useMemo(() => memberNames(snapshot?.members ?? [], currentUserId), [snapshot, currentUserId]);
   const piezas = useMemo(() => {
     const role = snapshot?.members.find((member) => member.userId === currentUserId)?.role ?? null;
@@ -356,9 +371,9 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
     return null;
   });
 
-  const marcasFormulario = useMemo(() => (snapshot?.brands ?? []).map((brand) => ({
+  const marcasFormulario = useMemo(() => [...brands.values()].map((brand) => ({
     id: brand.id, nombre: brand.name, compartida: brand.visibility === "workspace", archivada: Boolean(brand.archivedAt),
-  })), [snapshot]);
+  })), [brands]);
   const personasFormulario = useMemo(() => (snapshot?.members ?? []).map((member) => ({ id: member.userId, nombre: nombres.get(member.userId) ?? "" })), [snapshot, nombres]);
 
   const vacio = snapshot !== null && piezas.length === 0;

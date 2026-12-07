@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../src/actions/content", () => ({ loadContentSnapshotAction: vi.fn() }));
 
-import { buildCalendarioExportUrls, datosVisibles, memberNames, toPiezaItem, upsertPieceInRange } from "../src/components/calendario/CalendarioScreen";
+import { buildCalendarioExportUrls, datosVisibles, memberNames, mergeKnownBrands, toPiezaItem, upsertPieceInRange } from "../src/components/calendario/CalendarioScreen";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -76,5 +76,15 @@ describe("Piezas del servicio editorial en el calendario (issue 196)", () => {
     expect(movidaFuera).toEqual([]);
     const deshecha = upsertPieceInRange(movidaFuera, pieza, rango);
     expect(deshecha).toEqual([pieza]);
+  });
+
+  it("conserva nombre y color de una marca archivada ya conocida cuando la pieza abierta sale del periodo visible", () => {
+    const archivada = { id: MARCA, workspaceId: "w", createdBy: ME, name: "Lumen Estudio", color: "azul" as const, visibility: "workspace" as const, archivedAt: "2026-12-01T00:00:00Z", createdAt: "", updatedAt: "" };
+    const activa = { id: "44444444-4444-4444-8444-444444444444", workspaceId: "w", createdBy: ME, name: "Café Aurora", color: "arena" as const, visibility: "workspace" as const, archivedAt: null, createdAt: "", updatedAt: "" };
+    const inicial = mergeKnownBrands(new Map(), [archivada, activa]);
+    // Al recargar el periodo sin piezas de la marca archivada, el servidor solo devuelve la marca activa; se conserva la archivada para el detalle abierto y se actualizan cambios de la activa.
+    const trasMover = mergeKnownBrands(inicial, [{ ...activa, name: "Café Aurora MX" }]);
+    expect(trasMover.get(MARCA)?.name).toBe("Lumen Estudio");
+    expect(trasMover.get(activa.id)?.name).toBe("Café Aurora MX");
   });
 });
