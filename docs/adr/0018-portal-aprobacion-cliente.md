@@ -1,6 +1,6 @@
 # 0018. Portal de aprobación del cliente sin cuenta
 
-Estado: Propuesto
+Estado: Aceptado (por el dueño, 2026-12-07)
 Fecha: 2026-12-07
 Issue: #390
 PRD: [docs/producto/PRD.md](../producto/PRD.md) (Módulo 3.1)
