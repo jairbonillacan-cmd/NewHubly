@@ -3,6 +3,7 @@
 import { Button, Chip, Kbd, Popover, Slider, Switch, ToggleButton } from "@heroui/react";
 import { forwardRef, useEffect, useId, useState, type FormEvent, type ReactNode } from "react";
 import { ColorArea, ColorField, ColorPicker, ColorSlider, ColorSwatch, ColorSwatchPicker, ColorSwatchPickerItem, ColorThumb, FileTrigger, Input, Radio, RadioGroup, SliderTrack, parseColor, type Color } from "react-aria-components";
+import { MARCA_COLOR_BG } from "../calendario/types";
 import { HubiFace } from "../components/brand/HublyLogo";
 import { HUBLY_ACCENTS, HUBLY_ESTILOS, HUBLY_HUD, setAccentColor, useHublyAccent, useHublyAccentColor, useHublyEstilo, useHublyHud, useHublyTheme, type HublyAccent, type HublyEstilo, type HublyHud } from "../landing/ThemeToggle";
 import { Icon } from "./icons";
@@ -276,7 +277,7 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
   return (
     <Popover isOpen={isOpen} onOpenChange={onOpenChange}>
       <Button variant="ghost" isIconOnly={!triggerLabel} aria-label="Apariencia" className={triggerClassName ?? DOCK_BUTTON}>
-        <Icon name="imagen" className="size-5" />
+        <Icon name="imagen" className={triggerLabel ? "size-4" : "size-5"} />
         {triggerLabel && <span className="text-xs">{triggerLabel}</span>}
       </Button>
       <Popover.Content placement={placement} className="hubly-pop-surface hubly-popover-scroll w-88 max-w-full rounded-2xl p-4 text-(--text-primary)">
@@ -344,10 +345,13 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
   );
 }
 
-export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(function CaptureField({ label, hint, shortcut, submitIcon, chips, linked, onSubmit, error }, ref) {
+export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(function CaptureField({ label, hint, shortcut, submitIcon, chips, linked, brandPicker, onSubmit, error }, ref) {
   const [text, setText] = useState("");
   const tokens = text.trim() ? chips(text) : [];
   const errorId = useId();
+  const selectedBrand = brandPicker?.selectedBrandId
+    ? brandPicker.brands.find((b) => b.id === brandPicker.selectedBrandId) ?? null
+    : null;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!text.trim()) return;
@@ -356,9 +360,15 @@ export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(func
   };
   return (
     <form onSubmit={submit} className="relative flex min-w-0 grow items-center gap-1.5">
-      {(tokens.length > 0 || linked) && (
+      {(tokens.length > 0 || linked || selectedBrand) && (
         <div className="hubly-pop hubly-pop-surface absolute right-0 bottom-full left-0 mb-2 flex flex-wrap items-center gap-1 rounded-xl p-2">
           {linked && <Button size="sm" variant="secondary" onPress={linked.remove} aria-label={`Quitar el vínculo con la nota ${linked.label}`} className="min-h-(--dock-control)">Nota: {linked.label} ×</Button>}
+          {selectedBrand && brandPicker && (
+            <Button size="sm" variant="secondary" onPress={() => brandPicker.onSelect(null)} aria-label={`Quitar marca ${selectedBrand.nombre}`} className="min-h-(--dock-control) gap-1.5">
+              <span aria-hidden="true" className={`size-2 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[selectedBrand.color]}`} />
+              Marca: {selectedBrand.nombre} ×
+            </Button>
+          )}
           {tokens.map((chip) => <Chip key={chip.label} color={chip.color} variant="soft" size="sm">{chip.label}</Chip>)}
         </div>
       )}
@@ -368,6 +378,50 @@ export const CaptureField = forwardRef<HTMLInputElement, CaptureFieldProps>(func
           className="min-w-0 grow border-0 bg-transparent text-base text-(--text-primary) outline-none placeholder:text-(--text-muted) lg:text-sm" />
         <Kbd className="hidden shrink-0 xl:inline-flex"><Kbd.Content>{shortcut}</Kbd.Content></Kbd>
       </label>
+      {brandPicker && brandPicker.brands.length > 0 && (
+        <Popover>
+          <Button
+            type="button"
+            variant="ghost"
+            isIconOnly
+            aria-label={selectedBrand ? `Marca vinculada: ${selectedBrand.nombre}. Cambiar marca` : "Vincular marca al pendiente"}
+            className="h-(--dock-control) w-(--dock-control) min-w-(--dock-control) shrink-0"
+          >
+            {selectedBrand ? (
+              <span aria-hidden="true" className={`size-3 rounded-full border border-(--accent-primary) ${MARCA_COLOR_BG[selectedBrand.color]}`} />
+            ) : (
+              <Icon name="equipo" className="size-4 text-(--text-secondary)" />
+            )}
+          </Button>
+          <Popover.Content placement="top" className="hubly-pop-surface hubly-popover-scroll w-56 rounded-xl p-2 text-(--text-primary)">
+            <Popover.Dialog aria-label="Elegir marca para el pendiente" className="flex flex-col gap-1 outline-none">
+              <Popover.Heading className="m-0 px-2 py-1 text-xs font-semibold text-(--text-secondary)">Marca (opcional)</Popover.Heading>
+              <Button
+                type="button"
+                size="sm"
+                variant={selectedBrand === null ? "secondary" : "ghost"}
+                className="min-h-11 justify-start text-xs"
+                onPress={() => brandPicker.onSelect(null)}
+              >
+                Sin marca
+              </Button>
+              {brandPicker.brands.map((brand) => (
+                <Button
+                  key={brand.id}
+                  type="button"
+                  size="sm"
+                  variant={selectedBrand?.id === brand.id ? "secondary" : "ghost"}
+                  className="min-h-11 justify-start gap-2 text-xs"
+                  onPress={() => brandPicker.onSelect(brand.id)}
+                >
+                  <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[brand.color]}`} />
+                  <span className="truncate">{brand.nombre}</span>
+                </Button>
+              ))}
+            </Popover.Dialog>
+          </Popover.Content>
+        </Popover>
+      )}
       <Button type="submit" variant="primary" className="h-(--dock-control) shrink-0 gap-1 px-2">{submitIcon} Agregar</Button>
       {error && <span id={errorId} role="alert" className="sr-only">{error}</span>}
     </form>
@@ -410,7 +464,7 @@ function DockDetails({ config, sinVista = false }: { config: DockConfig; sinVist
         {config.views.map((view) => (
           <label key={view.id} title={view.label} className="cursor-pointer">
             <input type="radio" name={name} aria-label={view.label} checked={view.selected} onChange={view.run} className="peer sr-only" />
-            <span className="flex size-(--dock-control) items-center justify-center rounded-md text-(--text-secondary) peer-checked:bg-(--surface-raised) peer-checked:text-(--accent-primary) peer-focus-visible:ring-2 peer-focus-visible:ring-(--accent-primary)"><Icon name={view.icon} /></span>
+            <span className="flex size-(--dock-control) items-center justify-center rounded-md text-(--text-secondary) transition-[background-color,color] duration-(--motion-fast) ease-(--motion-ease) peer-checked:bg-(--surface-raised) peer-checked:text-(--accent-primary) peer-focus-visible:ring-2 peer-focus-visible:ring-(--accent-primary)"><Icon name={view.icon} /></span>
           </label>
         ))}
       </div>
@@ -421,7 +475,7 @@ function DockDetails({ config, sinVista = false }: { config: DockConfig; sinVist
 
 function DockActions({ actions }: Pick<DockConfig, "actions">) {
   return actions.map((action) => (
-    <button key={action.key} type="button" onClick={action.run} title={`${action.label} (${action.key})`} className="flex h-(--dock-control) shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-(--text-secondary) hover:bg-(--hover-acento) focus-visible:ring-2 focus-visible:ring-(--accent-primary)">
+    <button key={action.key} type="button" onClick={action.run} title={`${action.label} (${action.key})`} className="hubly-press flex h-(--dock-control) shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-2 text-xs font-semibold text-(--text-secondary) hover:bg-(--hover-acento) focus-visible:ring-2 focus-visible:ring-(--accent-primary)">
       <Icon name={action.icon} className="size-4 rounded-sm bg-(--icon-fill) text-(--accent-primary)" />{action.label}
     </button>
   ));
@@ -445,7 +499,7 @@ export const Dock = forwardRef<HTMLInputElement, { config: DockConfig; extra?: R
     <div className="flex min-w-0 flex-col items-center">
       <DockStatus suggestion={config.suggestion ?? null} />
       {/* Dock en cápsulas separadas: acciones, captura y estado, cada una con su propio cristal. */}
-      <div role="toolbar" aria-label={config.label} data-delay="3" className="hubly-enter flex max-w-full min-w-0 items-center gap-2">
+      <div role="toolbar" aria-label={config.label} data-delay="3" className="hubly-ui-enter flex max-w-full min-w-0 items-center gap-2">
         <div className={DOCK_GROUP}>
           <span className={`shrink-0 px-1.5 text-xs font-semibold ${sinVista ? "hidden xl:block" : ""}`}>{config.context}</span>
           <DockActions actions={config.actions} />
@@ -462,10 +516,13 @@ export const Dock = forwardRef<HTMLInputElement, { config: DockConfig; extra?: R
   );
 });
 
-export function DockMore({ config, extra }: { config: DockConfig; extra?: ReactNode }) {
+export function DockMore({ config, extra, triggerClassName }: { config: DockConfig; extra?: ReactNode; triggerClassName?: string }) {
   return (
     <Popover>
-      <Button variant="ghost" className="min-h-(--dock-control)">Más</Button>
+      <Button variant="ghost" className={triggerClassName ?? "hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"}>
+        <Icon name="ajustes" className="size-4" />
+        <span>Más</span>
+      </Button>
       <Popover.Content placement="top" className="hubly-pop-surface hubly-popover-scroll w-72 rounded-xl p-3">
         <Popover.Dialog aria-label={`Más opciones · ${config.label}`} className="flex flex-wrap items-center gap-2">
           <DockDetails config={config} />

@@ -27,7 +27,7 @@ export function LandingNav({ links = LANDING_NAV_LINKS }: { links?: readonly Nav
         <ul className="m-0 hidden list-none gap-1 p-0 lg:flex">
           {links.map((link) => (
             <li key={link.href}>
-              <a href={link.href} aria-current={link.current ? "page" : undefined} className="inline-flex min-h-11 items-center rounded-full px-3 text-sm font-medium text-(--text-secondary) hover:bg-(--landing-ice) aria-[current=page]:text-(--landing-accent-text)">
+              <a href={link.href} aria-current={link.current ? "page" : undefined} className="hubly-press inline-flex min-h-11 items-center rounded-full px-3 text-sm font-medium text-(--text-secondary) hover:bg-(--landing-ice) aria-[current=page]:text-(--landing-accent-text)">
                 {link.label}
               </a>
             </li>
@@ -35,8 +35,8 @@ export function LandingNav({ links = LANDING_NAV_LINKS }: { links?: readonly Nav
         </ul>
         <div className="flex items-center justify-self-end gap-2">
           <span className="inline-flex [&>button]:size-11"><ThemeToggle variante="icono" /></span>
-          <a href="/login" className="inline-flex min-h-11 items-center rounded-full bg-(--landing-ice) px-4 text-sm font-semibold text-(--text-primary) hover:underline">Entrar</a>
-          <a href="/registro" className="hidden min-h-11 items-center rounded-full bg-(--landing-ink) px-5 text-sm font-semibold text-(--landing-on-ink) hover:underline lg:inline-flex">Crear cuenta</a>
+          <a href="/login" className="hubly-press inline-flex min-h-11 items-center rounded-full bg-(--landing-ice) px-4 text-sm font-semibold text-(--text-primary) hover:bg-(--hover-acento)">Entrar</a>
+          <a href="/registro" className="hubly-press hidden min-h-11 items-center rounded-full bg-(--landing-ink) px-5 text-sm font-semibold text-(--landing-on-ink) hover:opacity-90 lg:inline-flex">Crear cuenta</a>
           <MobileNav links={[...links, { href: "/registro", label: "Crear cuenta" }]} />
         </div>
       </nav>

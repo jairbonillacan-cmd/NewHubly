@@ -1,6 +1,18 @@
-# Estado del Proyecto NewHubly — 2 de noviembre de 2026
+# Estado del Proyecto NewHubly — Registro histórico (2 de noviembre de 2026)
 
-Punto de control formal del estado del repositorio, monorepo, decisiones arquitectónicas, fases y frentes de trabajo tras el cierre operativo de la Fase 0 y la aprobación de la excepción de modelo único. Vinculado al Issue [#19](https://github.com/jairbonillacan-cmd/NewHubly/issues/19).
+> [!NOTE]
+> **Documento histórico de cierre de Fase 0 (Issue [#19](https://github.com/jairbonillacan-cmd/NewHubly/issues/19)).** No refleja el estado actual del repositorio ni de producción.
+> Consulta siempre las fuentes vigentes:
+> - **Mapa vivo del producto y requisitos:** [docs/producto/PRD.md](producto/PRD.md)
+> - **Plan técnico y fases vigentes:** [docs/PLAN.md](PLAN.md)
+> - **Operación y despliegue real en Cloudflare (`hubly.mx`):** [docs/operacion/despliegue-cloudflare.md](operacion/despliegue-cloudflare.md)
+> - **Índice de ADRs vigentes:** [docs/adr/README.md](adr/README.md)
+
+---
+
+## Archivo histórico — 2 de noviembre de 2026
+
+Punto de control formal del estado del repositorio, monorepo, decisiones arquitectónicas, fases y frentes de trabajo tras el cierre operativo de la Fase 0 y la aprobación de la excepción de modelo único (posteriormente reemplazada por el [ADR 0016](adr/0016-reglas-agiles-corrections-as-code.md), así como la migración completa a Cloudflare del [ADR 0015](adr/0015-arquitectura-cloudflare.md)). Vinculado al Issue [#19](https://github.com/jairbonillacan-cmd/NewHubly/issues/19).
 
 ---
 

@@ -91,7 +91,7 @@ export function sniffChatAttachmentType(bytes: Uint8Array): ChatAttachmentMimeTy
   return sniffWallpaperType(bytes) ?? (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a")) ? "image/gif" : startsWith(bytes, ascii("%PDF-")) ? "application/pdf" : null);
 }
 
-function extractDimensions(bytes: Uint8Array, mime: "image/jpeg" | "image/png" | "image/webp"): { width: number; height: number } {
+export function extractImageDimensions(bytes: Uint8Array, mime: "image/jpeg" | "image/png" | "image/webp"): { width: number; height: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (mime === "image/png") {
     if (bytes.length < 24 || view.getUint32(16) <= 0 || view.getUint32(20) <= 0) throw invalidFile();
@@ -123,7 +123,7 @@ function extractDimensions(bytes: Uint8Array, mime: "image/jpeg" | "image/png" |
   throw invalidFile();
 }
 
-function stripGif(bytes: Uint8Array): { bytes: Uint8Array; width: number; height: number } {
+export function stripGif(bytes: Uint8Array): { bytes: Uint8Array; width: number; height: number } {
   if (bytes.length < 14) throw invalidFile();
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const width = view.getUint16(6, true), height = view.getUint16(8, true), packed = bytes[10]!;
@@ -181,7 +181,7 @@ export function sanitizeChatAttachment(input: Uint8Array, rawName = "adjunto"): 
   if (mimeType === "image/jpeg" || mimeType === "image/png" || mimeType === "image/webp") {
     try {
       const { bytes } = sanitizeWallpaperImage(input, CHAT_ATTACHMENT_MAX_BYTES);
-      return { bytes, mimeType, fileName, byteSize: bytes.length, ...extractDimensions(bytes, mimeType) };
+      return { bytes, mimeType, fileName, byteSize: bytes.length, ...extractImageDimensions(bytes, mimeType) };
     } catch (error) { throw error instanceof WallpaperImageError ? new ChatAttachmentError(error.message) : error; }
   }
   if (mimeType === "image/gif") { const { bytes, width, height } = stripGif(input); return { bytes, mimeType, fileName, byteSize: bytes.length, width, height }; }

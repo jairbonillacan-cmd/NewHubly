@@ -330,7 +330,7 @@ export const MessageItem = React.memo(function MessageItem({
       </div>}
       {grouped && entry.editedAt && entry.body !== null && <span className="text-xs text-(--text-muted)">Editado</span>}
       {entry.replyToId && <button type="button" onClick={() => onJumpToMessage?.(entry.replyToId!)} aria-label={`Ir al mensaje citado de ${quotedAuthor}`}
-        className="my-1 flex max-w-full cursor-pointer items-center gap-2 rounded-lg border-l-2 border-(--accent-primary) bg-(--surface-sunken) px-2.5 py-1 text-left text-xs text-(--text-secondary) hover:bg-(--glass-hover) focus-visible:outline-2 focus-visible:outline-(--focus-ring-color)">
+        className="my-1 flex max-w-full cursor-pointer items-center gap-2 rounded-lg border-l-2 border-(--accent-primary) bg-(--surface-subtle) px-2.5 py-1 text-left text-xs text-(--text-secondary) hover:bg-(--glass-hover) focus-visible:outline-2 focus-visible:outline-(--focus-ring-color)">
         <span className="shrink-0 font-semibold text-(--text-primary)">{quotedAuthor}</span>
         <span className="truncate">{quotedBody}</span>
       </button>}

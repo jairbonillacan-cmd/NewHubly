@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { PiezaChip } from "./PiezaChip";
-import { buildWeekDays, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
+import { buildWeekDays, esPiezaAtrasada, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
 
 export interface CalendarioSemanaProps {
   anchorDate: string;
@@ -30,13 +30,18 @@ export function CalendarioSemana({
 }: CalendarioSemanaProps) {
   const days = buildWeekDays(anchorDate, todayDate);
   const [dragOverDate, setDragOverDate] = useState<string | null>(null);
+  const [draggingFromDate, setDraggingFromDate] = useState<string | null>(null);
   const byDate = new Map<string, CalendarioPiezaItem[]>();
   for (const pieza of piezas) {
     byDate.set(pieza.fecha, [...(byDate.get(pieza.fecha) ?? []), pieza]);
   }
+  const limpiarArrastre = () => {
+    setDragOverDate(null);
+    setDraggingFromDate(null);
+  };
 
   return (
-    <section aria-label="Calendario semanal" className={`grid grid-cols-1 gap-2 md:grid-cols-7 ${className ?? ""}`}>
+    <section aria-label="Calendario semanal" className={`grid grid-cols-1 gap-2 md:grid-cols-7 ${className ?? ""}`} onDragEnd={limpiarArrastre}>
       {days.map((day) => {
         const items = sortPiezasByHora(byDate.get(day.date) ?? []);
         return (
@@ -47,7 +52,7 @@ export function CalendarioSemana({
             onDragOver={(e) => {
               if (canEdit && onDropPieceOnDate) {
                 e.preventDefault();
-                setDragOverDate(day.date);
+                setDragOverDate(draggingFromDate === day.date ? null : day.date);
               }
             }}
             onDragLeave={(e) => {
@@ -58,7 +63,7 @@ export function CalendarioSemana({
             onDrop={(e) => {
               if (!canEdit || !onDropPieceOnDate) return;
               e.preventDefault();
-              setDragOverDate(null);
+              limpiarArrastre();
               const id = e.dataTransfer?.getData("text/plain");
               if (id) onDropPieceOnDate(id, day.date);
             }}
@@ -98,7 +103,10 @@ export function CalendarioSemana({
                   <PiezaChip
                     key={pieza.id}
                     pieza={pieza}
+                    atrasada={esPiezaAtrasada(pieza, todayDate)}
                     draggable={canEdit && Boolean(onDropPieceOnDate) && pieza.movible !== false}
+                    onDragPieceStart={(item) => setDraggingFromDate(item.fecha)}
+                    onDragPieceEnd={limpiarArrastre}
                     selected={selectedPiezaId === pieza.id}
                     onSelect={onSelectPieza}
                   />

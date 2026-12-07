@@ -147,7 +147,8 @@ export function createTestD1Database(): TestD1Handle {
       try {
         const results: D1Result<T>[] = [];
         for (const stmt of statements) {
-          results.push(await stmt.all<T>());
+          const execSync = (stmt as unknown as { _execSync?: <R>() => D1Result<R> })._execSync;
+          results.push(execSync ? execSync<T>() : await stmt.all<T>());
         }
         sqlite.exec("COMMIT");
         return results;

@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { foreignKey, index, integer, primaryKey, sqliteTable, text, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
-// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015). 23 tablas: 4 Better Auth + 7 Core + 9 Chat + 3 Contenido.
+// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015, ADR 0017). 27 tablas: 4 Better Auth + 7 Core + 9 Chat + 7 Contenido y Medios.
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull().default(""),
@@ -109,6 +109,8 @@ export const todos = sqliteTable("todos", {
   workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   createdBy: text("created_by").notNull(),
   noteId: text("note_id"),
+  brandId: text("brand_id"),
+  pieceId: text("piece_id"),
   visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("private"),
   title: text("title").notNull(),
   detail: text("detail").notNull().default(""),
@@ -123,6 +125,8 @@ export const todos = sqliteTable("todos", {
   foreignKey({ columns: [t.workspaceId, t.noteId], foreignColumns: [notes.workspaceId, notes.id], name: "todos_workspace_note_fk" }).onUpdate("cascade"),
   index("todos_workspace_created_done_due_idx").on(t.workspaceId, t.createdBy, t.isDone, t.dueDate),
   index("todos_workspace_visibility_done_due_idx").on(t.workspaceId, t.visibility, t.isDone, t.dueDate),
+  index("todos_workspace_brand_idx").on(t.workspaceId, t.brandId),
+  index("todos_workspace_piece_idx").on(t.workspaceId, t.pieceId),
 ]);
 
 export const userPreferences = sqliteTable("user_preferences", {
@@ -132,6 +136,7 @@ export const userPreferences = sqliteTable("user_preferences", {
   layoutMode: text("layout_mode", { enum: ["free", "side_by_side", "focus"] }).notNull().default("free"),
   visiblePanels: text("visible_panels").notNull(),
   theme: text("theme", { enum: ["light", "dark", "system"] }).notNull().default("light"),
+  onboardingCompletedAt: text("onboarding_completed_at"),
   updatedAt: text("updated_at").notNull(),
 });
 
@@ -299,6 +304,7 @@ export const contentPieces = sqliteTable("content_pieces", {
   visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("private"),
   title: text("title").notNull(),
   brief: text("brief").notNull().default(""),
+  body: text("body").notNull().default(""),
   campaign: text("campaign").notNull().default(""),
   channel: text("channel", { enum: ["instagram", "facebook", "tiktok", "linkedin", "x", "youtube", "blog", "email", "otro"] }).notNull().default("instagram"),
   plannedDate: text("planned_date").notNull(),
@@ -306,6 +312,7 @@ export const contentPieces = sqliteTable("content_pieces", {
   assigneeId: text("assignee_id"),
   status: text("status", { enum: ["idea", "borrador", "revision", "aprobacion_cliente", "programada", "aprobada", "publicada", "medida"] }).notNull().default("idea"),
   publishedDate: text("published_date"),
+  version: integer("version").notNull().default(1),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -331,10 +338,78 @@ export const contentPieceEvents = sqliteTable("content_piece_events", {
   index("content_piece_events_workspace_piece_at_idx").on(t.workspaceId, t.pieceId, t.at),
 ]);
 
+export const contentPieceComments = sqliteTable("content_piece_comments", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  pieceId: text("piece_id").notNull(),
+  authorId: text("author_id").notNull(),
+  body: text("body"),
+  createdAt: text("created_at").notNull(),
+  deletedAt: text("deleted_at"),
+}, (t) => [
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "content_piece_comments_workspace_piece_fk" }).onUpdate("cascade").onDelete("cascade"),
+  index("content_piece_comments_workspace_piece_created_idx").on(t.workspaceId, t.pieceId, t.createdAt),
+]);
+
+export const brandMediaAssets = sqliteTable("brand_media_assets", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  brandId: text("brand_id"),
+  createdBy: text("created_by").notNull(),
+  visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("workspace"),
+  objectPath: text("object_path").notNull().unique(),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type", { enum: ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4"] }).notNull(),
+  byteSize: integer("byte_size").notNull(),
+  width: integer("width"),
+  height: integer("height"),
+  tagsJson: text("tags_json").notNull().default("[]"),
+  archivedAt: text("archived_at"),
+  createdAt: text("created_at").notNull(),
+  updatedAt: text("updated_at").notNull(),
+}, (t) => [
+  unique("brand_media_assets_workspace_id_id_unique").on(t.workspaceId, t.id),
+  foreignKey({ columns: [t.workspaceId, t.brandId], foreignColumns: [brands.workspaceId, brands.id], name: "brand_media_assets_workspace_brand_fk" }).onUpdate("cascade"),
+  index("brand_media_assets_workspace_brand_archived_idx").on(t.workspaceId, t.brandId, t.archivedAt),
+  index("brand_media_assets_workspace_visibility_archived_idx").on(t.workspaceId, t.visibility, t.archivedAt),
+  index("brand_media_assets_workspace_created_idx").on(t.workspaceId, t.createdBy),
+]);
+
+export const brandMediaReservations = sqliteTable("brand_media_reservations", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  brandId: text("brand_id"),
+  authorId: text("author_id").notNull().references(() => user.id, { onDelete: "cascade" }),
+  visibility: text("visibility", { enum: ["private", "workspace"] }).notNull().default("workspace"),
+  fileName: text("file_name").notNull(),
+  mimeType: text("mime_type", { enum: ["image/jpeg", "image/png", "image/webp", "image/gif", "video/mp4"] }).notNull(),
+  byteSize: integer("byte_size").notNull(),
+  quarantinePath: text("quarantine_path").notNull().unique(),
+  finalPath: text("final_path").notNull().unique(),
+  expiresAt: text("expires_at").notNull(),
+  createdAt: text("created_at").notNull(),
+}, (t) => [
+  index("brand_media_reservations_workspace_expires_idx").on(t.workspaceId, t.expiresAt),
+  index("brand_media_reservations_workspace_author_expires_idx").on(t.workspaceId, t.authorId, t.expiresAt),
+]);
+
+export const contentPieceMedia = sqliteTable("content_piece_media", {
+  workspaceId: text("workspace_id").notNull(),
+  pieceId: text("piece_id").notNull(),
+  assetId: text("asset_id").notNull(),
+  position: integer("position").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+}, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.pieceId, t.assetId] }),
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "content_piece_media_workspace_piece_fk" }).onDelete("cascade"),
+  foreignKey({ columns: [t.workspaceId, t.assetId], foreignColumns: [brandMediaAssets.workspaceId, brandMediaAssets.id], name: "content_piece_media_workspace_asset_fk" }).onDelete("cascade"),
+  index("content_piece_media_workspace_asset_idx").on(t.workspaceId, t.assetId),
+]);
+
 export const d1Schema = {
   user, session, account, verification,
   workspaces, workspaceMembers, workspaceInvitations, notes, todos, userPreferences, userPresence,
   chatConversations, chatMessages, chatReads, chatReactions, chatMentions, chatTyping, chatQuotas, chatAttachments, chatAttachmentReservations,
-  brands, contentPieces, contentPieceEvents,
+  brands, contentPieces, contentPieceEvents, contentPieceComments, brandMediaAssets, brandMediaReservations, contentPieceMedia,
 };
 export type D1Schema = typeof d1Schema;

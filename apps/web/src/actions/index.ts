@@ -1,5 +1,5 @@
 "use server";
-import type { NoteFilter } from "@hubly/application";
+import type { Brand, HubContentSummary, NoteFilter } from "@hubly/application";
 import {
   DEFAULT_NOTES_PAGE_LIMIT, acceptInvitationActionSchema, booleanFlagSchema, changeMemberRoleActionSchema, changeNoteVisibilityActionSchema,
   changeTodoVisibilityActionSchema, createAgencyInputSchema, createNoteSchema, inviteMemberActionSchema, noteFilterSchema,
@@ -9,7 +9,7 @@ import {
 } from "@hubly/contracts";
 import {
   acceptWorkspaceInvitationSafely, archiveNoteUseCase, changeMemberRoleUseCase, changeNoteVisibilityUseCase,
-  changeTodoVisibilityUseCase, createAgencyWorkspaceUseCase, createNoteUseCase, createTodoFromNoteUseCase,
+  changeTodoVisibilityUseCase, completeUserOnboardingUseCase, createAgencyWorkspaceUseCase, createNoteUseCase, createTodoFromNoteUseCase,
   createTodoUseCase, ensureAuthenticatedWorkspace, exportDataUseCase, getUserPreferencesUseCase, issueWorkspaceInvitation, listDashboardTodosUseCase, listNotesUseCase,
   listPendingInvitationsUseCase, listTodosUseCase, listUserWorkspacesUseCase, listWorkspaceMembersUseCase,
   WallpaperImageError, persistActiveWorkspaceCookie, pinNoteUseCase, removeOrLeaveMemberUseCase, removeUserWallpaper, revokePendingWorkspaceInvitation, saveUserPreferencesUseCase,
@@ -18,7 +18,7 @@ import {
 } from "../server/composition";
 
 import { composeChatService, isChatEnabled } from "../server/composition/chat";
-import { isContentEnabledInRuntime } from "../server/composition/content";
+import { composeContentService, isContentEnabledInRuntime } from "../server/composition/content";
 
 export type WorkspaceNote = Awaited<ReturnType<ReturnType<typeof listNotesUseCase>>>[number];
 export type WorkspaceTodo = Awaited<ReturnType<ReturnType<typeof listTodosUseCase>>>[number];
@@ -40,8 +40,23 @@ export interface WorkspaceDashboardData {
   /** Estado de presencia elegido (issue 143). */
   presence: PresenceStatus;
   chat?: { unread: number | null } | null;
-  /** Piloto del calendario editorial (ADR 0011) activo en el espacio: el carril lo muestra disponible. */
-  content?: { enabled: boolean };
+  /** Piloto editorial activo (ADR 0011, ADR 0017): 0 consultas D1 cuando está desactivado. */
+  content?: {
+    enabled: boolean;
+    weekCount?: number | null | undefined;
+    hubSummary?: HubContentSummary | null | undefined;
+    brands?: Brand[] | undefined;
+  };
+}
+
+/** Rango lunes–domingo (YYYY-MM-DD) de la semana que contiene `todayDate` (es-MX). */
+function weekBoundsIso(todayDate: string): { from: string; to: string } {
+  const hoy = new Date(`${todayDate}T00:00:00Z`);
+  const lunes = new Date(hoy);
+  lunes.setUTCDate(hoy.getUTCDate() - ((hoy.getUTCDay() + 6) % 7));
+  const domingo = new Date(lunes);
+  domingo.setUTCDate(lunes.getUTCDate() + 6);
+  return { from: lunes.toISOString().slice(0, 10), to: domingo.toISOString().slice(0, 10) };
 }
 
 const autosaveNoteSchema = updateNoteSchema.required({ expectedVersion: true });
@@ -50,7 +65,7 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
   const ctx = await ensureAuthenticatedWorkspace(workspaceId);
   const activeWorkspace: WorkspaceSummary = { id: ctx.workspaceId, name: ctx.workspaceName, slug: ctx.workspaceSlug ?? ctx.workspaceId, kind: ctx.workspaceKind, role: ctx.role };
   const chatEnabled = activeWorkspace.kind === "agency" && isChatEnabled(activeWorkspace.id);
-  const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat, contentEnabled] = await Promise.all([
+  const [fetchedNotes, todos, userWorkspaces, members, pendingInvitations, preferences, profile, chat, contentSummary] = await Promise.all([
     listNotesUseCase(ctx)({ limit: DEFAULT_NOTES_PAGE_LIMIT + 1, offset: 0 }),
     listDashboardTodosUseCase(ctx)(),
     listUserWorkspacesUseCase(ctx)(),
@@ -62,12 +77,27 @@ export async function loadWorkspaceDashboardAction(workspaceId?: string): Promis
       ? composeChatService(activeWorkspace, ctx.tenant).list(activeWorkspace.id)
         .then((conversations) => ({ unread: conversations.filter((item) => item.unread).length }), () => ({ unread: null }))
       : Promise.resolve(null),
-    isContentEnabledInRuntime(activeWorkspace.id),
+    isContentEnabledInRuntime(activeWorkspace.id).then(async (enabled) => {
+      if (!enabled) return { enabled: false as const, weekCount: null as number | null };
+      const { from, to } = weekBoundsIso(ctx.todayDate);
+      const contentService = composeContentService(activeWorkspace, ctx.tenant, true);
+      const [weekCount, hubSummary, brandsOverview] = await Promise.all([
+        contentService.countPiecesForWeek(from, to).catch(() => null),
+        contentService.getHubContentSummary(ctx.todayDate).catch(() => null),
+        contentService.getBrandsOverview().catch(() => null),
+      ]);
+      return {
+        enabled: true as const,
+        weekCount,
+        hubSummary,
+        brands: brandsOverview?.brands.filter((b) => b.archivedAt === null),
+      };
+    }),
   ]);
   const hasMoreNotes = fetchedNotes.length > DEFAULT_NOTES_PAGE_LIMIT;
   const notes = hasMoreNotes ? fetchedNotes.slice(0, DEFAULT_NOTES_PAGE_LIMIT) : fetchedNotes;
   const wallpaperImageUrl = preferences.wallpaper === "imagen" ? await signUserWallpaper(ctx.userId) : null;
-  return { notes, hasMoreNotes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat, content: { enabled: contentEnabled } };
+  return { notes, hasMoreNotes, todos, todayDate: ctx.todayDate, timezone: ctx.timezone, currentUserId: ctx.userId, activeWorkspace, workspaces: userWorkspaces.length > 0 ? userWorkspaces : [activeWorkspace], members, pendingInvitations, preferences, wallpaperImageUrl, currentUserEmail: ctx.userEmail, currentUserName: profile.name, avatarUrl: profile.avatarUrl, presence: profile.presence, chat, content: contentSummary };
 }
 
 export async function createTodoAction(input: CreateTodoInput, workspaceId?: string): Promise<WorkspaceTodo> {
@@ -184,9 +214,14 @@ export async function changeTodoVisibilityAction(input: { todoId: string; visibi
   return changeTodoVisibilityUseCase(await ensureAuthenticatedWorkspace(workspaceId))(parsed.todoId, parsed.visibility);
 }
 
-/** Guarda las preferencias visuales de la persona de la sesión (#83). Solo puede tocar las suyas: lo impone RLS. */
+/** Guarda las preferencias visuales de la persona de la sesión (#83). Solo puede tocar las suyas: lo impone TenantDb. */
 export async function saveUserPreferencesAction(patch: UpdateUserPreferencesInput): Promise<UserPreferences> {
   return saveUserPreferencesUseCase(await ensureAuthenticatedWorkspace())(updateUserPreferencesSchema.parse(patch));
+}
+
+/** Registra de forma monotónica (reloj del servidor) que la persona completó u omitió el onboarding de 60 s (#387). */
+export async function completeUserOnboardingAction(): Promise<UserPreferences> {
+  return completeUserOnboardingUseCase(await ensureAuthenticatedWorkspace())();
 }
 
 export type UploadWallpaperResult = { ok: true; url: string } | { ok: false; message: string };

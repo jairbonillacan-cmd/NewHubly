@@ -226,9 +226,7 @@ const CONTROL = "size-(--dock-control) min-w-(--dock-control) text-(--text-secon
 function ControlPopover({ icon, label, title, children }: { icon: IconName; label: string; title: string; children: ReactNode }) {
   return (
     <Popover>
-      <Popover.Trigger>
-        <Button isIconOnly variant="ghost" aria-label={label} className={CONTROL}><Icon name={icon} className="size-5" /></Button>
-      </Popover.Trigger>
+      <Button isIconOnly variant="ghost" aria-label={label} className={CONTROL}><Icon name={icon} className="size-5" /></Button>
       <Popover.Content placement="bottom end" className="hubly-pop-surface hubly-popover-scroll w-72 rounded-2xl p-4 text-(--text-primary)">
         <Popover.Dialog aria-label={title} className="flex flex-col gap-3 outline-none">
           <Popover.Heading className="m-0 text-sm font-semibold">{title}</Popover.Heading>
@@ -277,7 +275,7 @@ function Controls({ focusMode, onToggleFocus, onOpenPalette, onOpenBackground, p
           </ul>
         </ControlPopover>
         <Dropdown>
-          <Dropdown.Trigger aria-label="Vista y aspecto" className={`flex cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent hover:bg-(--hover-acento) ${CONTROL}`}>
+          <Dropdown.Trigger aria-label="Vista y aspecto" className={`hubly-press flex cursor-pointer items-center justify-center rounded-xl border-0 bg-transparent hover:bg-(--hover-acento) ${CONTROL}`}>
             <Icon name="ajustes" className="size-5" />
           </Dropdown.Trigger>
           <Dropdown.Popover placement="bottom end" className={MENU}>
@@ -321,7 +319,7 @@ export function TopBar(props: TopBarProps) {
   const { todayDate } = props;
   return (
     <div className="flex flex-col gap-2">
-      <header className="hubly-glass hubly-enter flex h-(--frame-topbar-h) items-center gap-2 rounded-(--glass-radius-access-bar) pr-1.5 pl-3 lg:gap-3 lg:pl-0">
+      <header className="hubly-glass hubly-ui-enter flex h-(--frame-topbar-h) items-center gap-2 rounded-(--glass-radius-access-bar) pr-1.5 pl-3 lg:gap-3 lg:pl-0">
         {/* En escritorio el logo ocupa el ancho del carril: la cara de Hubi queda en la misma columna que sus iconos. */}
         <a href="/hub" aria-label="Ir a tu Hub" className="flex min-h-11 min-w-11 items-center justify-center lg:-ml-px lg:w-(--frame-rail-w) lg:shrink-0">
           <HubiFace className="size-7" />

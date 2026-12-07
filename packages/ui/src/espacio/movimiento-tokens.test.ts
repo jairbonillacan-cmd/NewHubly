@@ -1,4 +1,6 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 /** Clases de la landing de marketing: sus duraciones largas vienen de #127 y quedan fuera (movimiento.md). */
@@ -44,5 +46,56 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     expect(carril).not.toContain("duration-300");
     expect(carril).toContain("motion-reduce:transition-none");
     expect(carril).toContain('data-carril-final="true"');
+  });
+
+  it("la interfaz de producto usa .hubly-ui-enter (<= 300 ms) y nunca .hubly-enter de la landing (900 ms)", () => {
+    const css = readFileSync(new URL("../tokens.css", import.meta.url), "utf8");
+    const quick = Number(/--motion-quick:\s*(\d+)ms/.exec(css)![1]);
+    const exit = Number(/--motion-exit:\s*(\d+)ms/.exec(css)![1]);
+    const fast = Number(/--motion-fast:\s*(\d+)ms/.exec(css)![1]);
+    const stepUi = Number(/--motion-step-ui:\s*(\d+)ms/.exec(css)![1]);
+    const reduced = Number(/--motion-reduced:\s*(\d+)ms/.exec(css)![1]);
+    expect(quick).toBeLessThan(fast);
+    expect(exit).toBeLessThanOrEqual(200);
+    expect(reduced).toBeLessThanOrEqual(100);
+    expect(fast + stepUi * 3).toBeLessThanOrEqual(300);
+
+    // Modales, hojas inferiores y popovers con entrada/salida asimétricas, origen por colocación y fundido breve en movimiento reducido.
+    expect(css).toContain(".hubly-modal.hubly-pop[data-exiting]");
+    expect(css).toContain(".hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting]");
+    expect(css).toContain('.hubly-pop-surface[data-placement="bottom end"]');
+    expect(css).toContain(".hubly-pop-surface[data-exiting]");
+    expect(css).toContain("var(--motion-reduced)");
+
+    // Capa nativa móvil y hover acotado a puntero fino.
+    expect(css).toContain("-webkit-tap-highlight-color: transparent");
+    expect(css).toContain("touch-action: manipulation");
+    expect(css).toContain("scroll-padding-bottom:");
+    expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)\s*\{[^}]*font-size:\s*var\(--text-base\)/);
+    expect(css).toMatch(/@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{[^}]*\.hubly-carril-item\[data-hovered\] svg/);
+
+    // Ninguna pantalla del producto usa .hubly-enter (reservado para la landing de marketing).
+    const root = resolve(fileURLToPath(new URL("../../../..", import.meta.url)));
+    const walk = (dir: string): string[] => readdirSync(dir).flatMap((entry) => {
+      const full = join(dir, entry);
+      return statSync(full).isDirectory() ? walk(full) : /\.(ts|tsx)$/.test(entry) && !entry.includes(".test.") && !entry.includes(".stories.") ? [full] : [];
+    });
+    const productDirs = [
+      resolve(root, "packages/ui/src/espacio"),
+      resolve(root, "packages/ui/src/calendario"),
+      resolve(root, "packages/ui/src/clientes"),
+      resolve(root, "packages/ui/src/contenido"),
+      resolve(root, "apps/web/src/components"),
+      resolve(root, "apps/web/src/app/(public)/login"),
+    ];
+    const offenders = productDirs.flatMap(walk).filter((file) => /\bhubly-enter\b/.test(readFileSync(file, "utf8")));
+    expect(offenders, `Pantallas de producto usando .hubly-enter (900 ms de landing):\n${offenders.join("\n")}`).toEqual([]);
+
+    // Microinteracciones táctiles, tarjetas con elevación acotada a puntero fino y revelación de acordeón/menú móvil.
+    expect(css).toContain(".hubly-press:active:not(:disabled) { transform: scale(0.97); }");
+    expect(css).toMatch(/@media\s*\(hover:\s*hover\)\s*and\s*\(pointer:\s*fine\)\s*\{[^}]*\.hubly-card-hover:hover/);
+    expect(css).toContain(".hubly-faq-panel:not([hidden])");
+    expect(css).toContain("details[open] > .hubly-nav-menu");
+    expect(css).toContain(".hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; }");
   });
 });

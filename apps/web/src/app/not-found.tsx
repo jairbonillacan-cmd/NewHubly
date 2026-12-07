@@ -8,7 +8,7 @@ export default function NotFound() {
       <Wallpaper fondo="contornos" />
       <LandingNav links={SITE_NAV_LINKS} />
       <div className="flex grow items-center justify-center p-4">
-      <section aria-labelledby="not-found-title" className="hubly-enter hubly-glass flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+      <section aria-labelledby="not-found-title" className="hubly-ui-enter hubly-glass flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
         <Hubi pose="buscar" tamano={128} decorativo />
         <h1 id="not-found-title" className="m-0 text-2xl font-bold">No encontramos esa página</h1>
         <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">

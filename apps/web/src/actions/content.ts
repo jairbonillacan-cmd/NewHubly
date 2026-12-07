@@ -4,23 +4,42 @@ import {
   ContentAccessError,
   ContentRequestError,
   type Brand,
+  type BrandMediaFilter,
+  type BrandMediaWorkspaceUsage,
   type ContentBrandsOverview,
   type ContentErrorCode,
   type ContentPiece,
+  type ContentPieceComment,
   type ContentPieceEvent,
+  type ContentPieceMediaLink,
   type ContentWorkspaceSnapshot,
+  type HubContentSummary,
 } from "@hubly/application";
 import {
+  deleteBrandMediaSchema,
+  type AttachPieceMediaInput,
   type ContentRangeFilterInput,
   type CreateBrandInput,
+  type CreateContentCommentInput,
   type CreateContentPieceInput,
+  type DeleteBrandMediaInput,
+  type DeleteContentCommentInput,
   type DeleteContentPieceInput,
+  type DetachPieceMediaInput,
   type RescheduleContentPieceInput,
   type TransitionContentPieceStatusInput,
   type UpdateBrandInput,
+  type UpdateBrandMediaInput,
   type UpdateContentPieceInput,
 } from "@hubly/contracts";
 import { isSessionExpiredError } from "../server/composition/auth";
+import {
+  attachBrandMediaUrls,
+  deleteBrandMediaAsset,
+  getBrandMediaService,
+  listBrandMediaLibrary,
+  type BrandMediaAssetWithUrls,
+} from "../server/composition/brand-media";
 import { getContentService } from "../server/composition/content";
 
 export type ContentActionErrorCode = Exclude<ContentErrorCode, "PILOT_DISABLED"> | "INTERNAL";
@@ -67,10 +86,19 @@ export async function loadContentSnapshotAction(
 export async function loadContentPieceDetailAction(
   workspaceId: string,
   pieceId: string,
-): Promise<ContentActionResult<{ piece: ContentPiece; events: ContentPieceEvent[] }>> {
+): Promise<ContentActionResult<{
+  piece: ContentPiece;
+  events: ContentPieceEvent[];
+  comments: ContentPieceComment[];
+  media: Array<Omit<ContentPieceMediaLink, "asset"> & { asset: BrandMediaAssetWithUrls }>;
+}>> {
   return runContentAction(async () => {
     const service = await getContentService(workspaceId, { readOnly: true });
-    return service.getPieceDetail(pieceId);
+    const detail = await service.getPieceDetail(pieceId);
+    return {
+      ...detail,
+      media: detail.media.map((link) => ({ ...link, asset: attachBrandMediaUrls(link.asset) })),
+    };
   });
 }
 
@@ -161,5 +189,86 @@ export async function deleteContentPieceAction(
     const service = await getContentService(workspaceId);
     await service.deletePiece(input);
     return { deleted: true as const };
+  });
+}
+
+export async function createContentCommentAction(
+  workspaceId: string,
+  input: CreateContentCommentInput,
+): Promise<ContentActionResult<ContentPieceComment>> {
+  return runContentAction(async () => {
+    const service = await getContentService(workspaceId);
+    return service.createPieceComment(input);
+  });
+}
+
+export async function deleteContentCommentAction(
+  workspaceId: string,
+  input: DeleteContentCommentInput,
+): Promise<ContentActionResult<{ deleted: true }>> {
+  return runContentAction(async () => {
+    const service = await getContentService(workspaceId);
+    await service.deletePieceComment(input);
+    return { deleted: true as const };
+  });
+}
+
+export async function loadBrandMediaLibraryAction(
+  workspaceId: string,
+  filter?: BrandMediaFilter,
+): Promise<ContentActionResult<{ assets: BrandMediaAssetWithUrls[]; usage: BrandMediaWorkspaceUsage }>> {
+  return runContentAction(async () => listBrandMediaLibrary({ workspaceId, filter, readOnly: true }));
+}
+
+export async function updateBrandMediaAssetAction(
+  workspaceId: string,
+  input: UpdateBrandMediaInput,
+): Promise<ContentActionResult<BrandMediaAssetWithUrls>> {
+  return runContentAction(async () => {
+    const { service } = await getBrandMediaService(workspaceId);
+    return attachBrandMediaUrls(await service.updateAsset(input));
+  });
+}
+
+export async function deleteBrandMediaAssetAction(
+  workspaceId: string,
+  input: DeleteBrandMediaInput,
+): Promise<ContentActionResult<{ deleted: true }>> {
+  return runContentAction(async () => {
+    const parsed = deleteBrandMediaSchema.safeParse(input);
+    if (!parsed.success) throw new ContentRequestError("VALIDATION");
+    return deleteBrandMediaAsset({ workspaceId, assetId: parsed.data.assetId });
+  });
+}
+
+export async function attachPieceMediaAction(
+  workspaceId: string,
+  input: AttachPieceMediaInput,
+): Promise<ContentActionResult<Omit<ContentPieceMediaLink, "asset"> & { asset: BrandMediaAssetWithUrls }>> {
+  return runContentAction(async () => {
+    const { service } = await getBrandMediaService(workspaceId);
+    const link = await service.attachToPiece(input);
+    return { ...link, asset: attachBrandMediaUrls(link.asset) };
+  });
+}
+
+export async function detachPieceMediaAction(
+  workspaceId: string,
+  input: DetachPieceMediaInput,
+): Promise<ContentActionResult<{ detached: true }>> {
+  return runContentAction(async () => {
+    const { service } = await getBrandMediaService(workspaceId);
+    await service.detachFromPiece(input);
+    return { detached: true as const };
+  });
+}
+
+export async function loadHubContentSummaryAction(
+  workspaceId: string,
+  todayDate: string,
+): Promise<ContentActionResult<HubContentSummary>> {
+  return runContentAction(async () => {
+    const service = await getContentService(workspaceId, { readOnly: true });
+    return service.getHubContentSummary(todayDate);
   });
 }

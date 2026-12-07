@@ -25,13 +25,17 @@ export function FaqAccordion({ expanded, onToggle }: { expanded: number | null; 
         const buttonId = `${id}-pregunta-${index}`;
         const panelId = `${id}-respuesta-${index}`;
         return (
-          <div key={q} data-expanded={isOpen} className="rounded-2xl border border-(--border-default) bg-(--landing-card) data-[expanded=true]:bg-(--landing-ice)">
+          <div key={q} data-expanded={isOpen} className="rounded-2xl border border-(--border-default) bg-(--landing-card) transition-[background-color,border-color] duration-(--motion-fast) ease-(--motion-ease) data-[expanded=true]:border-(--border-control) data-[expanded=true]:bg-(--landing-ice)">
             <h3>
-              <button type="button" id={buttonId} aria-expanded={isOpen} aria-controls={panelId} onClick={() => onToggle(index)} className="flex min-h-16 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-lg font-semibold lg:px-5">
-                {q}<span aria-hidden="true" className="shrink-0 text-xl font-normal text-(--landing-accent-text)">{isOpen ? "−" : "+"}</span>
+              <button type="button" id={buttonId} aria-expanded={isOpen} aria-controls={panelId} onClick={() => onToggle(index)} className="hubly-press flex min-h-16 w-full cursor-pointer items-center justify-between gap-3 rounded-2xl px-4 py-3 text-left text-lg font-semibold hover:bg-(--hover-acento) lg:px-5">
+                <span>{q}</span>
+                <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true" className="size-5 shrink-0 text-(--landing-accent-text)">
+                  <path d="M4 10h12" />
+                  <path d="M10 4v12" className={`hubly-faq-icon-v ${isOpen ? "rotate-90 opacity-0" : ""}`} />
+                </svg>
               </button>
             </h3>
-            <div role="region" id={panelId} aria-labelledby={buttonId} hidden={!isOpen} className="px-4 pb-5 leading-relaxed text-(--text-secondary) lg:px-5">{a}</div>
+            <div role="region" id={panelId} aria-labelledby={buttonId} hidden={!isOpen} className="hubly-faq-panel px-4 pb-5 leading-relaxed text-(--text-secondary) lg:px-5">{a}</div>
           </div>
         );
       })}

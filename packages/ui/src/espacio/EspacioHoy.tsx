@@ -12,7 +12,7 @@ import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
 import { BackgroundPicker, CaptureField, Dock, DockMore, DockStatus, type WallpaperImageControls } from "./Dock";
 import { captureChips, createShortcutRegistry, createTodayDock, findNoteByQuery, type DockSuggestion } from "./dockConfig";
 import { Carril, Proximamente, resumenSemana } from "./Carril";
-import { herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
+import { HerramientaIcono, herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
@@ -24,7 +24,7 @@ import { esFondoDeImagen } from "./fondos";
 import { useEspacioPreferencias, type EspacioPreferencias } from "./preferencias";
 import { TopBar } from "./TopBar";
 import {
-  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioInvitation, type EspacioInviteRole, type EspacioMember,
+  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
   type EspacioNote, type EspacioPresence, type EspacioProfile, type EspacioRole, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type HoyFilter, type NoteSaveState,
 } from "./types";
 import { Wallpaper } from "./Wallpaper";
@@ -117,6 +117,14 @@ export interface EspacioHoyProps {
    * Una herramienta con contenido aparece disponible en el carril; sin él, muestra su página «Próximamente».
    */
   herramientas?: Partial<Record<Exclude<HerramientaId, "hoy">, ReactNode>> | undefined;
+  /** Resumen semanal del calendario editorial para el chip en Hoy (issue 196); sin él no se muestra. */
+  calendarioResumen?: { piezasSemana: number | null } | undefined;
+  /** Bloque editorial de Hoy (ADR 0017): piezas para hoy/atrasadas y en revisión; se oculta si está vacío o fuera del piloto. */
+  contenidoResumen?: EspacioContenidoResumen | undefined;
+  /** Marcas activas visibles en el espacio (ADR 0017) para vincular pendientes y mostrar distintivos en Hoy. */
+  contenidoMarcas?: readonly EspacioMarcaBadge[] | undefined;
+  /** Al elegir una pieza desde Hoy se avisa al contenedor y se navega a `/contenido?pieza=...`. */
+  onAbrirContenidoPieza?: ((pieceId: string) => void) | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -143,6 +151,12 @@ export function selectorDeFondo(origen: "dock" | "arriba", { escritorio, hayDock
   if (!hayDock) return "arriba";
   if (origen === "arriba") return escritorio ? "arriba" : "mobile";
   return escritorio ? "desktop" : "mobile";
+}
+
+/** Columnas exactas de la barra inferior móvil según elementos visibles, evitando huecos vacíos fuera del Hub. */
+export function mobileNavGridClass(hasChat: boolean, hasDock: boolean): "grid-cols-2" | "grid-cols-3" | "grid-cols-4" | "grid-cols-5" {
+  if (hasDock) return hasChat ? "grid-cols-5" : "grid-cols-4";
+  return hasChat ? "grid-cols-3" : "grid-cols-2";
 }
 
 function useIsDesktop() {
@@ -213,10 +227,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [filter, setFilter] = useState<HoyFilter>(null);
   const [openNoteId, setOpenNoteId] = useState<string | null>(() => notes.find((n) => n.isPinned && !n.isArchived)?.id ?? notes.find((n) => !n.isArchived)?.id ?? null);
   const [linkedNoteId, setLinkedNoteId] = useState<string | null>(null);
+  const [linkedBrandId, setLinkedBrandId] = useState<string | null>(null);
   const [recentlyDone, setRecentlyDone] = useState<ReadonlySet<string>>(new Set());
   const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "mobile" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<ToastState | null>(null);
+  const [toastPaused, setToastPaused] = useState(false);
   const [herramienta, setHerramienta] = useState<HerramientaId>(props.initialHerramienta ?? "hoy");
   const contenidoHerramientas = props.herramientas;
   const habilitadas = useMemo(
@@ -281,10 +297,27 @@ export function EspacioHoy(props: EspacioHoyProps) {
   }, [prefs.opacidad]);
 
   useEffect(() => {
-    if (!toast) return;
-    const timer = setTimeout(() => setToast((current) => (current?.id === toast.id ? null : current)), TOAST_MS);
-    return () => clearTimeout(timer);
-  }, [toast]);
+    if (!toast || toastPaused) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const schedule = () => {
+      if (timer) clearTimeout(timer);
+      if (typeof document !== "undefined" && document.hidden) return;
+      timer = setTimeout(() => setToast((current) => (current?.id === toast.id ? null : current)), TOAST_MS);
+    };
+    const onVisibility = () => {
+      if (document.hidden) {
+        if (timer) { clearTimeout(timer); timer = null; }
+      } else {
+        schedule();
+      }
+    };
+    schedule();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      if (timer) clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [toast, toastPaused]);
 
   const isDesktop = () => typeof window !== "undefined" && window.innerWidth >= DESKTOP_MIN_WIDTH;
   const focusCapture = useCallback(() => {
@@ -306,6 +339,26 @@ export function EspacioHoy(props: EspacioHoyProps) {
     if (captureError) setToast({ id: Date.now(), message: captureError });
   }, [captureError]);
 
+  const marcasPorId = useMemo(
+    () => new Map((props.contenidoMarcas ?? []).map((marca) => [marca.id, marca])),
+    [props.contenidoMarcas],
+  );
+  useEffect(() => {
+    if (linkedBrandId && !marcasPorId.has(linkedBrandId)) setLinkedBrandId(null);
+  }, [linkedBrandId, marcasPorId]);
+
+  const abrirContenidoPieza = (pieceId: string) => {
+    props.onAbrirContenidoPieza?.(pieceId);
+    const destino = `${herramientaHref("contenido")}?pieza=${encodeURIComponent(pieceId)}`;
+    if (chat?.active) {
+      window.location.assign(destino);
+      return;
+    }
+    setHerramienta("contenido");
+    window.history.pushState(window.history.state, "", destino);
+    document.getElementById("contenido")?.focus();
+  };
+
   const submitCapture = async (text: string) => {
     const analysis = analyzeCapture(text);
     if (!analysis.title) {
@@ -314,9 +367,16 @@ export function EspacioHoy(props: EspacioHoyProps) {
     }
     const noteId = linkedNoteId ?? findNoteByQuery(notes, analysis.noteQuery)?.id ?? null;
     const dueDate = analysis.dueDate ?? todayDate;
-    const ok = await onCapture({ title: analysis.title, priority: analysis.priority ?? "medium", dueDate, noteId });
+    const ok = await onCapture({
+      title: analysis.title,
+      priority: analysis.priority ?? "medium",
+      dueDate,
+      noteId,
+      ...(linkedBrandId ? { brandId: linkedBrandId } : {}),
+    });
     if (ok === false) return;
     setLinkedNoteId(null);
+    setLinkedBrandId(null);
     setFilter(null);
     showToast(dueDate === todayDate ? "Agregado a Hoy" : `Agregado a Próximos (${relativeDateLabel(dueDate, todayDate).toLowerCase()})`);
   };
@@ -376,9 +436,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
   };
 
   const paletteActions: PaletteAction[] = [
-    ...(chat?.active ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
+    ...(chat?.active || herramienta !== "hoy" ? [{ id: "hoy", label: BACK_TO_HUB_LABEL, hint: "Retoma tus pendientes", icon: "hoy" as const, run: () => selectHerramienta("hoy") }] : []),
     ...(chat && !chat.active ? [{ id: "chat", label: "Abrir chat", hint: "Canales y mensajes de tu agencia", icon: "chat" as const,
       run: () => window.location.assign(chat.href) }] : []),
+    ...(!chat?.active && habilitadas.has("calendario") && herramienta !== "calendario" ? [{ id: "calendario", label: "Abrir calendario", hint: "Piezas por mes, semana o lista", icon: "hoy" as const, run: () => selectHerramienta("calendario") }] : []),
+    ...(!chat?.active && habilitadas.has("contenido") && herramienta !== "contenido" ? [{ id: "contenido", label: "Abrir contenido", hint: "Copy, medios de marca y aprobaciones", icon: "nota" as const, run: () => selectHerramienta("contenido") }] : []),
+    ...(!chat?.active && habilitadas.has("clientes") && herramienta !== "clientes" ? [{ id: "clientes", label: "Abrir clientes", hint: "Marcas del espacio", icon: "equipo" as const, run: () => selectHerramienta("clientes") }] : []),
     { id: "pendiente", label: "Nuevo pendiente", hint: "Escríbelo en la captura de Hoy", icon: "mas", run: () => { selectHerramienta("hoy"); setTimeout(focusCapture, 0); } },
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
     { id: "fondo", label: "Cambiar fondo", hint: "Elige el fondo de tu espacio", icon: "imagen", run: () => setTimeout(openBackground, 0) },
@@ -423,6 +486,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
       label: "Capturar pendiente", hint: "Captura… prueba «llamar a Lumen mañana !alta»", shortcut: "C",
       submitIcon: <HubiFace className="size-5" />,
       linked: linkedNote ? { label: linkedNote.title || "sin título", remove: () => setLinkedNoteId(null) } : undefined,
+      brandPicker: (props.contenidoMarcas?.length ?? 0) > 0
+        ? { brands: props.contenidoMarcas!, selectedBrandId: linkedBrandId, onSelect: setLinkedBrandId }
+        : undefined,
       chips: (text) => captureChips(analyzeCapture(text), notes),
       onSubmit: (text) => void submitCapture(text), error: captureError,
     },
@@ -432,6 +498,17 @@ export function EspacioHoy(props: EspacioHoyProps) {
     { key: "/", label: "Abrir la búsqueda", run: () => setPaletteOpen(true) },
     ...(dock ? [{ key: dock.entry.shortcut, label: "Escribir un pendiente", run: focusCapture }, ...dock.actions] : []),
   ];
+  const calendarHelpShortcuts = !chat?.active && herramienta === "calendario" && habilitadas.has("calendario")
+    ? [
+        { key: "N", label: "Nueva pieza", run: noop },
+        { key: "H", label: "Ir a hoy", run: noop },
+        { key: "M", label: "Vista mes", run: noop },
+        { key: "S", label: "Vista semana", run: noop },
+        { key: "L", label: "Vista lista", run: noop },
+        { key: "[ / ]", label: "Periodo anterior / siguiente", run: noop },
+      ]
+    : [];
+  const topBarShortcuts = [...shortcuts, ...calendarHelpShortcuts];
 
   const shortcutHandler = createShortcutRegistry(shortcuts);
   const shortcutHandlerRef = useRef(shortcutHandler);
@@ -441,6 +518,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
   useEffect(() => attachStableKeydownListener(window, () => shortcutHandlerRef.current), []);
 
+  const calendarioChip = habilitadas.has("calendario") && props.calendarioResumen ? (() => {
+    const n = props.calendarioResumen.piezasSemana;
+    const etiqueta = n === null ? "Calendario editorial" : n === 0 ? "Sin piezas esta semana" : n === 1 ? "1 pieza esta semana" : `${n} piezas esta semana`;
+    return { etiqueta, cantidad: n, onAbrir: () => selectHerramienta("calendario") };
+  })() : undefined;
+
   const hoyPanel = (className: string) => (
     <HoyPanel
       todos={todos}
@@ -449,6 +532,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
       filter={filter}
       recentlyDone={recentlyDone}
       freshIds={freshIds}
+      calendarioChip={calendarioChip}
+      contenidoResumen={habilitadas.has("contenido") ? props.contenidoResumen : undefined}
+      onAbrirPieza={habilitadas.has("contenido") ? abrirContenidoPieza : undefined}
+      marcasPorId={marcasPorId.size > 0 ? marcasPorId : undefined}
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}
@@ -513,7 +600,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
         <TopBar
           todayDate={todayDate}
           timezone={timezone}
-          shortcuts={shortcuts}
+          shortcuts={topBarShortcuts}
           onOpenPalette={() => setPaletteOpen(true)}
           onOpenBackground={openBackgroundArriba}
           seccion={{ esHub: !chat?.active && herramienta === "hoy", nombre: chat?.active ? "Chat" : herramientaPorId(herramienta).nombre }}
@@ -614,15 +701,37 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
       <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--glass-radius-access-card) p-2 lg:hidden">
         {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
-        <nav aria-label="Navegación del espacio" className={`grid ${chat ? dock ? "grid-cols-5" : "grid-cols-3" : "grid-cols-4"}`}>
-          <Button variant="ghost" className="min-h-11" {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})} onPress={() => {
-            selectHerramienta("hoy");
-            document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
-          }}>{herramientaPorId("hoy").nombre}</Button>
-          {chat && <a href={chat.href} aria-current={chat.active ? "page" : undefined}
-            className="flex min-h-11 items-center justify-center rounded-xl text-sm font-semibold hover:bg-(--hover-acento)">Chat</a>}
+        <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
+          <Button
+            variant="ghost"
+            className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+            {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})}
+            onPress={() => {
+              selectHerramienta("hoy");
+              document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
+          >
+            <HerramientaIcono id="hoy" className="size-4" />
+            <span>{herramientaPorId("hoy").nombre}</span>
+          </Button>
+          {chat && (
+            <a
+              href={chat.href}
+              aria-current={chat.active ? "page" : undefined}
+              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) hover:bg-(--hover-acento) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+            >
+              <Icon name="chat" className="size-4" />
+              <span>Chat</span>
+            </a>
+          )}
           <Dropdown>
-            <Dropdown.Trigger className="min-h-11 px-1 text-xs">Herramientas</Dropdown.Trigger>
+            <Dropdown.Trigger
+              data-activo={!chat?.active && herramienta !== "hoy" ? "true" : undefined}
+              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) data-[activo=true]:border-(--accent-primary) data-[activo=true]:bg-(--accent-primary-subtle) data-[activo=true]:font-semibold data-[activo=true]:text-(--accent-primary)"
+            >
+              <Icon name="paneles" className="size-4" />
+              <span>{!chat?.active && herramienta !== "hoy" ? herramientaPorId(herramienta).nombre : "Herramientas"}</span>
+            </Dropdown.Trigger>
             <Dropdown.Popover placement="top" className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1">
               <Dropdown.Menu aria-label="Herramientas" onAction={(id) => { if (typeof id === "string" && isHerramientaId(id)) selectHerramienta(id); }}>
                 {herramientasMenu.map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.disponible ? tool.nombre : `${tool.nombre} · Pronto`}</Dropdown.Item>)}
@@ -630,19 +739,37 @@ export function EspacioHoy(props: EspacioHoyProps) {
             </Dropdown.Popover>
           </Dropdown>
           {dock && <>
-            <BackgroundPicker imagen={imagenControls} prefs={prefs} onChange={setPrefs} isOpen={pickerOpen === "mobile"}
-              onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)} triggerLabel="Apariencia" triggerClassName="min-h-11 w-full" />
+            <BackgroundPicker
+              imagen={imagenControls}
+              prefs={prefs}
+              onChange={setPrefs}
+              isOpen={pickerOpen === "mobile"}
+              onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)}
+              triggerLabel="Apariencia"
+              triggerClassName="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"
+            />
             <DockMore config={dock} extra={<Button variant="ghost" className="min-h-11" onPress={() => document.getElementById("panel-notas")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Notas</Button>} />
           </>}
         </nav>
       </div>
 
       {herramienta !== "hoy" && toast && (
-        <div role="status" key={toast.id} className="hubly-pop hubly-pop-surface fixed bottom-36 left-1/2 z-40 flex -translate-x-1/2 items-center gap-3 rounded-xl px-4 py-2.5 text-sm text-(--text-primary) lg:bottom-28">
-          <span className="max-w-64 truncate">{toast.message}</span>
+        <div
+          role="status"
+          key={toast.id}
+          onMouseEnter={() => setToastPaused(true)}
+          onMouseLeave={() => setToastPaused(false)}
+          onFocus={() => setToastPaused(true)}
+          onBlur={() => setToastPaused(false)}
+          className="hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs text-(--text-primary)"
+        >
+          <span className="min-w-0 py-1 break-words">{toast.message}</span>
           {toast.undo && (
-            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="text-(--accent-primary)">Deshacer</Button>
+            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs text-(--accent-primary)">Deshacer</Button>
           )}
+          <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar aviso" onPress={() => setToast(null)} className="hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-full">
+            <Icon name="cerrar" className="size-3.5" />
+          </Button>
         </div>
       )}
 
@@ -711,7 +838,7 @@ export function EspacioEstado({ title, message, busy, pose = "sentado", action }
   return (
     <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center p-4 text-(--text-primary)">
       <Wallpaper fondo="contornos" />
-      <div className="hubly-glass hubly-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+      <div className="hubly-glass hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
         <Hubi acabado="volumen" pose={pose} tamano={96} decorativo {...(busy ? { className: "hubly-float" } : {})} />
         {title && <h1 className="m-0 text-xl font-bold">{title}</h1>}
         <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">{message}</p>

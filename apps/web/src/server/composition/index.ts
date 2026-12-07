@@ -1,16 +1,16 @@
 import "server-only";
 import { redirect } from "next/navigation";
 import {
-  archiveNote, changeTodoVisibility, createNote, createTodo, createTodoFromNote, exportWorkspaceData,
+  archiveNote, changeTodoVisibility, completeUserOnboarding, createNote, createTodo, createTodoFromNote, exportWorkspaceData,
   getUserPreferences, listNotes, listTodosByView, listTodosForDashboard, pinNote, saveUserPreferences, toggleTodoDone, updateNote, updateTodo,
-  type AppContext, type Clock, type IdGenerator, type NoteFilter,
+  type AppContext, type Clock, type IdGenerator, type NoteFilter, type TodoContentLinkOptions,
 } from "@hubly/application";
 import {
   changeItemVisibilityInputSchema, changeMemberRoleInputSchema, createAgencyInputSchema, createNoteSchema, createTodoSchema,
   removeMemberInputSchema, safeIdentifierSchema, updateNoteSchema, updateTodoSchema, type CreateNoteInput, type CreateTodoInput, type UpdateNoteInput, type UpdateTodoInput, type UpdateUserPreferencesInput,
 } from "@hubly/contracts";
 import {
-  D1NoteRepository, D1TodoRepository, D1UserPreferencesRepository, D1WorkspaceRepository, TenantDb,
+  D1ContentRepository, D1NoteRepository, D1TodoRepository, D1UserPreferencesRepository, D1WorkspaceRepository, TenantDb,
   type ItemVisibility, type UserWorkspaceSummary, type WorkspaceInvitationRecord, type WorkspaceKind, type WorkspaceRole,
 } from "@hubly/db";
 import {
@@ -23,6 +23,7 @@ import {
   type CookieOptions, type SessionResolverForTests, type UserClaims, type VerifiedServerSession,
 } from "./auth";
 import { createBetterAuthInstance, createInMemoryEmailAdapterForTests, resolveEmailPort, type BetterAuthInstance, type CreateBetterAuthOptions } from "./better-auth";
+import { isContentEnabledInRuntime } from "./content";
 import { getD1Database, resolveCloudflareEnv, setCloudflareEnvForTests, setD1DatabaseForTests } from "./d1-runtime";
 import { WALLPAPER_MEDIA_PATH, removeUserWallpaper, signUserWallpaper, uploadUserWallpaper, wallpaperObjectPath } from "./wallpaper-storage";
 import { WALLPAPER_MAX_BYTES, WallpaperImageError, sanitizeWallpaperImage } from "./wallpaper-image";
@@ -171,13 +172,29 @@ export const archiveNoteUseCase = (ctx: CompositionContext) => (noteId: string, 
   archiveNote(repos(ctx).noteRepo, repos(ctx).clock, noteId, isArchived, ctx);
 export const listNotesUseCase = (ctx: CompositionContext) => (filter?: NoteFilter) =>
   listNotes(repos(ctx).noteRepo, ctx, filter);
-export const createTodoUseCase = (ctx: CompositionContext) => (input: CreateTodoInput) => {
+async function resolveTodoContentLinks(ctx: CompositionContext): Promise<TodoContentLinkOptions> {
+  const enabled = await isContentEnabledInRuntime(ctx.workspaceId);
+  if (!enabled) return { enabled: false };
+  const contentRepo = new D1ContentRepository(ctx.tenant);
+  return {
+    enabled: true,
+    findBrand: (brandId) => contentRepo.findBrandById(ctx.workspaceId, brandId),
+    findPiece: (pieceId) => contentRepo.findPieceById(ctx.workspaceId, pieceId),
+  };
+}
+
+export const createTodoUseCase = (ctx: CompositionContext) => async (input: CreateTodoInput) => {
+  const parsed = createTodoSchema.parse(input);
   const { todoRepo, noteRepo, clock } = repos(ctx);
-  return createTodo(todoRepo, clock, systemIdGenerator, createTodoSchema.parse(input), ctx, noteRepo);
+  const contentLinks = parsed.brandId || parsed.pieceId ? await resolveTodoContentLinks(ctx) : undefined;
+  return createTodo(todoRepo, clock, systemIdGenerator, parsed, ctx, noteRepo, contentLinks);
 };
-export const updateTodoUseCase = (ctx: CompositionContext) => (input: UpdateTodoInput) => {
+export const updateTodoUseCase = (ctx: CompositionContext) => async (input: UpdateTodoInput) => {
+  const parsed = updateTodoSchema.parse(input);
   const { todoRepo, noteRepo, clock } = repos(ctx);
-  return updateTodo(todoRepo, clock, updateTodoSchema.parse(input), ctx, noteRepo);
+  const needsContentLinks = parsed.brandId !== undefined || parsed.pieceId !== undefined || parsed.visibility !== undefined;
+  const contentLinks = needsContentLinks ? await resolveTodoContentLinks(ctx) : undefined;
+  return updateTodo(todoRepo, clock, parsed, ctx, noteRepo, contentLinks);
 };
 export const toggleTodoUseCase = (ctx: CompositionContext) => (todoId: string) =>
   toggleTodoDone(repos(ctx).todoRepo, repos(ctx).clock, todoId, ctx);
@@ -185,9 +202,11 @@ export const listTodosUseCase = (ctx: CompositionContext) => (view: Parameters<t
   listTodosByView(repos(ctx).todoRepo, repos(ctx).clock, view, ctx);
 export const listDashboardTodosUseCase = (ctx: CompositionContext) => () =>
   listTodosForDashboard(repos(ctx).todoRepo, repos(ctx).clock, ctx);
-export const createTodoFromNoteUseCase = (ctx: CompositionContext) => (noteId: string, input: Omit<CreateTodoInput, "noteId">) => {
+export const createTodoFromNoteUseCase = (ctx: CompositionContext) => async (noteId: string, input: Omit<CreateTodoInput, "noteId">) => {
+  const parsed = createTodoSchema.omit({ noteId: true }).parse(input);
   const { todoRepo, noteRepo, clock } = repos(ctx);
-  return createTodoFromNote(todoRepo, noteRepo, clock, systemIdGenerator, noteId, createTodoSchema.omit({ noteId: true }).parse(input), ctx);
+  const contentLinks = parsed.brandId || parsed.pieceId ? await resolveTodoContentLinks(ctx) : undefined;
+  return createTodoFromNote(todoRepo, noteRepo, clock, systemIdGenerator, noteId, parsed, ctx, contentLinks);
 };
 export const exportDataUseCase = (ctx: CompositionContext) => () => {
   const { noteRepo, todoRepo, clock } = repos(ctx);
@@ -204,7 +223,8 @@ export const changeNoteVisibilityUseCase = (ctx: CompositionContext) => async (n
 };
 export const changeTodoVisibilityUseCase = (ctx: CompositionContext) => async (todoId: string, visibility: ItemVisibility) => {
   const parsed = changeItemVisibilityInputSchema.parse({ workspaceId: ctx.workspaceId, itemId: todoId, itemType: "todo", visibility }), { todoRepo, noteRepo, clock } = repos(ctx);
-  return changeTodoVisibility(todoRepo, noteRepo, clock, parsed.itemId, parsed.visibility, ctx);
+  const contentLinks = await resolveTodoContentLinks(ctx);
+  return changeTodoVisibility(todoRepo, noteRepo, clock, parsed.itemId, parsed.visibility, ctx, contentLinks);
 };
 export const createAgencyWorkspaceUseCase = (ctx: CompositionContext) => async (input: { name: string; slug?: string | null }): Promise<UserWorkspaceSummary> => {
   const parsed = createAgencyInputSchema.parse(input), { wsRepo } = repos(ctx), id = await wsRepo.createAgencyWorkspace(parsed.name, parsed.slug ?? null);
@@ -229,8 +249,10 @@ export const removeOrLeaveMemberUseCase = (ctx: CompositionContext) => async (ta
   if (parsed.targetUserId === ctx.userId) await persistActiveWorkspaceCookie(null);
   return { leftCurrentWorkspace: parsed.targetUserId === ctx.userId };
 };
-// Preferencias visuales por persona (#83): no dependen del espacio activo, solo del usuario de la sesión.
+// Preferencias visuales por persona (#83) y estado monotónico de onboarding (#387): no dependen del espacio activo, solo del usuario de la sesión.
 export const getUserPreferencesUseCase = (ctx: CompositionContext) => () =>
   getUserPreferences(new D1UserPreferencesRepository(ctx.tenant), ctx);
 export const saveUserPreferencesUseCase = (ctx: CompositionContext) => (patch: UpdateUserPreferencesInput) =>
   saveUserPreferences(new D1UserPreferencesRepository(ctx.tenant), patch, ctx);
+export const completeUserOnboardingUseCase = (ctx: CompositionContext) => () =>
+  completeUserOnboarding(new D1UserPreferencesRepository(ctx.tenant), repos(ctx).clock, ctx);

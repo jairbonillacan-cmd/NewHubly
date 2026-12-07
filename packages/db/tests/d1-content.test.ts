@@ -238,6 +238,7 @@ describe("Calendario editorial D1: aislamiento multi-tenant, roles, visibilidad 
   it("audita ciclo de vida completo v1 en historial inmutable, respeta roles y pagina resultados", async () => {
     const piece = await svcOf(U_ADMIN, agencyA, "admin").createPiece({
       title: "Campaña de fin de año",
+      body: "Copy definitivo para la campaña de fin de año.",
       campaign: "Cierre 2026",
       channel: "linkedin",
       plannedDate: "2026-12-18",

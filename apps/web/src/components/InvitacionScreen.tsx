@@ -62,7 +62,7 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, 
       token,
       ...(turnstileToken ? { turnstileToken } : {}),
     }).catch(() => null);
-    if (res?.ok) { navigate("/hub"); return; }
+    if (res?.ok) { navigate("/hub?bienvenida=invitacion"); return; }
     if (turnstileSiteKey) {
       setTurnstileToken("");
       setTurnstileResetKey((prev) => prev + 1);
@@ -97,7 +97,7 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, 
   return (
     <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center p-4 text-(--text-primary)">
       <Wallpaper fondo="contornos" />
-      <div className="hubly-glass hubly-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+      <div className="hubly-glass hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
         <Hubi acabado="volumen" pose="sentado" tamano={96} decorativo {...(busy ? { className: "hubly-float" } : {})} />
         <h1 className="m-0 text-xl font-bold">{isRetryError ? "No se pudo aceptar la invitación" : "Invitación a una agencia"}</h1>
         <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">

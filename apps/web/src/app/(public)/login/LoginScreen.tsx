@@ -176,7 +176,7 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
         <LandingNav links={SITE_NAV_LINKS} />
       </div>
       <div className="mx-auto flex w-full max-w-(--container-access) grow flex-col justify-center pt-12">
-        <section aria-labelledby="login-heading" className="hubly-enter hubly-glass relative rounded-(--glass-radius-access-card) p-5 sm:p-9">
+        <section aria-labelledby="login-heading" className="hubly-ui-enter hubly-glass relative rounded-(--glass-radius-access-card) p-5 sm:p-9">
           <div className="pointer-events-none absolute right-5 bottom-full h-11.5 overflow-hidden sm:right-8">
             <Hubi acabado="volumen" pose="laptop" tamano={96} decorativo />
           </div>

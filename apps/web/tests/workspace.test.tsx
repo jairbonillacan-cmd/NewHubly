@@ -229,6 +229,8 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
     const agencyId = "11111111-1111-4111-8111-111111111111";
     const peerId = "22222222-2222-4222-8222-222222222222";
     const previousPilot = process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
+    const previousContentPilot = process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
+    delete process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
     const instant = new Date("2026-11-04T01:00:00.000Z");
     const iso = instant.toISOString();
     setClockNowForTests(() => instant);
@@ -284,7 +286,33 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
       chatFails = true;
       const dashFallback = await loadWorkspaceDashboardAction(agencyId);
       expect(dashFallback.chat).toEqual({ unread: null });
+      expect(dashFallback.content).toEqual({ enabled: false, weekCount: null });
+
+      // Con piloto del calendario activo: cuenta piezas visibles de la semana actual (lunes 2026-11-02 a domingo 2026-11-08) sin contar privadas ajenas.
+      process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = agencyId;
+      for (const [id, createdBy, visibility, plannedDate] of [
+        ["cp-1", "u-1", "private", "2026-11-03"],
+        ["cp-2", peerId, "workspace", "2026-11-08"],
+        ["cp-ajena", peerId, "private", "2026-11-04"],
+        ["cp-fuera", "u-1", "workspace", "2026-11-09"],
+      ] as const) {
+        localD1.sqlite.prepare(
+          "INSERT INTO content_pieces (id, workspace_id, brand_id, created_by, visibility, title, brief, campaign, channel, planned_date, planned_time, assignee_id, status, published_date, archived_at, created_at, updated_at) VALUES (?, ?, NULL, ?, ?, 'Pieza', '', '', 'instagram', ?, NULL, NULL, 'idea', NULL, NULL, ?, ?)",
+        ).run(id, agencyId, createdBy, visibility, plannedDate, iso, iso);
+      }
+      const dashWithContent = await loadWorkspaceDashboardAction(agencyId);
+      expect(dashWithContent.content).toMatchObject({
+        enabled: true,
+        weekCount: 2,
+        brands: [],
+        hubSummary: {
+          dueTodayOrOverdue: [expect.objectContaining({ id: "cp-1", plannedDate: "2026-11-03" })],
+          pendingReview: [],
+        },
+      });
     } finally {
+      if (previousContentPilot === undefined) delete process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
+      else process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = previousContentPilot;
       if (previousPilot === undefined) delete process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS;
       else process.env.HUBLY_CHAT_PILOT_WORKSPACE_IDS = previousPilot;
       setSessionResolverForTests(null);

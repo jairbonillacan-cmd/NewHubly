@@ -254,6 +254,7 @@ export class D1TodoRepository implements TodoRepository {
   private mapRow(r: typeof todos.$inferSelect): DomainTodo {
     return {
       id: r.id, workspaceId: r.workspaceId, createdBy: r.createdBy, noteId: r.noteId ?? null,
+      brandId: r.brandId ?? null, pieceId: r.pieceId ?? null,
       title: r.title, detail: r.detail, dueDate: r.dueDate ?? null, priority: r.priority,
       visibility: r.visibility, isDone: r.isDone, doneAt: r.doneAt ?? null, createdAt: r.createdAt, updatedAt: r.updatedAt,
     };
@@ -278,6 +279,8 @@ export class D1TodoRepository implements TodoRepository {
         filter?.onlyOwn ? eq(todos.createdBy, scope.userId) : or(eq(todos.visibility, "workspace"), eq(todos.createdBy, scope.userId)),
       ];
       if (filter?.noteId !== undefined) conds.push(filter.noteId === null ? isNull(todos.noteId) : eq(todos.noteId, filter.noteId));
+      if (filter?.brandId !== undefined) conds.push(filter.brandId === null ? isNull(todos.brandId) : eq(todos.brandId, filter.brandId));
+      if (filter?.pieceId !== undefined) conds.push(filter.pieceId === null ? isNull(todos.pieceId) : eq(todos.pieceId, filter.pieceId));
       if (filter?.isDone !== undefined) conds.push(eq(todos.isDone, filter.isDone));
       if (filter?.visibility !== undefined) conds.push(eq(todos.visibility, filter.visibility));
       if (filter?.hasDueDate !== undefined) conds.push(filter.hasDueDate ? isNotNull(todos.dueDate) : isNull(todos.dueDate));
@@ -328,24 +331,34 @@ export class D1TodoRepository implements TodoRepository {
       const [existing] = await db.select().from(todos).where(and(eq(todos.id, todo.id), eq(todos.workspaceId, scope.workspaceId))).limit(1);
       const visibility: ItemVisibility = todo.visibility ?? existing?.visibility ?? "private";
       const targetNoteId = todo.noteId ?? null;
+      const targetBrandId = todo.brandId !== undefined ? todo.brandId : (existing?.brandId ?? null);
+      const targetPieceId = todo.pieceId !== undefined ? todo.pieceId : (existing?.pieceId ?? null);
       const noteLinkGuard = "(? IS NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.id = ? AND n.workspace_id = ? AND (n.visibility = 'workspace' OR (? = 'private' AND n.created_by = ?))))";
+      const brandInsertGuard = "(? IS NULL OR EXISTS (SELECT 1 FROM brands b WHERE b.id = ? AND b.workspace_id = ? AND b.archived_at IS NULL AND (b.visibility = 'workspace' OR (? = 'private' AND b.created_by = ?))))";
+      const pieceInsertGuard = "(? IS NULL OR EXISTS (SELECT 1 FROM content_pieces p WHERE p.id = ? AND p.workspace_id = ? AND p.archived_at IS NULL AND (p.visibility = 'workspace' OR (? = 'private' AND p.created_by = ?))))";
+      const brandUpdateGuard = "(? IS NULL OR EXISTS (SELECT 1 FROM brands b WHERE b.id = ? AND b.workspace_id = ? AND (todos.brand_id IS ? OR b.archived_at IS NULL) AND (b.visibility = 'workspace' OR (? = 'private' AND b.created_by = ?))))";
+      const pieceUpdateGuard = "(? IS NULL OR EXISTS (SELECT 1 FROM content_pieces p WHERE p.id = ? AND p.workspace_id = ? AND (todos.piece_id IS ? OR p.archived_at IS NULL) AND (p.visibility = 'workspace' OR (? = 'private' AND p.created_by = ?))))";
 
       if (!existing) {
         if (todo.createdBy !== scope.userId) throw new TenantAccessError("No puedes crear pendientes a nombre de otra persona");
         if (visibility === "workspace" && !canWriteShared(scope.role)) throw new TenantAccessError("Un lector no puede crear pendientes compartidos");
         const ins = await binding.prepare(
-          `INSERT INTO todos (id, workspace_id, created_by, note_id, visibility, title, detail, due_date, priority, is_done, done_at, created_at, updated_at)
-           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          `INSERT INTO todos (id, workspace_id, created_by, note_id, brand_id, piece_id, visibility, title, detail, due_date, priority, is_done, done_at, created_at, updated_at)
+           SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
            WHERE EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = ? AND m.user_id = ? AND (? = 'private' OR m.role IN ('owner', 'admin', 'editor')))
              AND ${noteLinkGuard}
+             AND ${brandInsertGuard}
+             AND ${pieceInsertGuard}
            RETURNING id`,
         ).bind(
-          todo.id, scope.workspaceId, scope.userId, targetNoteId, visibility, todo.title, todo.detail,
+          todo.id, scope.workspaceId, scope.userId, targetNoteId, targetBrandId, targetPieceId, visibility, todo.title, todo.detail,
           todo.dueDate ?? null, todo.priority, todo.isDone ? 1 : 0, todo.doneAt ?? null, todo.createdAt, todo.updatedAt,
           scope.workspaceId, scope.userId, visibility,
           targetNoteId, targetNoteId, scope.workspaceId, visibility, scope.userId,
+          targetBrandId, targetBrandId, scope.workspaceId, visibility, scope.userId,
+          targetPieceId, targetPieceId, scope.workspaceId, visibility, scope.userId,
         ).all<{ id: string }>();
-        if (!ins.results.length) throw new TenantAccessError("No se puede vincular el pendiente a esa nota o sin permisos");
+        if (!ins.results.length) throw new TenantAccessError("No se puede vincular el pendiente al recurso indicado o sin permisos");
         return;
       }
       if (todo.createdBy !== existing.createdBy || todo.workspaceId !== existing.workspaceId) {
@@ -360,7 +373,7 @@ export class D1TodoRepository implements TodoRepository {
         throw new TenantAccessError("Solo el autor con permisos de edición puede cambiar la visibilidad");
       }
       const upd = await binding.prepare(
-        `UPDATE todos SET title = ?, detail = ?, note_id = ?, due_date = ?, priority = ?, visibility = ?, is_done = ?, done_at = ?, updated_at = ?
+        `UPDATE todos SET title = ?, detail = ?, note_id = ?, brand_id = ?, piece_id = ?, due_date = ?, priority = ?, visibility = ?, is_done = ?, done_at = ?, updated_at = ?
          WHERE id = ? AND workspace_id = ?
            AND (
              (visibility = 'private' AND created_by = ? AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = todos.workspace_id AND m.user_id = ?))
@@ -368,15 +381,19 @@ export class D1TodoRepository implements TodoRepository {
            )
            AND (visibility = ? OR (created_by = ? AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = todos.workspace_id AND m.user_id = ? AND m.role IN ('owner', 'admin', 'editor'))))
            AND ${noteLinkGuard}
+           AND ${brandUpdateGuard}
+           AND ${pieceUpdateGuard}
          RETURNING id`,
       ).bind(
-        todo.title, todo.detail, targetNoteId, todo.dueDate ?? null, todo.priority, visibility, todo.isDone ? 1 : 0, todo.doneAt ?? null, todo.updatedAt,
+        todo.title, todo.detail, targetNoteId, targetBrandId, targetPieceId, todo.dueDate ?? null, todo.priority, visibility, todo.isDone ? 1 : 0, todo.doneAt ?? null, todo.updatedAt,
         todo.id, scope.workspaceId,
         scope.userId, scope.userId, scope.userId,
         visibility, scope.userId, scope.userId,
         targetNoteId, targetNoteId, scope.workspaceId, visibility, existing.createdBy,
+        targetBrandId, targetBrandId, scope.workspaceId, targetBrandId, visibility, existing.createdBy,
+        targetPieceId, targetPieceId, scope.workspaceId, targetPieceId, visibility, existing.createdBy,
       ).all<{ id: string }>();
-      if (!upd.results.length) throw new TenantAccessError("No se puede vincular el pendiente a esa nota o sin permisos");
+      if (!upd.results.length) throw new TenantAccessError("No se puede vincular el pendiente al recurso indicado o sin permisos");
     });
   }
 
@@ -392,9 +409,11 @@ export class D1TodoRepository implements TodoRepository {
          WHERE id = ? AND workspace_id = ? AND created_by = ?
            AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.workspace_id = todos.workspace_id AND m.user_id = ? AND m.role IN ('owner', 'admin', 'editor'))
            AND (note_id IS NULL OR EXISTS (SELECT 1 FROM notes n WHERE n.id = todos.note_id AND n.workspace_id = todos.workspace_id AND (n.visibility = 'workspace' OR (? = 'private' AND n.created_by = todos.created_by))))
+           AND (brand_id IS NULL OR EXISTS (SELECT 1 FROM brands b WHERE b.id = todos.brand_id AND b.workspace_id = todos.workspace_id AND (b.visibility = 'workspace' OR (? = 'private' AND b.created_by = todos.created_by))))
+           AND (piece_id IS NULL OR EXISTS (SELECT 1 FROM content_pieces p WHERE p.id = todos.piece_id AND p.workspace_id = todos.workspace_id AND (p.visibility = 'workspace' OR (? = 'private' AND p.created_by = todos.created_by))))
          RETURNING id`,
-      ).bind(visibility, nowIso(), todoId, scope.workspaceId, scope.userId, scope.userId, visibility).all<{ id: string }>();
-      if (!upd.results.length) throw new TenantAccessError("No se puede cambiar la visibilidad del pendiente con la nota vinculada");
+      ).bind(visibility, nowIso(), todoId, scope.workspaceId, scope.userId, scope.userId, visibility, visibility, visibility).all<{ id: string }>();
+      if (!upd.results.length) throw new TenantAccessError("No se puede cambiar la visibilidad del pendiente con los recursos vinculados");
       const [updated] = await db.select().from(todos).where(and(eq(todos.id, todoId), eq(todos.workspaceId, scope.workspaceId))).limit(1);
       return updated ? this.mapRow(updated) : null;
     });
@@ -575,7 +594,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
       const candidatePersonalId = crypto.randomUUID(), ts = nowIso();
       const personalWsSubquery = "(SELECT w.id FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ? ORDER BY w.created_at ASC LIMIT 1)";
       const hasPersonalSubquery = `EXISTS (SELECT 1 FROM workspaces w JOIN workspace_members wm ON wm.workspace_id = w.id WHERE wm.user_id = ? AND wm.role = 'owner' AND w.kind = 'personal' AND w.id <> ?)`;
-      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
+      const hasPrivateSubquery = `(EXISTS (SELECT 1 FROM notes WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM brands WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private') OR EXISTS (SELECT 1 FROM brand_media_assets WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'))`;
 
       const stmts: D1PreparedStatement[] = [
         binding.prepare(
@@ -588,15 +607,60 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         ).bind(
           candidatePersonalId, `workspace-${candidatePersonalId.replaceAll("-", "").slice(0, 12)}`, ts, ts,
           ...guardBinds, targetUserId, targetUserId, wsId,
-          wsId, targetUserId, wsId, targetUserId, wsId, targetUserId, wsId, targetUserId,
+          wsId, targetUserId, wsId, targetUserId, wsId, targetUserId, wsId, targetUserId, wsId, targetUserId,
         ),
         binding.prepare(
           "INSERT INTO workspace_members (workspace_id, user_id, role, created_at) SELECT id, ?, 'owner', ? FROM workspaces WHERE id = ?",
         ).bind(targetUserId, ts, candidatePersonalId),
+        // NV-1 paso 1 (ADR 0017 §2.7): purga reservas temporales en cuarentena del miembro saliente para liberar cuota.
         binding.prepare(
-          `UPDATE todos SET note_id = NULL
-           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private' AND note_id IS NOT NULL
-             AND NOT EXISTS (SELECT 1 FROM notes n WHERE n.id = todos.note_id AND n.workspace_id = todos.workspace_id AND n.created_by = ? AND n.visibility = 'private')
+          `DELETE FROM brand_media_reservations
+           WHERE workspace_id = ? AND author_id = ? AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, ...guardBinds),
+        // NV-1 paso 2: degrada a `borrador` las piezas `private` salientes ligadas a medios que bloquearían `content_piece_media`.
+        binding.prepare(
+          `INSERT INTO content_piece_events (id, workspace_id, piece_id, kind, from_value, to_value, actor_id, at)
+           SELECT ${SQL_UUID_V4}, p.workspace_id, p.id, 'status', p.status, 'borrador', ?, ?
+           FROM content_pieces p
+           WHERE p.workspace_id = ? AND p.created_by = ? AND p.visibility = 'private'
+             AND EXISTS (SELECT 1 FROM content_piece_media m WHERE m.workspace_id = p.workspace_id AND m.piece_id = p.id)
+             AND (
+               p.status IN ('aprobacion_cliente', 'programada')
+               OR (p.status IN ('aprobada', 'publicada') AND length(trim(p.body, ' ' || char(9) || char(10) || char(13))) = 0)
+             )
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(scope.userId, ts, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces
+           SET status = 'borrador', published_date = NULL, version = version + 1, updated_at = ?
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND EXISTS (SELECT 1 FROM content_piece_media m WHERE m.workspace_id = content_pieces.workspace_id AND m.piece_id = content_pieces.id)
+             AND (
+               status IN ('aprobacion_cliente', 'programada')
+               OR (status IN ('aprobada', 'publicada') AND length(trim(body, ' ' || char(9) || char(10) || char(13))) = 0)
+             )
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(ts, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // NV-1 paso 3: limpia `content_piece_media` que toque piezas o activos privados salientes (sin transferir medios de agencia).
+        binding.prepare(
+          `DELETE FROM content_piece_media
+           WHERE workspace_id = ?
+             AND (
+               EXISTS (SELECT 1 FROM content_pieces p WHERE p.workspace_id = content_piece_media.workspace_id AND p.id = content_piece_media.piece_id AND p.created_by = ? AND p.visibility = 'private')
+               OR EXISTS (SELECT 1 FROM brand_media_assets a WHERE a.workspace_id = content_piece_media.workspace_id AND a.id = content_piece_media.asset_id AND a.created_by = ? AND a.visibility = 'private')
+             )
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // NV-1 paso 4: desvincula activos `private` salientes ligados a marcas `workspace` (conserva vínculos con marcas `private` salientes).
+        binding.prepare(
+          `UPDATE brand_media_assets
+           SET brand_id = NULL
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private' AND brand_id IS NOT NULL
+             AND NOT EXISTS (
+               SELECT 1 FROM brands b
+               WHERE b.workspace_id = brand_media_assets.workspace_id AND b.id = brand_media_assets.brand_id
+                 AND b.created_by = ? AND b.visibility = 'private'
+             )
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
@@ -611,6 +675,41 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(targetUserId, targetUserId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // NV-1 paso 5: limpia independientemente note_id, brand_id y piece_id en `todos` `private` salientes cuyo destino no sea `private` del saliente.
+        binding.prepare(
+          `UPDATE todos
+           SET note_id = CASE
+                 WHEN note_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM notes n WHERE n.id = todos.note_id AND n.workspace_id = todos.workspace_id AND n.created_by = ? AND n.visibility = 'private'
+                 ) THEN NULL ELSE note_id END,
+               brand_id = CASE
+                 WHEN brand_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM brands b WHERE b.id = todos.brand_id AND b.workspace_id = todos.workspace_id AND b.created_by = ? AND b.visibility = 'private'
+                 ) THEN NULL ELSE brand_id END,
+               piece_id = CASE
+                 WHEN piece_id IS NOT NULL AND NOT EXISTS (
+                   SELECT 1 FROM content_pieces p WHERE p.id = todos.piece_id AND p.workspace_id = todos.workspace_id AND p.created_by = ? AND p.visibility = 'private'
+                 ) THEN NULL ELSE piece_id END
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND (note_id IS NOT NULL OR brand_id IS NOT NULL OR piece_id IS NOT NULL)
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, targetUserId, targetUserId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // NV-1 paso 6: orden estricto de reubicación `brands -> brand_media_assets -> content_pieces -> notes -> todos`.
+        binding.prepare(
+          `UPDATE brands SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
+          `UPDATE brand_media_assets SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        binding.prepare(
+          `UPDATE content_pieces SET workspace_id = ${personalWsSubquery}
+           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
         binding.prepare(
           `UPDATE notes SET workspace_id = ${personalWsSubquery}
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
@@ -621,17 +720,7 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
            WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
-        // Mover marcas privadas cascada piezas privadas ligadas y sus eventos vía ON UPDATE CASCADE.
-        binding.prepare(
-          `UPDATE brands SET workspace_id = ${personalWsSubquery}
-           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
-             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
-        binding.prepare(
-          `UPDATE content_pieces SET workspace_id = ${personalWsSubquery}
-           WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
-             AND ${hasPersonalSubquery} AND ${CAN_REMOVE_MEMBER_SQL}`,
-        ).bind(targetUserId, wsId, wsId, targetUserId, targetUserId, wsId, ...guardBinds),
+        // Rama defensiva cuando el usuario ya no existe (`todos -> notes -> content_pieces -> brand_media_assets -> brands`).
         binding.prepare(
           `DELETE FROM todos WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
@@ -642,6 +731,10 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
           `DELETE FROM content_pieces WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
+             AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
+        ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
+        binding.prepare(
+          `DELETE FROM brand_media_assets WHERE workspace_id = ? AND created_by = ? AND visibility = 'private'
              AND NOT EXISTS (SELECT 1 FROM user WHERE id = ?) AND ${CAN_REMOVE_MEMBER_SQL}`,
         ).bind(wsId, targetUserId, targetUserId, ...guardBinds),
         binding.prepare(
@@ -800,6 +893,9 @@ export class D1WorkspaceRepository implements WorkspaceRepository {
   }
 }
 
+const normalizeOnboardingAt = (value: string | null | undefined): string | null =>
+  typeof value === "string" && value.trim().length > 0 ? value.trim() : null;
+
 export class D1UserPreferencesRepository implements UserPreferencesRepository {
   constructor(private readonly tenant: TenantDb) {}
 
@@ -811,6 +907,7 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
       return {
         wallpaper: row.wallpaper, panelOpacity: row.panelOpacity, layoutMode: row.layoutMode,
         visiblePanels: JSON.parse(row.visiblePanels), theme: row.theme,
+        onboardingCompletedAt: normalizeOnboardingAt(row.onboardingCompletedAt),
       } as StoredPreferences;
     });
   }
@@ -819,14 +916,64 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
       if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
       const panels = JSON.stringify(prefs.visiblePanels), ts = nowIso();
+      const onboardingAt = normalizeOnboardingAt(prefs.onboardingCompletedAt);
       await db.insert(userPreferences).values({
         userId: session.userId, wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity,
-        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts,
+        layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme,
+        onboardingCompletedAt: onboardingAt, updatedAt: ts,
       }).onConflictDoUpdate({
         target: userPreferences.userId,
-        set: { wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode, visiblePanels: panels, theme: prefs.theme, updatedAt: ts },
+        set: {
+          wallpaper: prefs.wallpaper, panelOpacity: prefs.panelOpacity, layoutMode: prefs.layoutMode,
+          visiblePanels: panels, theme: prefs.theme,
+          // Monotónico: una vez completado el onboarding, nunca vuelve a null por escrituras concurrentes.
+          onboardingCompletedAt: sql`COALESCE(NULLIF(trim(${userPreferences.onboardingCompletedAt}), ''), ${onboardingAt})`,
+          updatedAt: ts,
+        },
       });
-      return prefs;
+      const [saved] = await db.select({ onboardingCompletedAt: userPreferences.onboardingCompletedAt })
+        .from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
+      return { ...prefs, onboardingCompletedAt: normalizeOnboardingAt(saved?.onboardingCompletedAt) ?? onboardingAt };
+    });
+  }
+
+  /** Actualización atómica exclusiva de `onboarding_completed_at` sin sobrescribir preferencias visuales concurrentes (P1-2, #387). */
+  async markOnboardingCompleted(userId: string, completedAt: string): Promise<StoredPreferences> {
+    const cleanAt = normalizeOnboardingAt(completedAt);
+    if (!cleanAt) throw new Error("Fecha de onboarding inválida");
+    return getTenantExecutor(this.tenant).forUser(async (db, session) => {
+      if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
+      const ts = nowIso();
+      const defaultPanels = JSON.stringify(["today", "open_note", "pinned_notes"]);
+      await db.insert(userPreferences).values({
+        userId: session.userId,
+        wallpaper: "contornos",
+        panelOpacity: 80,
+        layoutMode: "free",
+        visiblePanels: defaultPanels,
+        theme: "light",
+        onboardingCompletedAt: cleanAt,
+        updatedAt: ts,
+      }).onConflictDoUpdate({
+        target: userPreferences.userId,
+        set: {
+          onboardingCompletedAt: sql`COALESCE(NULLIF(trim(${userPreferences.onboardingCompletedAt}), ''), ${cleanAt})`,
+          updatedAt: ts,
+        },
+      });
+      const [row] = await db.select().from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
+      if (!row) {
+        return {
+          wallpaper: "contornos", panelOpacity: 80, layoutMode: "free",
+          visiblePanels: ["today", "open_note", "pinned_notes"], theme: "light",
+          onboardingCompletedAt: cleanAt,
+        };
+      }
+      return {
+        wallpaper: row.wallpaper, panelOpacity: row.panelOpacity, layoutMode: row.layoutMode,
+        visiblePanels: JSON.parse(row.visiblePanels), theme: row.theme,
+        onboardingCompletedAt: normalizeOnboardingAt(row.onboardingCompletedAt) ?? cleanAt,
+      } as StoredPreferences;
     });
   }
 }

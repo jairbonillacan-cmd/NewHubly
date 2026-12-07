@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { Carril, EspacioHoy, Proximamente, herramientaPorId, resumenSemana, type CarrilProps, type EspacioHoyProps } from "../index";
 import * as commandPalette from "./CommandPalette";
+import { mobileNavGridClass } from "./EspacioHoy";
 
 const noop = () => {};
 const base: EspacioHoyProps = {
@@ -46,9 +47,27 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     expect(render()).toMatch(/aria-pressed="false"[^>]*>(?:(?!<\/button>).)*Enfoque/);
   });
 
-  it("llama Hub a la página activa en la navegación móvil", () => {
-    const mobileNav = render().match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[1];
-    expect(mobileNav).toMatch(/<button[^>]*aria-current="page"[^>]*>Hub<\/button>/);
+  it("llama Hub a la página activa en la navegación móvil y ajusta columnas exactas sin huecos", () => {
+    const mobileNav = render().match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+    expect(mobileNav).toContain("grid-cols-4");
+    expect(mobileNav).toMatch(/<button[^>]*aria-current="page"[^>]*>[\s\S]*<span>Hub<\/span><\/button>/);
+    expect(mobileNav).toContain("aria-[current=page]:border-(--accent-primary)");
+    // Todos los botones de la barra móvil ocupan todo el ancho de su columna (w-full) para respetar 44 px táctiles.
+    const mobileButtons = mobileNav.match(/<button\b[^>]*>/g) ?? [];
+    expect(mobileButtons.length).toBe(4);
+    for (const btn of mobileButtons) expect(btn).toContain("w-full");
+
+    // En herramientas fuera del Hub (sin dock y sin chat), la barra móvil usa 2 columnas en vez de dejar 2 vacías.
+    const calNav = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } })
+      .match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+    expect(calNav).toContain("grid-cols-2");
+    expect(calNav).toContain('data-activo="true"');
+    expect(calNav).toContain("<span>Calendario</span>");
+
+    expect(mobileNavGridClass(false, false)).toBe("grid-cols-2");
+    expect(mobileNavGridClass(true, false)).toBe("grid-cols-3");
+    expect(mobileNavGridClass(false, true)).toBe("grid-cols-4");
+    expect(mobileNavGridClass(true, true)).toBe("grid-cols-5");
   });
 
   it("ofrece Volver al Hub como acción y ejemplo del buscador en Chat", () => {
@@ -57,6 +76,48 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     const props = palette.mock.lastCall?.[0];
     expect(props?.actions.find((action) => action.id === "hoy")?.label).toBe("Volver al Hub");
     expect(props?.examples?.[0]).toBe("Volver al Hub");
+  });
+
+  it("muestra el chip semanal del calendario en Hoy y sus accesos en la paleta solo con el piloto activo (issue 196)", () => {
+    using palette = vi.spyOn(commandPalette, "CommandPalette");
+    const sinPiloto = render({ calendarioResumen: { piezasSemana: 3 } });
+    expect(sinPiloto).not.toContain("data-hoy-calendario-semana");
+    expect(palette.mock.lastCall?.[0]?.actions.some((a) => a.id === "calendario")).toBe(false);
+
+    const conPiloto = render({
+      herramientas: { calendario: createElement("div", null, "Cal"), clientes: createElement("div", null, "Cli") },
+      calendarioResumen: { piezasSemana: 3 },
+    });
+    expect(conPiloto).toContain('data-hoy-calendario-semana="3"');
+    expect(conPiloto).toContain("3 piezas esta semana");
+    // Vive dentro de la cabecera del panel Hoy para no encimarse nunca con el lienzo libre en escritorio.
+    expect(conPiloto.indexOf('id="panel-hoy"')).toBeLessThan(conPiloto.indexOf('data-hoy-calendario-semana="3"'));
+    const ids = palette.mock.lastCall?.[0]?.actions.map((a) => a.id) ?? [];
+    expect(ids).toContain("calendario");
+    expect(ids).toContain("clientes");
+
+    const una = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 1 } });
+    expect(una).toContain("1 pieza esta semana");
+    const cero = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 0 } });
+    expect(cero).toContain("Sin piezas esta semana");
+  });
+
+  it("muestra los atajos del calendario en Ayuda cuando la herramienta calendario está abierta", () => {
+    const enCalendario = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } });
+    // TopBar usa Popover (contenido lazy en cliente); validamos la configuración en EspacioHoy.tsx y que el render no rompa.
+    expect(enCalendario).toContain('aria-label="Ayuda y atajos"');
+    const source = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
+    expect(source).toContain("calendarHelpShortcuts");
+  });
+
+  it("la barra superior no anida <button> dentro de <button> y el aviso del espacio pausa al interactuar", () => {
+    const html = render();
+    expect(html).not.toMatch(/<button\b[^>]*>(?:(?!<\/button>).)*<button\b/s);
+    const topbar = readFileSync(new URL("./TopBar.tsx", import.meta.url), "utf8");
+    expect(topbar).not.toContain("<Popover.Trigger>");
+    const espacio = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
+    expect(espacio).toContain("visibilitychange");
+    expect(espacio).toContain("setToastPaused");
   });
 });
 

@@ -2,12 +2,15 @@ import "server-only";
 import {
   StoragePreconditionError,
   StorageValidationError,
+  assertValidStorageByteRange,
   assertValidStorageKey,
   type PresignedDownloadInput,
   type PresignedUploadInput,
   type PresignedUrlResult,
+  type StorageByteRange,
   type StorageObjectBody,
   type StorageObjectHead,
+  type StorageObjectStream,
   type StoragePort,
   type StoragePutOptions,
 } from "@hubly/application";
@@ -131,6 +134,46 @@ export class R2StorageAdapter implements StoragePort {
       return { ...toStorageObjectHead(obj), bytes };
     } catch (error) {
       this.#rethrowRedacted("leer objeto", error);
+    }
+  }
+
+  async getStream(key: string, range?: StorageByteRange): Promise<StorageObjectStream | null> {
+    const validKey = assertValidStorageKey(key);
+    const validRange = range !== undefined ? assertValidStorageByteRange(range) : undefined;
+    try {
+      const obj = validRange !== undefined
+        ? await this.#bucket.get(validKey, { range: validRange })
+        : await this.#bucket.get(validKey);
+      if (obj === null) return null;
+      const head = toStorageObjectHead(obj);
+      const effectiveRange = validRange !== undefined
+        ? {
+            offset: validRange.offset,
+            length: Math.max(
+              0,
+              Math.min(validRange.length ?? (head.size - validRange.offset), head.size - validRange.offset),
+            ),
+          }
+        : undefined;
+      let stream: ReadableStream<Uint8Array>;
+      if (obj.body) {
+        stream = obj.body;
+      } else {
+        const bytes = new Uint8Array(await obj.arrayBuffer());
+        stream = new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        });
+      }
+      return {
+        ...head,
+        body: stream,
+        ...(effectiveRange !== undefined ? { range: effectiveRange } : {}),
+      };
+    } catch (error) {
+      this.#rethrowRedacted("leer objeto en flujo", error);
     }
   }
 

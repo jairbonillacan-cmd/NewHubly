@@ -69,6 +69,8 @@ export const createTodoSchema = z.object({
   priority: z.enum(['low', 'medium', 'high'] as const, { message: 'Prioridad inválida' }).default('medium'),
   visibility: itemVisibilitySchema.optional(),
   noteId: safeId('El ID de nota no es válido').optional().nullable(),
+  brandId: z.uuid('El ID de marca no es válido').optional().nullable(),
+  pieceId: z.uuid('El ID de pieza no es válido').optional().nullable(),
 });
 export const updateTodoSchema = z.object({
   id: safeId('El ID es obligatorio'),
@@ -79,6 +81,8 @@ export const updateTodoSchema = z.object({
   visibility: itemVisibilitySchema.optional(),
   isDone: z.boolean().optional(),
   noteId: safeId('El ID de nota no es válido').optional().nullable(),
+  brandId: z.uuid('El ID de marca no es válido').optional().nullable(),
+  pieceId: z.uuid('El ID de pieza no es válido').optional().nullable(),
 });
 export const noteSchema = z.object({
   id: z.string().min(1), workspaceId: z.string().min(1), createdBy: z.string().min(1),
@@ -87,14 +91,15 @@ export const noteSchema = z.object({
 });
 export const todoSchema = z.object({
   id: z.string().min(1), workspaceId: z.string().min(1), createdBy: z.string().min(1),
-  noteId: z.string().nullable().optional(), title: z.string().min(1).max(200), detail: z.string().max(1000),
+  noteId: z.string().nullable().optional(), brandId: z.string().nullable().optional(), pieceId: z.string().nullable().optional(),
+  title: z.string().min(1).max(200), detail: z.string().max(1000),
   dueDate: dueDateSchema, priority: z.enum(['low', 'medium', 'high'] as const),
   visibility: itemVisibilitySchema.default('private'), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string(),
 });
 export const exportDataSchema = z.object({
   version: z.literal(1), exportedAt: z.string(), workspaceId: z.string(),
   notes: z.array(z.object({ id: z.string(), title: z.string(), content: z.string(), isPinned: z.boolean(), isArchived: z.boolean(), visibility: itemVisibilitySchema.optional(), version: z.number(), createdAt: z.string(), updatedAt: z.string() })),
-  todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
+  todos: z.array(z.object({ id: z.string(), noteId: z.string().nullable().optional(), brandId: z.string().nullable().optional(), pieceId: z.string().nullable().optional(), title: z.string(), detail: z.string(), dueDate: z.string().nullable().optional(), priority: z.enum(['low', 'medium', 'high'] as const), visibility: itemVisibilitySchema.optional(), isDone: z.boolean(), doneAt: z.string().nullable().optional(), createdAt: z.string(), updatedAt: z.string() })),
   truncated: z.object({ notes: z.boolean(), todos: z.boolean() }).optional(),
 });
 const emailField = z.string().trim().email('Correo electrónico inválido');
@@ -131,15 +136,32 @@ export const preferencePanelSchema = z.enum(['today', 'open_note', 'pinned_notes
 export const presenceStatusSchema = z.enum(['online', 'away', 'dnd'] as const, { message: 'Estado inválido' });
 export type PresenceStatus = z.infer<typeof presenceStatusSchema>;
 export const themePreferenceSchema = z.enum(['light', 'dark', 'system'] as const, { message: 'Tema inválido' });
+const ISO_UTC_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/;
+export const onboardingCompletedAtSchema = z
+  .string()
+  .regex(ISO_UTC_RE, 'Fecha de onboarding inválida')
+  .refine((v) => {
+    const parsed = new Date(v);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(v.slice(0, 19));
+  }, 'Fecha de onboarding inválida')
+  .nullable();
 export const userPreferencesSchema = z.object({
   wallpaper: wallpaperSchema,
   panelOpacity: z.number().int('La opacidad debe ser un número entero').min(60, 'La opacidad mínima es 60').max(98, 'La opacidad máxima es 98'),
   layoutMode: layoutModeSchema,
   visiblePanels: z.array(preferencePanelSchema).max(3).refine((panels) => new Set(panels).size === panels.length, 'Paneles repetidos'),
   theme: themePreferenceSchema,
+  onboardingCompletedAt: onboardingCompletedAtSchema.optional(),
 });
-export const updateUserPreferencesSchema = userPreferencesSchema.partial().refine((patch) => Object.keys(patch).length > 0, 'No hay preferencias que guardar');
-export const DEFAULT_USER_PREFERENCES: UserPreferences = { wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light' };
+// Solo preferencias visuales son editables libremente; `onboardingCompletedAt` es monotónico vía reloj del servidor (Issue #387).
+export const updateUserPreferencesSchema = userPreferencesSchema
+  .omit({ onboardingCompletedAt: true })
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'No hay preferencias que guardar');
+export const DEFAULT_USER_PREFERENCES: UserPreferences = {
+  wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light',
+  onboardingCompletedAt: null,
+};
 
 export type CreateNoteInput = z.input<typeof createNoteSchema>; export type UpdateNoteInput = z.input<typeof updateNoteSchema>;
 export type CreateTodoInput = z.input<typeof createTodoSchema>; export type UpdateTodoInput = z.input<typeof updateTodoSchema>;

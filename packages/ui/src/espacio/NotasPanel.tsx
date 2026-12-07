@@ -27,7 +27,7 @@ function NoteButton({ note, active, onOpen }: { note: EspacioNote; active: boole
         fullWidth
         onPress={() => onOpen(note.id)}
         {...(active ? { "aria-label": `${note.title || "Nota sin título"} (abierta)` } : {})}
-        className={`h-auto flex-col items-start gap-0.5 px-3 py-2 text-left ${active ? "bg-(--accent-primary-subtle)" : ""}`}
+        className={`hubly-press h-auto flex-col items-start gap-0.5 border-l-2 px-3 py-2 text-left ${active ? "border-(--accent-primary) bg-(--accent-primary-subtle)" : "border-transparent"}`}
       >
         <span className="text-sm font-semibold text-(--text-primary)">{note.title || "Nota sin título"}</span>
         {note.content && <span className="line-clamp-1 w-full text-xs font-normal text-(--text-muted)">{note.content}</span>}

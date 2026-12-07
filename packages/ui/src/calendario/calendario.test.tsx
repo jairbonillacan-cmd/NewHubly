@@ -11,6 +11,10 @@ import {
   PiezaChip,
   buildMonthGrid,
   buildWeekDays,
+  esPiezaAtrasada,
+  filtrarPiezasTexto,
+  resumenPeriodoCalendario,
+  sumarDiasIso,
   type CalendarioPiezaItem,
 } from "../index";
 
@@ -58,6 +62,9 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     );
     expect(html).toContain('role="grid"');
     expect(html).toContain('aria-label="Calendario mensual"');
+    expect(html).toContain('overflow-x-auto');
+    expect(html).toContain('min-w-(--calendario-mes-min)');
+    expect(html).toContain('size-6 shrink-0');
     expect(html).toContain('role="gridcell"');
     const headers = Array.from(html.matchAll(/role="columnheader"[^>]*>([^<]+)<\/div>/g), (m) => m[1]);
     expect(headers).toEqual(["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]);
@@ -75,6 +82,7 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     );
     expect(expandedHtml).toContain("Guía de cierre");
     expect(expandedHtml).not.toContain("+2 más");
+    expect(expandedHtml).toContain("Ver menos");
   });
 
   it("CalendarioSemana, CalendarioLista y PiezaChip renderizan colores semánticos, piezas sin marca (issue 228) y callbacks", () => {
@@ -86,18 +94,20 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     expect(semanaHtml).toContain('aria-label="Crear pieza el 2026-11-06"');
 
     const listaHtml = renderToStaticMarkup(
-      createElement(CalendarioLista, { todayDate: TODAY, piezas: PIEZAS.slice(0, 2) }),
+      createElement(CalendarioLista, { todayDate: TODAY, piezas: PIEZAS.slice(0, 2), onCreatePieza: vi.fn() }),
     );
     expect(listaHtml).toContain('aria-label="Agenda editorial"');
     expect(listaHtml).toContain("2 piezas");
     expect(listaHtml).toContain(">Hoy<");
+    expect(listaHtml).toContain('aria-label="Crear pieza el 2026-11-06"');
 
     const vaciaHtml = renderToStaticMarkup(
-      createElement(CalendarioLista, { todayDate: TODAY, piezas: [], onCreatePieza: vi.fn() }),
+      createElement(CalendarioLista, { todayDate: TODAY, piezas: [], onCreatePieza: vi.fn(), onClearFilters: vi.fn() }),
     );
     expect(vaciaHtml).toContain('role="status"');
     expect(vaciaHtml).toContain("Sin piezas en este periodo");
     expect(vaciaHtml).toContain("Nueva pieza");
+    expect(vaciaHtml).toContain("Quitar filtros");
 
     const onSelect = vi.fn();
     const chipEl = PiezaChip({ pieza: PIEZAS[0]!, draggable: true, selected: true, onSelect });
@@ -124,5 +134,40 @@ describe("Calendario editorial en @hubly/ui (ADR 0011, issues 195 y 228)", () =>
     expect(readOnlyHtml).toContain("Sin marca");
     expect(readOnlyHtml).toContain("var(--surface-raised)");
     expect(readOnlyHtml).not.toContain("data-brand-color=");
+  });
+
+  it("detecta piezas atrasadas, resume el periodo, filtra texto sin tildes y suma días cruzando año (issue 196)", () => {
+    const ayer = "2026-11-05";
+    expect(esPiezaAtrasada({ fecha: ayer, estado: "revision" }, TODAY)).toBe(true);
+    expect(esPiezaAtrasada({ fecha: ayer, estado: "publicada" }, TODAY)).toBe(false);
+    expect(esPiezaAtrasada({ fecha: ayer, estado: "medida" }, TODAY)).toBe(false);
+    expect(esPiezaAtrasada({ fecha: TODAY, estado: "borrador" }, TODAY)).toBe(false);
+
+    const mix: CalendarioPiezaItem[] = [
+      { ...PIEZAS[2]!, fecha: ayer }, // revision atrasada
+      { ...PIEZAS[0]!, fecha: ayer }, // publicada ayer -> no atrasada
+      PIEZAS[3]!, // borrador hoy
+    ];
+    expect(resumenPeriodoCalendario(mix, TODAY)).toEqual({
+      total: 3,
+      atrasadas: 1,
+      porEstado: [
+        { estado: "borrador", cantidad: 1 },
+        { estado: "revision", cantidad: 1 },
+        { estado: "publicada", cantidad: 1 },
+      ],
+    });
+
+    const briefs = new Map([["p4", "Descuentos de temporada navideña"]]);
+    expect(filtrarPiezasTexto(PIEZAS, "cafe", briefs).map((p) => p.id)).toEqual(["p1"]);
+    expect(filtrarPiezasTexto(PIEZAS, "navidena", briefs).map((p) => p.id)).toEqual(["p4"]);
+    expect(filtrarPiezasTexto(PIEZAS, "en revision", briefs).map((p) => p.id)).toEqual(["p3"]);
+    expect(sumarDiasIso("2026-12-31", 1)).toBe("2027-01-01");
+    expect(sumarDiasIso("2026-12-28", 7)).toBe("2027-01-04");
+
+    const atrasadaHtml = renderToStaticMarkup(createElement(PiezaChip, { pieza: mix[0]!, atrasada: true, onSelect: vi.fn() }));
+    expect(atrasadaHtml).toContain(">Atrasada<");
+    expect(atrasadaHtml).toContain("· Atrasada ·");
+    expect(atrasadaHtml).toContain('class="shrink-0">IN</span>');
   });
 });

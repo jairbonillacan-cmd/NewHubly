@@ -66,6 +66,7 @@
   --container-workspace: 72rem;
   --measure-viewport-height: 100dvh;
   --chat-list-min: 15rem; --chat-list-max: 19rem;
+  --calendario-mes-min: 60rem;
   /* Marco de Tu espacio (#184): carril, barra superior y dock. Los objetivos táctiles de dentro siguen en 44 px. */
   /* Dock delgado: con ratón, controles de 32 px en barra de 44 px; en pantallas táctiles se mantienen los 44 px. */
   --dock-control: 2.75rem; --rail-item: 2.75rem; --hud-icono: 1.5rem;
@@ -377,6 +378,32 @@ body {
   line-height: var(--leading-normal);
   -webkit-font-smoothing: antialiased;
 }
+/* Capa nativa móvil y legibilidad: sin destello azul/gris al tocar, sin retraso de doble toque, sin zoom involuntario en iOS y foco despejado de barras fijas (WCAG 2.4.11). */
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  overscroll-behavior-y: none;
+  scroll-padding-top: calc(var(--frame-topbar-h) + var(--space-4) + env(safe-area-inset-top, 0px));
+  scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+}
+button, a, [role="button"], summary { touch-action: manipulation; }
+button, [role="button"], summary { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+@media (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]), textarea, select { font-size: var(--text-base); }
+}
+h1, h2, h3 { text-wrap: balance; }
+p { text-wrap: pretty; }
+/* Respuesta táctil inmediata (movimiento.md: 100–150 ms ease-out) y elevación suave de tarjetas acotada a puntero fino. */
+.hubly-press { transition: transform var(--motion-quick) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
+.hubly-press:active:not(:disabled) { transform: scale(0.97); }
+.hubly-card-hover { transition: border-color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease), transform var(--motion-fast) var(--motion-ease); }
+@media (hover: hover) and (pointer: fine) {
+  .hubly-card-hover:hover { border-color: var(--border-control); box-shadow: var(--bento-card-shadow); transform: translateY(-0.125rem); }
+}
+/* Acordeón de preguntas y menú móvil de la landing: revelación breve sin saltar el diseño. */
+.hubly-faq-panel:not([hidden]) { animation: hubly-ui-enter var(--motion-fast) var(--motion-ease) both; }
+.hubly-faq-icon-v { transform-box: fill-box; transform-origin: center; transition: transform var(--motion-fast) var(--motion-ease), rotate var(--motion-fast) var(--motion-ease), opacity var(--motion-quick) var(--motion-ease); }
+details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
 
 :focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
@@ -415,9 +442,16 @@ body {
 
 /* Movimiento del landing (#85). Solo se ocultan elementos si el script de arranque marcó <html class="hubly-motion">;
    sin JavaScript o con movimiento reducido todo se ve de inmediato. */
-:root { --motion-fast: 180ms; --motion-base: 600ms; --motion-slow: 900ms; --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); --motion-step: 90ms; --motion-rise: 1.25rem; --motion-space: 240ms;
-  /* Lo que ya estÃ¡ en pantalla y cambia de lugar (un panel que se desliza) va con entrada y salida suaves (movimiento.md). */
+:root { --motion-quick: 120ms; --motion-exit: 160ms; --motion-reduced: 100ms; --motion-fast: 180ms; --motion-base: 600ms; --motion-slow: 900ms; --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); --motion-step: 90ms; --motion-step-ui: 40ms; --motion-rise: 1.25rem; --motion-rise-ui: 0.5rem; --motion-space: 240ms;
+  /* Lo que ya está en pantalla y cambia de lugar (un panel que se desliza) va con entrada y salida suaves (movimiento.md). */
   --motion-ease-move: cubic-bezier(0.65, 0, 0.35, 1); }
+/* Entrada rápida de la interfaz de producto (movimiento.md: nunca pasa de 300 ms, ni con escalonado). */
+@keyframes hubly-ui-enter { from { opacity: 0; transform: translateY(var(--motion-rise-ui)); } to { opacity: 1; transform: none; } }
+.hubly-ui-enter { animation: hubly-ui-enter var(--motion-fast) var(--motion-ease) both; }
+.hubly-ui-enter[data-delay="1"] { animation-delay: calc(var(--motion-step-ui) * 1); }
+.hubly-ui-enter[data-delay="2"] { animation-delay: calc(var(--motion-step-ui) * 2); }
+.hubly-ui-enter[data-delay="3"] { animation-delay: calc(var(--motion-step-ui) * 3); }
+.hubly-ui-enter[data-delay="4"] { animation-delay: calc(var(--motion-step-ui) * 3); }
 .hubly-reveal { transition: opacity var(--motion-base) var(--motion-ease), transform var(--motion-base) var(--motion-ease); }
 .hubly-motion .hubly-reveal:not([data-visible="true"]) { opacity: 0; transform: translateY(var(--motion-rise)); }
 .hubly-reveal[data-delay="1"] { transition-delay: calc(var(--motion-step) * 1); }
@@ -445,6 +479,9 @@ body {
 .hubly-bars > span:nth-child(7) { transition-delay: calc(var(--motion-step) * 3); }
 .hubly-bars > span:nth-child(8) { transition-delay: calc(var(--motion-step) * 3.5); }
 @keyframes hubly-pop { 0% { transform: scale(0.96); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes hubly-pop-out { 0% { transform: none; opacity: 1; } 100% { transform: scale(0.97); opacity: 0; } }
+@keyframes hubly-sheet-in { 0% { transform: translateY(1rem); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes hubly-sheet-out { 0% { transform: none; opacity: 1; } 100% { transform: translateY(1rem); opacity: 0; } }
 .hubly-espacio-escena { transition: opacity calc(var(--motion-space) / 2) var(--motion-ease), visibility 0s linear calc(var(--motion-space) / 2); }
 .hubly-espacio-escena[data-cambiando] { opacity: 0; visibility: hidden; pointer-events: none; }
 @keyframes hubly-espacio-entra { from { opacity: 0; transform: translateY(calc(var(--motion-rise) * 0.4)); } to { opacity: 1; transform: none; } }
@@ -463,7 +500,27 @@ body {
   padding: max(var(--modal-gap), env(safe-area-inset-top)) max(var(--modal-gap), env(safe-area-inset-right)) max(var(--modal-gap), env(safe-area-inset-bottom)) max(var(--modal-gap), env(safe-area-inset-left)); }
 .hubly-modal { display: flex; flex-direction: column; width: 100%; max-height: min(100%, var(--modal-max-h)); }
 .hubly-modal > [role="dialog"] { min-height: 0; }
-@media (min-width: 40rem) and (min-height: 36rem) { .hubly-modal-overlay { align-items: flex-start; padding-top: max(var(--modal-top), env(safe-area-inset-top)); } }
+/* Entrada y salida asimétricas (movimiento.md: cerrar dura dos tercios de abrir): hoja inferior en móvil y pop centrado en escritorio. */
+.hubly-modal-overlay:not(.hubly-palette-overlay) { animation: hubly-fade-in var(--motion-fast) var(--motion-ease) both; }
+.hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting] { animation: hubly-fade-out var(--motion-quick) var(--motion-ease) both; }
+.hubly-modal.hubly-pop { animation: hubly-sheet-in var(--motion-space) var(--motion-ease) both; }
+.hubly-modal.hubly-pop[data-exiting] { animation: hubly-sheet-out var(--motion-exit) var(--motion-ease) both; }
+@media (min-width: 40rem) and (min-height: 36rem) {
+  .hubly-modal-overlay { align-items: flex-start; padding-top: max(var(--modal-top), env(safe-area-inset-top)); }
+  .hubly-modal.hubly-pop { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
+  .hubly-modal.hubly-pop[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
+}
+/* Popovers, menús y selectores nacen desde su botón (transform-origin según data-placement) y cierran más rápido que abren. */
+.hubly-pop-surface[data-placement^="top"] { transform-origin: bottom center; }
+.hubly-pop-surface[data-placement^="bottom"] { transform-origin: top center; }
+.hubly-pop-surface[data-placement^="left"] { transform-origin: right center; }
+.hubly-pop-surface[data-placement^="right"] { transform-origin: left center; }
+.hubly-pop-surface[data-placement="bottom end"], .hubly-pop-surface[data-placement="bottom right"] { transform-origin: top right; }
+.hubly-pop-surface[data-placement="bottom start"], .hubly-pop-surface[data-placement="bottom left"] { transform-origin: top left; }
+.hubly-pop-surface[data-placement="top end"], .hubly-pop-surface[data-placement="top right"] { transform-origin: bottom right; }
+.hubly-pop-surface[data-placement="top start"], .hubly-pop-surface[data-placement="top left"] { transform-origin: bottom left; }
+.hubly-pop-surface[data-entering] { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
+.hubly-pop-surface[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
 /* Ventanas emergentes: si no caben, se desplazan en vez de cortarse. */
 .hubly-barra-movil { left: max(0.5rem, env(safe-area-inset-left)); right: max(0.5rem, env(safe-area-inset-right)); bottom: max(0.5rem, env(safe-area-inset-bottom)); }
 @media (max-width: 63.99rem) { .hubly-marco-arriba { padding-top: max(var(--modal-gap), env(safe-area-inset-top)); } }
@@ -486,29 +543,19 @@ body {
 .hubly-scroll::-webkit-scrollbar-track, .hubly-popover-scroll::-webkit-scrollbar-track { background: transparent; }
 .hubly-scroll::-webkit-scrollbar-thumb, .hubly-popover-scroll::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--accent-primary) 70%, transparent); border-radius: 999px; }
 .hubly-scroll::-webkit-scrollbar-thumb:hover, .hubly-popover-scroll::-webkit-scrollbar-thumb:hover { background-color: var(--accent-primary); }
-/* Buscador (issue 133): baja con un rebote suave, las filas entran en cascada y el campo no lleva recuadro (el cursor ya indica el foco). */
-/* Buscador: aparece desde un poco más arriba y más pequeño, se enfoca mientras crece y se asienta sin rebote brusco;
-   al cerrarse se desvanece rápido hacia arriba. Las filas entran en cascada, cada una un poco después. */
-/* Solo transform y opacity, con tokens y sin pasar de 300 ms (docs/diseno/movimiento.md). */
-@keyframes hubly-palette-in { 0% { transform: translateY(-0.75rem) scale(0.96); opacity: 0; } 100% { transform: none; opacity: 1; } }
-@keyframes hubly-palette-out { 0% { transform: none; opacity: 1; } 100% { transform: translateY(-0.5rem) scale(0.97); opacity: 0; } }
-@keyframes hubly-palette-row { 0% { transform: translateY(-0.25rem); opacity: 0; } 100% { transform: none; opacity: 1; } }
+/* Buscador por teclado (Ctrl+K): respuesta casi instantánea (120 ms) sin cascada que retrase los resultados. */
+@keyframes hubly-palette-in { 0% { transform: translateY(-0.375rem) scale(0.98); opacity: 0; } 100% { transform: none; opacity: 1; } }
+@keyframes hubly-palette-out { 0% { transform: none; opacity: 1; } 100% { transform: translateY(-0.25rem) scale(0.98); opacity: 0; } }
 @keyframes hubly-fade-out { 0% { opacity: 1; } 100% { opacity: 0; } }
 /* Listas que se desplazan sin enseñar la barra (la rueda, el teclado y el tacto siguen funcionando). */
 .hubly-sin-barra { scrollbar-width: none; }
 .hubly-sin-barra::-webkit-scrollbar { display: none; }
 @keyframes hubly-fade-in { 0% { opacity: 0; } 100% { opacity: 1; } }
-.hubly-palette-overlay { animation: hubly-fade-in var(--motion-fast) var(--motion-ease) both; }
-.hubly-palette-overlay[data-exiting] { animation: hubly-fade-out calc(var(--motion-fast) * 2 / 3) var(--motion-ease) both; }
-.hubly-palette { animation: hubly-palette-in var(--motion-space) var(--motion-ease) both; }
-.hubly-palette[data-exiting] { animation: hubly-palette-out calc(var(--motion-space) * 2 / 3) var(--motion-ease) both; }
-.hubly-palette-row { animation: hubly-palette-row var(--motion-fast) var(--motion-ease) both; transition: background-color var(--motion-fast) var(--motion-ease); }
-/* Escalón de --motion-step en cuartos: 22,5–112,5 ms; con la animación de 180 ms no pasa de 300 ms (#252). */
-.hubly-palette-row:nth-child(2) { animation-delay: calc(var(--motion-step) * 0.25); }
-.hubly-palette-row:nth-child(3) { animation-delay: calc(var(--motion-step) * 0.5); }
-.hubly-palette-row:nth-child(4) { animation-delay: calc(var(--motion-step) * 0.75); }
-.hubly-palette-row:nth-child(5) { animation-delay: calc(var(--motion-step) * 1); }
-.hubly-palette-row:nth-child(n+6) { animation-delay: calc(var(--motion-step) * 1.25); }
+.hubly-palette-overlay { animation: hubly-fade-in var(--motion-quick) var(--motion-ease) both; }
+.hubly-palette-overlay[data-exiting] { animation: hubly-fade-out calc(var(--motion-quick) * 2 / 3) var(--motion-ease) both; }
+.hubly-palette { animation: hubly-palette-in var(--motion-quick) var(--motion-ease) both; }
+.hubly-palette[data-exiting] { animation: hubly-palette-out calc(var(--motion-quick) * 2 / 3) var(--motion-ease) both; }
+.hubly-palette-row { transition: background-color var(--motion-quick) var(--motion-ease); }
 .hubly-palette-input:focus-visible { outline: none; }
 /* Contenedores de ventanitas que reciben el foco al abrirse: el anillo enmarcaría todo el contenido. */
 .hubly-sin-anillo:focus-visible { outline: none; }
@@ -517,7 +564,7 @@ body {
 .hubly-motion .hubly-reveal:not([data-visible="true"]) .hubly-peek { opacity: 0; transform: translateY(40%) rotate(-6deg); }
 @keyframes hubly-wiggle { 0%, 100% { transform: rotate(0deg); } 30% { transform: rotate(-7deg); } 65% { transform: rotate(5deg); } }
 .hubly-wiggle { transform-origin: 50% 100%; }
-.hubly-wiggle:hover { animation: hubly-wiggle 0.6s ease-in-out; }
+@media (hover: hover) and (pointer: fine) { .hubly-wiggle:hover { animation: hubly-wiggle 0.6s ease-in-out; } }
 @keyframes hubly-marquee { to { transform: translateX(-50%); } }
 .hubly-marquee { width: max-content; animation: hubly-marquee 48s linear infinite; }
 .hubly-marquee:hover { animation-play-state: paused; }
@@ -530,7 +577,10 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .hubly-reveal, .hubly-bars > span { transition: none; }
   .hubly-motion .hubly-reveal:not([data-visible="true"]), .hubly-motion .hubly-bars:not([data-visible="true"]) > span { opacity: 1; transform: none; }
-  .hubly-enter, .hubly-float, .hubly-pop, .hubly-chat-msg-enter, .hubly-palette, .hubly-palette-overlay, .hubly-palette-row { animation: none; transform: none; }
+  .hubly-enter, .hubly-ui-enter, .hubly-float, .hubly-pop, .hubly-chat-msg-enter, .hubly-palette, .hubly-palette-overlay, .hubly-palette-row { animation: none; transform: none; }
+  /* En movimiento reducido, modales y popovers sustituyen el desplazamiento/escala por un fundido breve de 100 ms (movimiento.md). */
+  .hubly-modal-overlay:not(.hubly-palette-overlay), .hubly-modal.hubly-pop, .hubly-pop-surface[data-entering] { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; }
+  .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting], .hubly-modal.hubly-pop[data-exiting], .hubly-pop-surface[data-exiting] { animation: hubly-fade-out var(--motion-reduced) var(--motion-ease) both; transform: none; }
   .hubly-peek { transition: none; }
   .hubly-motion .hubly-reveal:not([data-visible="true"]) .hubly-peek { opacity: 1; transform: none; }
   .hubly-wiggle:hover { animation: none; }
@@ -588,13 +638,16 @@ body {
   transition: transform var(--motion-space) var(--motion-ease), box-shadow var(--motion-space) var(--motion-ease), outline-color var(--motion-fast) var(--motion-ease); }
 .hubly-lienzo-cuerpo { height: 100%; overflow: hidden; border-radius: 1rem; }
 .hubly-lienzo-cuerpo > * { height: 100%; }
-/* Guía azul: al pasar el ratón, el borde avisa que el panel se mueve y cambia de tamaño; la cabecera se tiñe. */
-.hubly-lienzo-item:hover, .hubly-lienzo-item[data-estado="borde"] { outline-color: color-mix(in srgb, var(--accent-primary) 65%, transparent); }
+/* Guía azul: al pasar el ratón (solo dispositivos con puntero fino), el borde avisa que el panel se mueve y cambia de tamaño; la cabecera se tiñe. */
+.hubly-lienzo-item[data-estado="borde"] { outline-color: color-mix(in srgb, var(--accent-primary) 65%, transparent); }
 .hubly-lienzo-item [data-lienzo-asa] { cursor: grab; transition: background-color var(--motion-fast) var(--motion-ease); }
 @keyframes hubly-agarre { 0% { transform: scale(1); } 40% { transform: scale(0.985); } 100% { transform: scale(1); } }
 .hubly-lienzo-item[data-estado="flotando"] [data-lienzo-asa] { cursor: grabbing; background-color: var(--accent-primary-subtle); animation: hubly-agarre var(--motion-fast) var(--motion-ease); }
 @media (prefers-reduced-motion: reduce) { .hubly-lienzo-item[data-estado="flotando"] [data-lienzo-asa] { animation: none; } }
-.hubly-lienzo-item [data-lienzo-asa]:hover { background-color: var(--accent-primary-subtle); }
+@media (hover: hover) and (pointer: fine) {
+  .hubly-lienzo-item:hover { outline-color: color-mix(in srgb, var(--accent-primary) 65%, transparent); }
+  .hubly-lienzo-item [data-lienzo-asa]:hover { background-color: var(--accent-primary-subtle); }
+}
 /* Bordes invisibles de 10 px para cambiar el tamaño desde cualquier lado; las esquinas encima de los lados. */
 .hubly-lienzo-borde { position: absolute; z-index: 2; }
 .hubly-lienzo-borde[data-lienzo-borde="n"], .hubly-lienzo-borde[data-lienzo-borde="s"] { left: 12px; right: 12px; height: 10px; cursor: ns-resize; }
@@ -639,10 +692,10 @@ body {
    la cascada de textos es la que confirma la apertura, solo con transform y opacity (#252). */
 .hubly-carril { transition: box-shadow var(--motion-fast) var(--motion-ease); scrollbar-width: none; }
 .hubly-carril::-webkit-scrollbar { display: none; }
-/* Herramientas del carril: el icono crece un poco al pasar el ratón y la activa flota con un halo del acento. */
+/* Herramientas del carril: el icono crece un poco solo con puntero fino (evita hover pegajoso en táctil) y la activa lleva sombra neutra. */
 .hubly-carril-item { transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-fast) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease); }
 .hubly-carril-item svg { transition: transform var(--motion-fast) var(--motion-ease); }
-.hubly-carril-item[data-hovered] svg, .hubly-carril-item:hover svg { transform: scale(1.1); }
+@media (hover: hover) and (pointer: fine) { .hubly-carril-item[data-hovered] svg, .hubly-carril-item:hover svg { transform: scale(1.1); } }
 /* La activa ya va sÃ³lida en el acento: su sombra es neutra, sin halo de color (punto 8; revisiÃ³n de Prisma, #247). */
 .hubly-carril-item[aria-current="page"] { box-shadow: var(--bento-card-shadow); }
 /* Cambio de sección: el contenido entra con un fundido y un leve ascenso; el lienzo (fijo) solo con fundido. */
@@ -675,4 +728,4 @@ body {
 .hubly-aurora-1 { top: -25%; left: -15%; width: 60vmax; height: 60vmax; }
 .hubly-aurora-2 { top: 25%; right: -20%; width: 55vmax; height: 55vmax; animation-duration: 31s; animation-direction: reverse; } /* exento-movimiento: fondo elegido #250 */
 .hubly-aurora-3 { bottom: -33%; left: 25%; width: 50vmax; height: 50vmax; animation-duration: 38s; } /* exento-movimiento: fondo elegido #250 */
-@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } .hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; } .hubly-card-hover, .hubly-faq-icon-v { transition: none; } .hubly-faq-panel:not([hidden]), details[open] > .hubly-nav-menu { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; } }

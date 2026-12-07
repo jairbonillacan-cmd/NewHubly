@@ -1,7 +1,16 @@
-import type { ContentPiece } from "@hubly/application";
+import type { Brand, ContentPiece } from "@hubly/application";
 import { createContentPieceSchema, rescheduleContentPieceSchema, updateContentPieceSchema } from "@hubly/contracts";
 import { describe, expect, it } from "vitest";
-import { cambiosDePieza, crearPiezaInput, describirEvento, guardarEdicionPieza, valoresDesdePieza, valoresNuevaPieza } from "../src/components/calendario/pieza-edicion";
+import {
+  cambiosDePieza,
+  crearPiezaInput,
+  describirEvento,
+  guardarEdicionPieza,
+  valoresDesdePieza,
+  valoresDuplicarPieza,
+  valoresNuevaPieza,
+  valoresNuevaPiezaDesdeFiltros,
+} from "../src/components/calendario/pieza-edicion";
 
 const ME = "11111111-1111-4111-8111-111111111111";
 const OTRA = "22222222-2222-4222-8222-222222222222";
@@ -22,6 +31,28 @@ describe("Crear y editar piezas desde el calendario (issue 196)", () => {
     expect(createContentPieceSchema.safeParse(input).success).toBe(true);
     // Sin hora se envía null, no una cadena vacía que el contrato rechazaría.
     expect(crearPiezaInput(valoresNuevaPieza("2026-12-10", ME)).plannedTime).toBeNull();
+  });
+
+  it("prellena una pieza nueva con los filtros activos sin forzar visibilidad compartida y omite marcas archivadas", () => {
+    const activa: Brand = { id: MARCA, workspaceId: "w", createdBy: ME, name: "Aurora", color: "arena", visibility: "workspace", archivedAt: null, createdAt: "", updatedAt: "" };
+    const archId = "55555555-5555-4555-8555-555555555555";
+    const archivada: Brand = { ...activa, id: archId, archivedAt: "2026-12-01T00:00:00Z" };
+    const marcas = new Map<string, Brand>([[MARCA, activa], [archId, archivada]]);
+
+    const conActiva = valoresNuevaPiezaDesdeFiltros("2026-12-12", ME, { marca: MARCA, canal: "tiktok", campana: "  Navidad  " }, marcas);
+    expect(conActiva).toMatchObject({ fecha: "2026-12-12", canal: "tiktok", marcaId: MARCA, campana: "Navidad", compartida: false, responsableId: ME });
+
+    const conArchivada = valoresNuevaPiezaDesdeFiltros("2026-12-12", ME, { marca: archId }, marcas);
+    expect(conArchivada.marcaId).toBeNull();
+  });
+
+  it("duplicar una pieza conserva contenido, ajusta fechas pasadas a hoy y quita marcas archivadas", () => {
+    const archivada = { id: MARCA, workspaceId: "w", createdBy: ME, name: "Vieja", color: "azul" as const, visibility: "workspace" as const, archivedAt: "2026-12-01T00:00:00Z", createdAt: "", updatedAt: "" };
+    const duplicada = valoresDuplicarPieza({ ...pieza, plannedDate: "2026-12-01", assigneeId: OTRA }, "2026-12-07", ME, new Map([[MARCA, archivada]]));
+    expect(duplicada).toMatchObject({
+      titulo: "Reel", fecha: "2026-12-07", hora: "09:00", canal: "instagram", marcaId: null, campana: "Invierno", brief: "Guion", responsableId: ME, compartida: false,
+    });
+    expect(createContentPieceSchema.safeParse(crearPiezaInput(duplicada)).success).toBe(true);
   });
 
   it("sin cambios no se envía nada", () => {
