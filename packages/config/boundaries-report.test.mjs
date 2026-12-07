@@ -16,6 +16,7 @@ import {
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
   findRawErrorLogViolations,
+  findSqlReplaceViolations,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -441,6 +442,28 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       "apps/web/src/server/a.ts:1: no registres el error completo («err»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
       "apps/web/src/server/b.ts:6: no registres el error completo («error.message»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
       "packages/db/src/c.ts:1: no registres el error completo («e.stack»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+    ]);
+  });
+
+  it("Regla 7 (ADR 0018): sin OR REPLACE ni REPLACE INTO en SQL de producción (saltan los triggers de inmutabilidad)", () => {
+    expect(findSqlReplaceViolations(allCodeFiles, { repoRoot })).toEqual([]);
+
+    const violations = findSqlReplaceViolations(
+      [
+        { path: "packages/db/src/a.ts", content: 'db.prepare("INSERT OR REPLACE INTO approval_decisions (id) VALUES (?)");' },
+        { path: "packages/db/src/b.ts", content: "\n\nconst sql = `replace into approval_links (id) values (?)`;" },
+        { path: "apps/web/src/c.ts", content: 'run("UPDATE  OR  REPLACE approval_link_pieces SET state = ?")' },
+        // Permitidos: conflicto explícito, comentarios, pruebas y scripts.
+        { path: "packages/db/src/ok.ts", content: 'db.prepare("INSERT INTO x (id) VALUES (?) ON CONFLICT (id) DO UPDATE SET v = excluded.v");' },
+        { path: "packages/db/src/ok2.ts", content: "// INSERT OR REPLACE está prohibido" },
+        { path: "packages/db/tests/x.test.ts", content: 'db.prepare("INSERT OR REPLACE INTO t VALUES (1)")' },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      "packages/db/src/a.ts:1: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/b.ts:3: «replace into» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "apps/web/src/c.ts:1: «UPDATE  OR  REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
     ]);
   });
 

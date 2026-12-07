@@ -382,23 +382,68 @@ describe("ADR 0018 D1: portal de aprobación del cliente (migración 0009)", () 
       expect(await pieceStatus(agency, piece)).toBe("aprobada");
     });
 
-    it("regresión (revisión de #400): un enlace caducado no se salva con una fecha falsa", async () => {
+    it("regresión (revisiones de #400): un enlace caducado no admite piezas ni decisiones, aunque se envíe una fecha falsa", async () => {
       const piece = await newPiece(agency);
       const linkId = uuid();
-      await db.batch([
-        insertLink(agency, linkId, { createdOffsetMs: -10 * DAY_MS, ttlMs: 7 * DAY_MS }),
-        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece),
-        db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece),
-      ]);
+      await insertLink(agency, linkId, { createdOffsetMs: -10 * DAY_MS, ttlMs: 7 * DAY_MS }).run();
+      await expect(
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece).run(),
+      ).rejects.toThrow(/approval_piece_not_eligible/);
       await expect(
         db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', '2000-01-01T00:00:00.000Z')")
           .bind(uuid(), agency, linkId, piece).run(),
-      ).rejects.toThrow(/approval_link_not_live/);
+      ).rejects.toThrow(/approval_decision_without_link_piece|approval_link_not_live/);
       await expect(
         db.prepare("INSERT INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, created_at) VALUES (?, ?, ?, ?, 'aprobada', 'Ana', 'ayer')")
           .bind(uuid(), agency, linkId, piece).run(),
-      ).rejects.toThrow(/CHECK|approval_link_not_live/);
-      expect(await pieceStatus(agency, piece)).toBe("aprobacion_cliente");
+      ).rejects.toThrow(/CHECK|approval_decision_without_link_piece/);
+      expect(await pieceStatus(agency, piece)).toBe("revision");
+    });
+
+    it("regresión (3.ª revisión de #400): INSERT OR REPLACE no sobrescribe filas, decisiones ni enlaces", async () => {
+      const piece = await newPiece(agency);
+      const linkId = await issue(agency, [piece]);
+      const decisionId = await decide(agency, linkId, piece, "aprobada");
+      await db.batch([
+        db.prepare("UPDATE content_pieces SET status = 'revision' WHERE id = ?").bind(piece),
+        statusEvent(agency, piece, "aprobada", "revision", U_OWNER),
+      ]);
+      await db.prepare("UPDATE content_pieces SET body = 'Copy que el cliente nunca vio' WHERE id = ?").bind(piece).run();
+      await expect(
+        db.prepare("INSERT OR REPLACE INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece).run(),
+      ).rejects.toThrow(/approval_link_pieces_immutable/);
+      await expect(
+        db.prepare("INSERT OR REPLACE INTO approval_decisions (id, workspace_id, link_id, piece_id, decision, reviewer_name, comment, created_at) VALUES (?, ?, ?, ?, 'cambios', 'X', 'y', ?)")
+          .bind(decisionId, agency, linkId, piece, iso()).run(),
+      ).rejects.toThrow(/approval_decisions_immutable/);
+      const token = (await db.prepare("SELECT token_hash FROM approval_links WHERE id = ?").bind(linkId).first<{ token_hash: string }>())!.token_hash;
+      await expect(
+        db.prepare("INSERT OR REPLACE INTO approval_links (id, workspace_id, token_hash, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)")
+          .bind(uuid(), agency, token, U_OWNER, iso(), iso(DAY_MS)).run(),
+      ).rejects.toThrow(/approval_link_immutable/);
+      expect(await linkPieceState(agency, linkId, piece)).toBe("aprobada");
+      expect(await count("SELECT count(*) AS n FROM approval_decisions WHERE id = ? AND decision = 'aprobada'", decisionId)).toBe(1);
+      await expect(db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece).run())
+        .rejects.toThrow(/client_approval_requires_link/);
+    });
+
+    it("regresión (3.ª revisión de #400): al entrar a aprobacion_cliente se revalida la elegibilidad", async () => {
+      const brandA = await newBrand(agency);
+      const brandB = await newBrand(agency);
+      const piece = await newPiece(agency, { brandId: brandA });
+      const linkId = uuid();
+      // Fila pendiente fuera del batch de emisión; después la pieza cambia de marca.
+      await db.batch([
+        insertLink(agency, linkId, { brandId: brandA }),
+        db.prepare("INSERT INTO approval_link_pieces (workspace_id, link_id, piece_id) VALUES (?, ?, ?)").bind(agency, linkId, piece),
+      ]);
+      await db.prepare("UPDATE content_pieces SET brand_id = ? WHERE id = ?").bind(brandB, piece).run();
+      await expect(db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece).run())
+        .rejects.toThrow(/client_approval_requires_link/);
+      // Vaciar el copy también invalida la entrada.
+      await db.prepare("UPDATE content_pieces SET brand_id = ?, body = '' WHERE id = ?").bind(brandA, piece).run();
+      await expect(db.prepare("UPDATE content_pieces SET status = 'aprobacion_cliente' WHERE id = ?").bind(piece).run())
+        .rejects.toThrow(/client_approval_requires_link/);
     });
   });
 

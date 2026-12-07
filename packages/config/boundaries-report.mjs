@@ -357,6 +357,26 @@ export function findRawErrorLogViolations(files, options = {}) {
   return violations;
 }
 
+// Regla 7 (ADR 0018, revisión de #400): sin `OR REPLACE` / `REPLACE INTO` en SQL de producción. D1 corre con
+// `recursive_triggers` apagado, así que el borrado implícito de REPLACE no dispara los triggers de inmutabilidad
+// (`*_no_delete`) y permite sobrescribir historial. Usa `INSERT ... ON CONFLICT DO UPDATE` explícito o falla.
+const SQL_REPLACE_RE = /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE|REPLACE\s+INTO)\b/gi;
+
+export function findSqlReplaceViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    if (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel)) continue;
+    const stripped = content
+      .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
+      .replace(/^[ \t]*\/\/.*$/gm, "");
+    for (const match of stripped.matchAll(SQL_REPLACE_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(`${rel}:${line}: «${match[0]}» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)`);
+    }
+  }
+  return violations;
+}
+
 // Regla 5 (#69): Sin HTML sin sanitizar (dangerouslySetInnerHTML o asignación a innerHTML/outerHTML).
 const JUSTIFIED_DANGER_COMMENT_RE = /hubly-allow-dangerously-set-inner-html:\s*\S+/;
 

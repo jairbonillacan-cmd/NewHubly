@@ -81,6 +81,10 @@ CREATE TRIGGER IF NOT EXISTS trg_approval_links_check_insert
 BEFORE INSERT ON approval_links FOR EACH ROW
 BEGIN
   SELECT CASE
+    -- `INSERT OR REPLACE` borraría el enlace (y en cascada su historial) sin disparar `*_no_delete`: D1 corre con
+    -- `recursive_triggers` apagado. Este trigger corre antes de resolver el conflicto.
+    WHEN EXISTS (SELECT 1 FROM approval_links l WHERE l.id = NEW.id OR l.token_hash = NEW.token_hash)
+      THEN RAISE(ABORT, 'approval_link_immutable')
     WHEN NEW.revoked_at IS NOT NULL THEN RAISE(ABORT, 'approval_link_invalid')
     WHEN NOT EXISTS (
       SELECT 1 FROM workspace_members m
@@ -138,10 +142,16 @@ CREATE TRIGGER IF NOT EXISTS trg_approval_link_pieces_check_insert
 BEFORE INSERT ON approval_link_pieces FOR EACH ROW
 BEGIN
   SELECT CASE
+    -- Sin `INSERT OR REPLACE`: sustituir una fila decidida por una pendiente reabriría una decisión vieja.
+    WHEN EXISTS (
+      SELECT 1 FROM approval_link_pieces x
+      WHERE x.workspace_id = NEW.workspace_id AND x.link_id = NEW.link_id AND x.piece_id = NEW.piece_id
+    ) THEN RAISE(ABORT, 'approval_link_pieces_immutable')
     WHEN NEW.state <> 'pendiente' THEN RAISE(ABORT, 'approval_piece_not_eligible')
     WHEN NOT EXISTS (
       SELECT 1 FROM approval_links l
-      WHERE l.workspace_id = NEW.workspace_id AND l.id = NEW.link_id AND l.revoked_at IS NULL
+      WHERE l.workspace_id = NEW.workspace_id AND l.id = NEW.link_id
+        AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
     ) THEN RAISE(ABORT, 'approval_piece_not_eligible')
     WHEN NOT EXISTS (
       SELECT 1
@@ -234,6 +244,12 @@ CREATE TRIGGER IF NOT EXISTS trg_approval_decisions_check_insert
 BEFORE INSERT ON approval_decisions FOR EACH ROW
 BEGIN
   SELECT CASE
+    -- Sin `INSERT OR REPLACE`: una decisión no se sobrescribe.
+    WHEN EXISTS (
+      SELECT 1 FROM approval_decisions x
+      WHERE x.id = NEW.id
+        OR (x.workspace_id = NEW.workspace_id AND x.link_id = NEW.link_id AND x.piece_id = NEW.piece_id)
+    ) THEN RAISE(ABORT, 'approval_decisions_immutable')
     WHEN NOT EXISTS (
       SELECT 1 FROM approval_link_pieces lp
       JOIN content_pieces p ON p.workspace_id = lp.workspace_id AND p.id = lp.piece_id
@@ -368,11 +384,23 @@ BEFORE UPDATE OF status ON content_pieces FOR EACH ROW
 WHEN NEW.status IS NOT OLD.status AND (NEW.status = 'aprobacion_cliente' OR OLD.status = 'aprobacion_cliente')
 BEGIN
   SELECT CASE
+    -- Al entrar se revalida la elegibilidad con los valores nuevos: enlace vivo, misma marca, viva, con contenido y
+    -- compartida (o la `private` del emisor en `personal`). Cubre una fila insertada fuera del batch de emisión.
     WHEN NEW.status = 'aprobacion_cliente' AND (
       OLD.status <> 'revision'
       OR NOT EXISTS (
         SELECT 1 FROM approval_link_pieces lp
+        JOIN approval_links l ON l.workspace_id = lp.workspace_id AND l.id = lp.link_id
+        JOIN workspaces w ON w.id = lp.workspace_id
         WHERE lp.workspace_id = NEW.workspace_id AND lp.piece_id = NEW.id AND lp.state = 'pendiente'
+          AND l.revoked_at IS NULL AND julianday(l.expires_at) > julianday('now')
+          AND NEW.brand_id IS l.brand_id
+          AND NEW.archived_at IS NULL
+          AND (
+            length(trim(NEW.body, ' ' || char(9) || char(10) || char(13))) > 0
+            OR EXISTS (SELECT 1 FROM content_piece_media m WHERE m.workspace_id = NEW.workspace_id AND m.piece_id = NEW.id)
+          )
+          AND (NEW.visibility = 'workspace' OR (w.kind = 'personal' AND NEW.created_by = l.created_by))
       )
     ) THEN RAISE(ABORT, 'client_approval_requires_link')
     WHEN OLD.status = 'aprobacion_cliente' AND NEW.status NOT IN ('revision', 'aprobada', 'borrador')

@@ -12,6 +12,7 @@ import {
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
   findRawErrorLogViolations,
+  findSqlReplaceViolations,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
 } from "./boundaries-report.mjs";
@@ -64,6 +65,7 @@ const problems = [
   ...findHardcodedTenantViolations(codeFiles, { repoRoot }),
   ...findUnsanitizedHtmlViolations(codeFiles, { repoRoot }),
   ...findRawErrorLogViolations(codeFiles, { repoRoot }),
+  ...findSqlReplaceViolations(codeFiles, { repoRoot }),
 ];
 if (problems.length > 0) {
   console.error(`Fronteras: ${problems.length} problema(s)\n- ${problems.join("\n- ")}`);
