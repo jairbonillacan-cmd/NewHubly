@@ -5,7 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { HubiFace } from "../components/brand/HublyLogo";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
 import { hydrateThemePreference, onThemePreferenceChosen, useHublyTheme, type HublyThemePreference } from "../landing/ThemeToggle";
-import { CommandPalette, type PaletteAction } from "./CommandPalette";
+import { CommandPalette, type PaletteAction, type PalettePieceItem } from "./CommandPalette";
 import { useFondoMovimiento } from "./fondoMovimiento";
 import { Bandeja, WIDGETS, WIDGET_INICIAL, WidgetPanel, WidgetsCajon, toggleWidget, useWidgets, type WidgetDatos } from "./widgets";
 import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
@@ -32,6 +32,7 @@ import { Wallpaper } from "./Wallpaper";
 const TOAST_MS = 5000;
 const BACK_TO_HUB_LABEL = "Volver al Hub";
 const CHAT_PALETTE_EXAMPLES = [BACK_TO_HUB_LABEL, "Equipo e invitaciones", "Editar perfil"] as const;
+const CONTENT_PALETTE_EXAMPLES = ["Nueva nota", "Busca una marca, pieza o pendiente", "Abrir contenido", "Cambiar fondo", "Modo enfoque"] as const;
 
 /** Calcula qué pendientes aparecieron después de cargar el espacio activo; al cambiar de espacio devuelve vacío. */
 export function computeFreshTodoIds(
@@ -125,8 +126,16 @@ export interface EspacioHoyProps {
   avisosAprobacion?: readonly EspacioAprobacionAviso[] | undefined;
   /** Marcas activas visibles en el espacio (ADR 0017) para vincular pendientes y mostrar distintivos en Hoy. */
   contenidoMarcas?: readonly EspacioMarcaBadge[] | undefined;
-  /** Al elegir una pieza desde Hoy se avisa al contenedor y se navega a `/contenido?pieza=...`. */
+  /** Al elegir una pieza desde Hoy o la paleta se avisa al contenedor y se navega a `/contenido?pieza=...`. */
   onAbrirContenidoPieza?: ((pieceId: string) => void) | undefined;
+  /** Al elegir una marca desde la paleta se avisa al contenedor y se navega a `/calendario?marca=...`. */
+  onAbrirMarca?: ((brandId: string) => void) | undefined;
+  /** Piezas visibles para búsqueda global en `Ctrl+K` (cargadas bajo demanda). */
+  palettePieces?: readonly PalettePieceItem[] | undefined;
+  /** Indicador retrasado mientras cargan las piezas de la paleta. */
+  palettePiecesLoading?: boolean | undefined;
+  /** Notifica al contenedor cuando `Ctrl+K` se abre o cierra (para cargar piezas bajo demanda sin tocar `/hub`). */
+  onPaletteOpenChange?: ((open: boolean) => void) | undefined;
   chatUnreadMentions?: number | undefined;
   chat?: {
     href: string;
@@ -233,6 +242,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [recentlyDone, setRecentlyDone] = useState<ReadonlySet<string>>(new Set());
   const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "mobile" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const setPaletteOpenWithNotify = (open: boolean) => {
+    setPaletteOpen(open);
+    props.onPaletteOpenChange?.(open);
+  };
   const [toast, setToast] = useState<ToastState | null>(null);
   const [toastPaused, setToastPaused] = useState(false);
   const [herramienta, setHerramienta] = useState<HerramientaId>(props.initialHerramienta ?? "hoy");
@@ -357,6 +370,18 @@ export function EspacioHoy(props: EspacioHoyProps) {
       return;
     }
     setHerramienta("contenido");
+    window.history.pushState(window.history.state, "", destino);
+    document.getElementById("contenido")?.focus();
+  };
+
+  const abrirMarca = (brandId: string) => {
+    props.onAbrirMarca?.(brandId);
+    const destino = `${herramientaHref("calendario")}?marca=${encodeURIComponent(brandId)}`;
+    if (chat?.active) {
+      window.location.assign(destino);
+      return;
+    }
+    setHerramienta("calendario");
     window.history.pushState(window.history.state, "", destino);
     document.getElementById("contenido")?.focus();
   };
@@ -496,8 +521,8 @@ export function EspacioHoy(props: EspacioHoyProps) {
     },
   }) : null;
   const shortcuts = [
-    { key: "Ctrl K", label: "Buscar o ejecutar", run: () => setPaletteOpen(true) },
-    { key: "/", label: "Abrir la búsqueda", run: () => setPaletteOpen(true) },
+    { key: "Ctrl K", label: "Buscar o ejecutar", run: () => setPaletteOpenWithNotify(true) },
+    { key: "/", label: "Abrir la búsqueda", run: () => setPaletteOpenWithNotify(true) },
     ...(dock ? [{ key: dock.entry.shortcut, label: "Escribir un pendiente", run: focusCapture }, ...dock.actions] : []),
   ];
   const calendarHelpShortcuts = !chat?.active && herramienta === "calendario" && habilitadas.has("calendario")
@@ -604,7 +629,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
           todayDate={todayDate}
           timezone={timezone}
           shortcuts={topBarShortcuts}
-          onOpenPalette={() => setPaletteOpen(true)}
+          onOpenPalette={() => setPaletteOpenWithNotify(true)}
           onOpenBackground={openBackgroundArriba}
           seccion={{ esHub: !chat?.active && herramienta === "hoy", nombre: chat?.active ? "Chat" : herramientaPorId(herramienta).nombre }}
           onExport={onExport}
@@ -809,11 +834,18 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
       <CommandPalette
         isOpen={paletteOpen}
-        onOpenChange={setPaletteOpen}
+        onOpenChange={setPaletteOpenWithNotify}
         actions={chat?.active ? paletteActions.filter(({ id }) => ["hoy", "tema", "perfil", "equipo", "json", "md"].includes(id)) : paletteActions}
         notes={chat?.active ? [] : notes}
         todos={chat?.active ? [] : todos}
-        {...(chat?.active ? { examples: CHAT_PALETTE_EXAMPLES } : {})}
+        brands={chat?.active || !habilitadas.has("calendario") ? undefined : props.contenidoMarcas}
+        pieces={chat?.active || !habilitadas.has("contenido") ? undefined : props.palettePieces}
+        loadingContent={chat?.active || !habilitadas.has("contenido") ? false : props.palettePiecesLoading}
+        {...(chat?.active
+          ? { examples: CHAT_PALETTE_EXAMPLES }
+          : habilitadas.has("contenido")
+            ? { examples: CONTENT_PALETTE_EXAMPLES }
+            : {})}
         onOpenNote={openNote}
         onFocusTodo={(id) => {
           selectHerramienta("hoy");
@@ -821,6 +853,8 @@ export function EspacioHoy(props: EspacioHoyProps) {
           setPrefs({ paneles: { hoy: true } });
           setTimeout(() => document.getElementById(`pendiente-${id}`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 0);
         }}
+        onOpenBrand={!chat?.active && habilitadas.has("calendario") ? abrirMarca : undefined}
+        onOpenPiece={!chat?.active && habilitadas.has("contenido") ? abrirContenidoPieza : undefined}
         {...(!chat?.active ? { onCreateTodo: (title: string) => { selectHerramienta("hoy"); void submitCapture(title); } } : {})}
       />
     </div>

@@ -96,6 +96,32 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     expect(ids).toContain("calendario");
     expect(ids).toContain("clientes");
 
+    // Búsqueda global en Ctrl+K: marcas y piezas solo llegan con el piloto activo y nunca en modo Chat.
+    const marcasDemo = [{ id: "b1", nombre: "Café Aurora", color: "arena" as const }];
+    const piezasDemo = [{ id: "p1", titulo: "Reel de invierno", canal: "instagram" as const, estado: "revision" as const, fecha: "2026-12-12", marcaNombre: "Café Aurora" }];
+    render({ contenidoMarcas: marcasDemo, palettePieces: piezasDemo });
+    expect(palette.mock.lastCall?.[0]?.brands).toBeUndefined();
+    expect(palette.mock.lastCall?.[0]?.pieces).toBeUndefined();
+
+    render({
+      herramientas: { calendario: createElement("div"), contenido: createElement("div") },
+      contenidoMarcas: marcasDemo,
+      palettePieces: piezasDemo,
+    });
+    expect(palette.mock.lastCall?.[0]?.brands).toEqual(marcasDemo);
+    expect(palette.mock.lastCall?.[0]?.pieces).toEqual(piezasDemo);
+    expect(palette.mock.lastCall?.[0]?.onOpenBrand).toBeTypeOf("function");
+    expect(palette.mock.lastCall?.[0]?.onOpenPiece).toBeTypeOf("function");
+
+    render({
+      herramientas: { calendario: createElement("div"), contenido: createElement("div") },
+      contenidoMarcas: marcasDemo,
+      palettePieces: piezasDemo,
+      chat: { href: "/chat", todayHref: "/hub", unreadHref: "/chat/sin-leer", unread: 0, active: true },
+    });
+    expect(palette.mock.lastCall?.[0]?.brands).toBeUndefined();
+    expect(palette.mock.lastCall?.[0]?.pieces).toBeUndefined();
+
     const una = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 1 } });
     expect(una).toContain("1 pieza esta semana");
     const cero = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 0 } });

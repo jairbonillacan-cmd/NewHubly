@@ -1,7 +1,7 @@
 "use client";
-import { canEditItem, parseQuickCapture, suggestOverdueTodos, type ApprovalHubSummary, type Brand, type HubContentSummary } from "@hubly/application";
+import { canEditItem, parseQuickCapture, suggestOverdueTodos, type ApprovalHubSummary, type Brand, type ContentPiece, type HubContentSummary } from "@hubly/application";
 import { createTodoSchema, type PresenceStatus, type UserPreferences } from "@hubly/contracts";
-import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type BienvenidaVariante, type CalendarioCanal, type CalendarioColorMarca, type HerramientaId, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
+import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type BienvenidaVariante, type CalendarioCanal, type CalendarioColorMarca, type HerramientaId, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState, type PalettePieceItem } from "@hubly/ui";
 import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -12,9 +12,10 @@ import {
   type WorkspaceInvitationSummary, type WorkspaceMemberSummary, type WorkspaceNote, type WorkspaceSummary, type WorkspaceTodo, type WorkspaceTodoView,
 } from "../actions";
 import { signOutAction } from "../actions/auth";
-import { countWeekContentPiecesAction, createBrandAction, createContentPieceAction, loadHubContentSummaryAction } from "../actions/content";
+import { countWeekContentPiecesAction, createBrandAction, createContentPieceAction, loadContentSnapshotAction, loadHubContentSummaryAction } from "../actions/content";
 import { loadHubApprovalSummaryAction } from "../actions/approval";
 import { avisosDeAprobacion } from "./hub-aprobacion";
+import { createIndicadorCarga } from "./indicador-carga";
 import { createLatestWins } from "./latest-wins";
 import { createNoteSaveQueue } from "./note-save-queue";
 import { syncDocumentTitleMentions } from "./chat/title-mentions";
@@ -208,6 +209,21 @@ export function mergeReloadedNotes<TNote extends { id: string; title: string; co
   });
 }
 
+export function toPalettePieces(pieces: readonly ContentPiece[], brands: readonly Brand[]): PalettePieceItem[] {
+  const brandById = new Map(brands.map((brand) => [brand.id, brand]));
+  return pieces
+    .filter((piece) => piece.archivedAt === null)
+    .map((piece) => ({
+      id: piece.id,
+      titulo: piece.title,
+      canal: piece.channel,
+      estado: piece.status,
+      fecha: piece.plannedDate,
+      marcaNombre: piece.brandId ? brandById.get(piece.brandId)?.name ?? null : null,
+      campana: piece.campaign || null,
+    }));
+}
+
 export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
   todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
@@ -230,7 +246,22 @@ export function WorkspaceScreen({
   // Respuestas de clientes (ADR 0018): se cargan en el cliente tras pintar Hoy para no alargar la carga inicial del hub.
   const [approvalHub, setApprovalHub] = useState<{ workspaceId: string; summary: ApprovalHubSummary } | null>(null);
   const [approvalHubTick, setApprovalHubTick] = useState(0);
-  const [selectedContentPieceId, setSelectedContentPieceId] = useState<string | null>(null);
+  const [selectedContentPiece, setSelectedContentPiece] = useState<{ id: string; seq: number } | null>(null);
+  const [selectedCalendarBrand, setSelectedCalendarBrand] = useState<{ brandId: string; seq: number } | null>(null);
+  // Búsqueda global en Ctrl+K: las piezas se cargan bajo demanda al abrir la paleta para no añadir lecturas a /hub.
+  const [paletteContent, setPaletteContent] = useState<{ workspaceId: string; version: number; pieces: PalettePieceItem[] } | null>(null);
+  const [paletteLoading, setPaletteLoading] = useState(false);
+  const [contentPaletteVersion, setContentPaletteVersion] = useState(0);
+  const paletteLatestWins = useRef(createLatestWins());
+  const paletteIndicatorRef = useRef<ReturnType<typeof createIndicadorCarga> | null>(null);
+  useEffect(() => {
+    const indicador = createIndicadorCarga(setPaletteLoading);
+    paletteIndicatorRef.current = indicador;
+    return () => {
+      indicador.destruir();
+      paletteIndicatorRef.current = null;
+    };
+  }, []);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
   const [members, setMembers] = useState<WorkspaceMemberSummary[]>(initialMembers);
@@ -545,7 +576,13 @@ export function WorkspaceScreen({
     setContentWeekCount(fresh.content?.weekCount ?? null);
     setContentHubSummary(fresh.content?.hubSummary ?? null);
     setContentBrands(fresh.content?.brands ?? []);
-    if (!sameWorkspace) setSelectedContentPieceId(null);
+    if (!sameWorkspace) {
+      setSelectedContentPiece(null);
+      setSelectedCalendarBrand(null);
+      setPaletteContent(null);
+      paletteIndicatorRef.current?.destruir();
+      setPaletteLoading(false);
+    }
     activeWorkspaceIdRef.current = fresh.activeWorkspace.id;
     setActiveWs(fresh.activeWorkspace); setWorkspaces(fresh.workspaces); setMembers(fresh.members); setInvitations(fresh.pendingInvitations);
     if (sameWorkspace) {
@@ -637,6 +674,30 @@ export function WorkspaceScreen({
       })
       .catch(() => undefined);
     setApprovalHubTick((tick) => tick + 1);
+    setContentPaletteVersion((v) => v + 1);
+  };
+
+  const handlePaletteOpenChange = (open: boolean) => {
+    if (!open || !contentEnabled || !wsId || chatMode) return;
+    if (paletteContent && paletteContent.workspaceId === wsId && paletteContent.version === contentPaletteVersion) return;
+    const targetWsId = wsId;
+    const targetVersion = contentPaletteVersion;
+    const isFirstLoadForWs = paletteContent?.workspaceId !== targetWsId;
+    if (isFirstLoadForWs) paletteIndicatorRef.current?.iniciar();
+    void paletteLatestWins.current(async (isCurrent) => {
+      const res = await loadContentSnapshotAction(targetWsId, { limit: 200 }).catch(() => null);
+      if (!isCurrent() || activeWorkspaceIdRef.current !== targetWsId) return;
+      if (res?.ok) {
+        setPaletteContent({
+          workspaceId: targetWsId,
+          version: targetVersion,
+          pieces: toPalettePieces(res.data.pieces, res.data.brands),
+        });
+        setContentBrands(res.data.brands.filter((brand) => brand.archivedAt === null));
+      }
+    }, () => {
+      if (isFirstLoadForWs) paletteIndicatorRef.current?.terminar();
+    });
   };
 
   const isSessionRedirect = (err: unknown): boolean => {
@@ -688,6 +749,7 @@ export function WorkspaceScreen({
       });
       if (!res.ok) return { error: res.message };
       setContentBrands((prev) => [...prev.filter((b) => b.id !== res.data.id), res.data]);
+      setContentPaletteVersion((v) => v + 1);
       return { id: res.data.id };
     } catch (err) {
       if (isSessionRedirect(err)) {
@@ -746,11 +808,15 @@ export function WorkspaceScreen({
         contenidoResumen,
         avisosAprobacion,
         contenidoMarcas,
-        onAbrirContenidoPieza: (pieceId) => setSelectedContentPieceId(pieceId),
+        palettePieces: paletteContent?.workspaceId === activeWs.id ? paletteContent.pieces : [],
+        palettePiecesLoading: paletteLoading && paletteContent?.workspaceId !== activeWs.id,
+        onPaletteOpenChange: handlePaletteOpenChange,
+        onAbrirContenidoPieza: (pieceId) => setSelectedContentPiece((prev) => ({ id: pieceId, seq: (prev?.seq ?? 0) + 1 })),
+        onAbrirMarca: (brandId) => setSelectedCalendarBrand((prev) => ({ brandId, seq: (prev?.seq ?? 0) + 1 })),
         herramientas: {
-          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} onSemanaCambio={() => refreshContentWeekCount(activeWs.id)} />,
-          contenido: <ContenidoScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} initialPieceId={selectedContentPieceId} onContenidoCambio={() => refreshContentWeekCount(activeWs.id)} />,
-          clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} workspaceKind={activeWs.kind} />,
+          calendario: <CalendarioScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} selectedBrandRequest={selectedCalendarBrand} onSemanaCambio={() => refreshContentWeekCount(activeWs.id)} />,
+          contenido: <ContenidoScreen key={activeWs.id} workspaceId={activeWs.id} todayDate={todayDate} currentUserId={currentUserId} workspaceKind={activeWs.kind} initialPieceId={selectedContentPiece?.id ?? null} initialPieceSeq={selectedContentPiece?.seq} onContenidoCambio={() => refreshContentWeekCount(activeWs.id)} />,
+          clientes: <ClientesScreen key={activeWs.id} workspaceId={activeWs.id} currentUserId={currentUserId} workspaceKind={activeWs.kind} onMarcasCambio={(brands) => { setContentBrands(brands.filter((b) => b.archivedAt === null)); setContentPaletteVersion((v) => v + 1); }} />,
         },
       } : {})}
       {...(chat && activeWs ? {
