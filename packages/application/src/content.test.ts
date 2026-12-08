@@ -285,6 +285,24 @@ describe('Resumen de marcas para Clientes', () => {
     expect(withdrawn.status).toBe('revision');
   });
 
+  it('un editor puede reprogramar y reasignar una pieza en aprobacion_cliente (ADR 0018 §1, regresión B1 de #406)', async () => {
+    const waitingPiece: ContentPiece = { ...basePiece, status: 'aprobacion_cliente', body: 'Listo para cliente' };
+    const repo = makeRepo({
+      findPieceById: vi.fn().mockResolvedValue(waitingPiece),
+      reschedulePiece: vi.fn().mockResolvedValue({ ...waitingPiece, plannedDate: '2026-11-28' }),
+      updatePiece: vi.fn().mockResolvedValue({ ...waitingPiece, assigneeId: baseCtx.userId }),
+    });
+    const editorSvc = createContentService({ ...baseCtx, role: 'editor' }, repo);
+    await expect(editorSvc.reschedulePiece({ pieceId: basePiece.id, plannedDate: '2026-11-28' })).resolves.toMatchObject({
+      plannedDate: '2026-11-28',
+    });
+    await expect(editorSvc.updatePiece({ pieceId: basePiece.id, assigneeId: baseCtx.userId })).resolves.toMatchObject({
+      status: 'aprobacion_cliente',
+    });
+    expect(repo.reschedulePiece).toHaveBeenCalledTimes(1);
+    expect(repo.updatePiece).toHaveBeenCalledTimes(1);
+  });
+
   it('formatContentMarkdown exporta decisiones del cliente y metadatos de enlaces sin token_hash ni URLs firmadas (ADR 0018 §4)', () => {
     const linkId = '33333333-3333-4333-8333-333333333399';
     const md = formatContentMarkdown({

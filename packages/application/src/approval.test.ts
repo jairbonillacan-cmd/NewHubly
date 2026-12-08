@@ -230,6 +230,17 @@ describe('Criptografía y servicios del portal de aprobación del cliente (ADR 0
       }),
     ).toEqual({ ok: false, reason: 'expired' });
 
+    // NB6 de #406: una firma válida con `exp` más allá del TTL (+1 min de margen) no se acepta.
+    const farExp = await signApprovalMediaParams({
+      secret: SECRET_A,
+      linkId: LINK_ID,
+      assetId: ASSET_ID,
+      expiresAtMs: nowMs + 365 * 24 * 60 * 60 * 1000,
+    });
+    expect(
+      await verifyApprovalMediaParams({ secret: SECRET_A, linkId: LINK_ID, assetId: ASSET_ID, ...farExp, nowMs }),
+    ).toEqual({ ok: false, reason: 'invalid_params' });
+
     // Alterar un solo carácter de la firma (incluido último carácter / bits de relleno).
     const flippedFirst = `${sig[0] === 'A' ? 'B' : 'A'}${sig.slice(1)}`;
     const flippedLast = `${sig.slice(0, -1)}${sig.endsWith('A') ? 'B' : 'A'}`;

@@ -81,7 +81,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     ]);
     expect(parsed.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-dev" }]);
     expect(parsed.ratelimits).toEqual([
-      { name: "APPROVAL_LIMITER", namespace_id: "1004", simple: { limit: 30, period: 60 } },
+      { name: "APPROVAL_LIMITER", namespace_id: "1005", simple: { limit: 30, period: 60 } },
     ]);
     expect(parsed.observability).toEqual({
       enabled: true,
@@ -114,6 +114,8 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     expect(prod.ratelimits).toEqual([
       { name: "APPROVAL_LIMITER", namespace_id: "1004", simple: { limit: 30, period: 60 } },
     ]);
+    // El namespace es por cuenta: previews y producción nunca comparten contadores (NB3 de #406).
+    expect(parsed.ratelimits[0]?.namespace_id).not.toBe(prod.ratelimits[0]?.namespace_id);
     expect(prod.vars).toEqual({
       SITE_URL: "https://hubly.mx",
       NEXT_PUBLIC_SITE_URL: "https://hubly.mx",

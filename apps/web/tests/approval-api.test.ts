@@ -13,7 +13,11 @@ import {
   revokeApprovalLinkAction,
   withdrawPieceFromApprovalAction,
 } from "../src/actions/approval";
-import { transitionContentPieceStatusAction } from "../src/actions/content";
+import {
+  rescheduleContentPieceAction,
+  transitionContentPieceStatusAction,
+  updateContentPieceAction,
+} from "../src/actions/content";
 import {
   createInMemoryStorageAdapterForTests,
   setCloudflareEnvForTests,
@@ -470,6 +474,13 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     expect(await badFormatRes.json()).toEqual({ error: APPROVAL_LINK_UNAVAILABLE_MESSAGE });
     expect(await nonexistentRes.json()).toEqual({ error: APPROVAL_LINK_UNAVAILABLE_MESSAGE });
 
+    // NB2 de #406: un cuerpo inválido devuelve 400 con mensaje propio en español, nunca el texto crudo de Zod.
+    const missingTurnstile = await submitDecisionRoute(
+      makePost("/api/aprobacion/decision", { token: rawToken, pieceId: p1.pieceId, decision: "aprobada", reviewerName: "Ana" }),
+    );
+    expect(missingTurnstile.status).toBe(400);
+    expect(await missingTurnstile.json()).toEqual({ error: "Completa la verificación de seguridad e inténtalo de nuevo." });
+
     // Turnstile rechazado bloquea /decision con 403 SIN escribir nada en D1.
     setTurnstileVerifierForTests(async () => ({ ok: false, reason: "verification-failed" }));
     const blockedTurnstile = await submitDecisionRoute(
@@ -577,6 +588,16 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     expect(
       await transitionContentPieceStatusAction(WS_A, { pieceId: p1.pieceId, status: "revision" }),
     ).toMatchObject({ ok: false, code: "FORBIDDEN" });
+
+    // Regresión B1 de #406 (ADR 0018 §1): el editor sí puede reprogramar y reasignar sin retirar la pieza;
+    // el título sigue congelado por D1 para todos los roles.
+    const rescheduled = await rescheduleContentPieceAction(WS_A, { pieceId: p1.pieceId, plannedDate: "2026-12-28" });
+    expect(rescheduled).toMatchObject({ ok: true, data: { status: "aprobacion_cliente", plannedDate: "2026-12-28" } });
+    expect(await updateContentPieceAction(WS_A, { pieceId: p1.pieceId, assigneeId: EDITOR_ID })).toMatchObject({
+      ok: true,
+      data: { status: "aprobacion_cliente", assigneeId: EDITOR_ID },
+    });
+    expect(await updateContentPieceAction(WS_A, { pieceId: p1.pieceId, title: "Título cambiado" })).toMatchObject({ ok: false });
 
     // Owner sí puede retirar y la pieza regresa a revision.
     asUser(OWNER_ID, "owner@hubly.mx");

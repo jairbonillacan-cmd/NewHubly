@@ -9,9 +9,19 @@ const isPublicApprovalPath = (path: string): boolean =>
   || path === "/api/aprobacion"
   || path.startsWith("/api/aprobacion/");
 
+/** Rutas que sirven archivos subidos: su CSP debe ser `sandbox`, nunca la CSP con nonce de las páginas (ADR 0018 §4). */
+export const isUserMediaPath = (path: string): boolean =>
+  path.startsWith("/api/aprobacion/media/")
+  || path.startsWith("/api/media/")
+  || path === "/api/chat/attachments"
+  || path.startsWith("/api/chat/attachments/");
+
 /** Añade la CSP con nonce y las cabeceras estrictas a cualquier respuesta, incluidas las redirecciones (#91). */
-function withSecurityHeaders(response: NextResponse, csp: string, request: NextRequest): NextResponse {
+function withSecurityHeaders(response: NextResponse, pageCsp: string, request: NextRequest): NextResponse {
   const path = request.nextUrl.pathname;
+  // vinext aplica con `set()` las cabeceras del middleware sobre las del route handler (NB1 de #406): si aquí fuera la
+  // CSP con nonce, reemplazaría el `sandbox` que el handler de medios fija y un archivo servido podría ejecutar scripts.
+  const csp = isUserMediaPath(path) ? "sandbox; default-src 'none'; img-src 'self'; media-src 'self'" : pageCsp;
   const isProduction = process.env.NODE_ENV === "production";
   const forwardedProto = request.headers.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();
   const isHttps = forwardedProto ? forwardedProto === "https" : request.nextUrl.protocol === "https:";

@@ -52,6 +52,7 @@ const MIN_SIGNING_SECRET_LENGTH = 32;
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const UUID_LOWER_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const EXP_DIGITS_RE = /^\d{1,15}$/;
+const APPROVAL_MEDIA_CLOCK_SKEW_MS = 60_000;
 
 /** Quita las `/` finales sin regex (CodeQL: `/\/+$/` es polinómico con muchas `/`). */
 export function trimTrailingSlashes(path: string): string {
@@ -438,6 +439,10 @@ export async function verifyApprovalMediaParams(input: {
   const nowMs = input.nowMs ?? Date.now();
   if (expMs <= nowMs) {
     return { ok: false, reason: 'expired' };
+  }
+  // Defensa en profundidad (NB6 de #406): ninguna URL emitida vive más que el TTL; un `exp` lejano es una firma ajena.
+  if (expMs > nowMs + APPROVAL_MEDIA_URL_TTL_MS + APPROVAL_MEDIA_CLOCK_SKEW_MS) {
+    return { ok: false, reason: 'invalid_params' };
   }
   return { ok: true, linkId: input.linkId, assetId: input.assetId, expiresAtMs: expMs };
 }

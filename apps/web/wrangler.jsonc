@@ -39,8 +39,9 @@
   "ratelimits": [
     {
       // Portal público de aprobación del cliente (ADR 0018 §4): protege /api/aprobacion/ver y /decision por IP y por enlace.
+      // El namespace es único por cuenta: previews usan uno propio para no gastar los contadores de producción (`1004`).
       "name": "APPROVAL_LIMITER",
-      "namespace_id": "1004",
+      "namespace_id": "1005",
       "simple": { "limit": 30, "period": 60 }
     }
   ],

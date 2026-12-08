@@ -250,6 +250,18 @@ export type PublicApprovalDecisionResponse =
   | { kind: "rate_limited" }
   | { kind: "service_unavailable" };
 
+const PUBLIC_DECISION_FIELD_MESSAGES: Readonly<Record<string, string>> = {
+  turnstileToken: "Completa la verificación de seguridad e inténtalo de nuevo.",
+  reviewerName: "Escribe tu nombre (máximo 80 caracteres).",
+  comment: "Describe los cambios que necesitas (máximo 2000 caracteres).",
+  decision: "Elige si apruebas la pieza o pides cambios.",
+  pieceId: "No encontramos esa pieza en este enlace.",
+};
+
+export function publicDecisionValidationMessage(field: PropertyKey | undefined): string {
+  return (typeof field === "string" ? PUBLIC_DECISION_FIELD_MESSAGES[field] : undefined) ?? "Revisa los datos de tu respuesta e inténtalo de nuevo.";
+}
+
 export async function submitPublicApprovalDecision(params: {
   body: Record<string, unknown>;
   clientIp?: string | undefined;
@@ -262,7 +274,8 @@ export async function submitPublicApprovalDecision(params: {
   if (!parsed.success) {
     const nonTokenIssue = parsed.error.issues.find((issue) => issue.path[0] !== "token");
     if (nonTokenIssue) {
-      return { kind: "validation", message: nonTokenIssue.message };
+      // Nunca devolver el mensaje crudo de Zod (inglés, detalles internos) al cliente externo (NB2 de #406).
+      return { kind: "validation", message: publicDecisionValidationMessage(nonTokenIssue.path[0]) };
     }
     // Solo falló el formato del token: exigir Turnstile primero y luego devolver 404 uniforme sin tocar D1.
     const rawTurnstile = typeof params.body.turnstileToken === "string" ? params.body.turnstileToken : "";

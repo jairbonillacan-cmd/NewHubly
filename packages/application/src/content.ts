@@ -508,13 +508,8 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
-      // ADR 0018 §1: retirar de `aprobacion_cliente` a `revision` está reservado a `owner`/`admin`.
-      if (current.status === 'aprobacion_cliente' && !canIssueApprovalLink(actor.role)) {
-        throw new ContentAccessError(
-          'FORBIDDEN',
-          'Solo propietarios y administradores pueden retirar piezas de aprobación del cliente.',
-        );
-      }
+      // ADR 0018 §1: en `aprobacion_cliente` la fecha y el responsable siguen editables por cualquier rol que edite;
+      // título/copy/canal/marca/visibilidad/archivado los congela el trigger de D1 para todos.
       if (parsed.data.visibility !== undefined && parsed.data.visibility !== current.visibility && current.createdBy !== actor.userId) {
         throw new ContentAccessError('FORBIDDEN');
       }
@@ -590,13 +585,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
-      // ADR 0018 §1: retirar de `aprobacion_cliente` a `revision` está reservado a `owner`/`admin`.
-      if (current.status === 'aprobacion_cliente' && !canIssueApprovalLink(actor.role)) {
-        throw new ContentAccessError(
-          'FORBIDDEN',
-          'Solo propietarios y administradores pueden retirar piezas de aprobación del cliente.',
-        );
-      }
+      // ADR 0018 §1: reprogramar una pieza en `aprobacion_cliente` no la retira; lo puede hacer cualquier editor.
       const updated = await guarded(() =>
         repo.reschedulePiece({
           workspaceId: ctx.workspaceId,

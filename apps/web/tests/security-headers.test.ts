@@ -114,9 +114,35 @@ describe("CSP con nonce y cabeceras estrictas para Cloudflare Workers + Turnstil
       expect(res.headers.get("set-cookie"), url).toBeNull();
       expect(res.headers.get("x-frame-options"), url).toBe("DENY");
       expect(res.headers.get("x-content-type-options"), url).toBe("nosniff");
-      expect(res.headers.get("content-security-policy"), url).toMatch(/'nonce-/);
+      const csp = res.headers.get("content-security-policy") ?? "";
+      if (url.includes("/api/aprobacion/media/")) {
+        // NB1 de #406: vinext fusiona estas cabeceras sobre el route handler; los medios conservan `sandbox`.
+        expect(csp, url).toMatch(/^sandbox;/);
+        expect(csp, url).not.toMatch(/'nonce-/);
+      } else {
+        expect(csp, url).toMatch(/'nonce-/);
+      }
     }
     // Ninguna ruta del portal público consulta sesión ni refresca cookies.
     expect(getSession).not.toHaveBeenCalled();
+  });
+
+  it("los medios subidos (aprobación, /api/media y adjuntos de chat) reciben CSP `sandbox` y nunca la CSP con nonce", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setBetterAuthForTests({ api: { getSession: vi.fn().mockResolvedValue(null) } } as any);
+    for (const url of [
+      "https://hubly.mx/api/media/avatars/11111111-1111-4111-8111-111111111111",
+      "https://hubly.mx/api/media/wallpaper",
+      "https://hubly.mx/api/chat/attachments/11111111-1111-4111-8111-111111111111",
+    ]) {
+      const res = await middleware(new NextRequest(url));
+      const csp = res.headers.get("content-security-policy") ?? "";
+      expect(csp, url).toMatch(/^sandbox;/);
+      expect(csp, url).toContain("default-src 'none'");
+      expect(res.headers.get("x-content-type-options"), url).toBe("nosniff");
+    }
+    // Una página normal sigue con la CSP con nonce.
+    const page = await middleware(new NextRequest("https://hubly.mx/privacidad"));
+    expect(page.headers.get("content-security-policy")).toMatch(/'nonce-/);
   });
 });
