@@ -1,6 +1,7 @@
 import { applyD1Migrations, type D1Migration } from "cloudflare:test";
 import { env } from "cloudflare:workers";
 import { beforeAll, describe, expect, it } from "vitest";
+import { DEFAULT_USER_PREFERENCES } from "@hubly/application";
 import { ConcurrencyError } from "@hubly/domain";
 import {
   D1NoteRepository, D1TodoRepository, D1UserPreferencesRepository, D1UserPresenceRepository,
@@ -240,6 +241,22 @@ describe("Frontera cerrada TenantDb y repositorios core sobre D1 local (ADR 0015
     const preserved = await prefsOwner.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 80, layoutMode: "free", visiblePanels: ["today"], theme: "light", onboardingCompletedAt: null });
     expect(preserved.onboardingCompletedAt).toBe(firstOnboarding);
     expect((await prefsOwner.get(U_OWNER))?.onboardingCompletedAt).toBe(firstOnboarding);
+    // Cuenta nueva sin fila previa en user_preferences: markOnboardingCompleted usa DEFAULT_USER_PREFERENCES (layoutMode: side_by_side, #427).
+    expect(await prefsAdmin.get(U_ADMIN)).toBeNull();
+    const freshAdminPrefs = await prefsAdmin.markOnboardingCompleted(U_ADMIN, firstOnboarding);
+    expect(freshAdminPrefs).toEqual({
+      ...DEFAULT_USER_PREFERENCES,
+      visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels],
+      onboardingCompletedAt: firstOnboarding,
+    });
+    expect(freshAdminPrefs.layoutMode).toBe("side_by_side");
+    expect(await prefsAdmin.get(U_ADMIN)).toEqual(freshAdminPrefs);
+    // Cuenta que ya eligió explícitamente Lienzo libre ("free") antes de cerrar bienvenida conserva su layoutMode.
+    const prefsEditor = new D1UserPreferencesRepository(tenantOf(U_EDITOR));
+    await prefsEditor.upsert(U_EDITOR, { ...DEFAULT_USER_PREFERENCES, visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels], layoutMode: "free" });
+    const editorMarked = await prefsEditor.markOnboardingCompleted(U_EDITOR, firstOnboarding);
+    expect(editorMarked.layoutMode).toBe("free");
+    expect(editorMarked.onboardingCompletedAt).toBe(firstOnboarding);
     // Aislamiento estricto: ni admin de la misma agencia puede leer, escribir ni marcar onboarding ajeno.
     await expect(prefsAdmin.get(U_OWNER)).rejects.toThrow(TenantAccessError);
     await expect(prefsAdmin.upsert(U_OWNER, { wallpaper: "tinta", panelOpacity: 70, layoutMode: "free", visiblePanels: ["today"], theme: "light" })).rejects.toThrow(TenantAccessError);
