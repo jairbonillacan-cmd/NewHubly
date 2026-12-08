@@ -180,9 +180,8 @@ function formatApprovalExpiryForEmail(expiresAtIso: string): string {
 
 function assertApprovalActionUrl(rawUrl: string): string {
   const safeUrl = assertSafeEmailActionUrl(rawUrl);
-  const schemeEnd = safeUrl.indexOf("://");
-  const pathStart = safeUrl.indexOf("/", schemeEnd + 3);
-  const pathAndFragment = pathStart === -1 ? "" : safeUrl.slice(pathStart);
+  const match = ACTION_URL_RE.exec(safeUrl);
+  const pathAndFragment = match?.[3] ?? "";
   if (!APPROVAL_ACTION_PATH_RE.test(pathAndFragment)) {
     throw new Error("El enlace de aprobación del correo debe apuntar a /aprobar con un token válido");
   }

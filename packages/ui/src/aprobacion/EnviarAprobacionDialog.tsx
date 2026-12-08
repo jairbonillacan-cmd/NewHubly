@@ -27,7 +27,7 @@ export interface EnviarAprobacionValores {
 
 /** Estado del envío opcional por correo tras emitir el enlace. */
 export interface EnlaceAprobacionCorreoEstado {
-  estado: "enviado" | "fallo";
+  estado: "enviado" | "limitado" | "fallo";
   correo: string;
 }
 
@@ -150,6 +150,11 @@ export function EnviarAprobacionDialog({
                   También enviamos el enlace por correo a <span className="font-medium break-all">{enlace.correoEnvio.correo}</span>.
                 </div>
               )}
+              {enlace.correoEnvio?.estado === "limitado" && (
+                <div role="alert" className="rounded-xl bg-(--status-warning-bg) px-3 py-2.5 text-sm text-(--status-warning-text)">
+                  El enlace se creó, pero alcanzaste el límite temporal de envíos por correo. Cópialo y compártelo a mano.
+                </div>
+              )}
               {enlace.correoEnvio?.estado === "fallo" && (
                 <div role="alert" className="rounded-xl bg-(--status-danger-bg) px-3 py-2.5 text-sm text-(--status-danger-text)">
                   El enlace se creó, pero no pudimos enviar el correo a <span className="font-medium break-all">{enlace.correoEnvio.correo}</span>. Cópialo y compártelo a mano.
@@ -224,7 +229,9 @@ export function EnviarAprobacionDialog({
                 <TextField value={correoCliente} onChange={setCorreoCliente} type="email" maxLength={254} isDisabled={enviando}>
                   <Label>Correo del cliente (opcional)</Label>
                   <Input inputMode="email" autoComplete="email" placeholder="cliente@ejemplo.com" className="min-h-11" />
-                  <p className="m-0 text-xs text-(--text-muted)">Si lo escribes, también enviamos el enlace por correo.</p>
+                  <p className="m-0 text-xs text-(--text-muted)">
+                    Si lo escribes, también enviamos el enlace por correo. Revisa bien la dirección: quien lo reciba podrá ver y responder estas piezas.
+                  </p>
                 </TextField>
 
                 <Select selectedKey={String(dias)} onSelectionChange={(k) => { if (k !== null) setDias(Number(k)); }} className="w-full min-w-0">

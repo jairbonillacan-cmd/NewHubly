@@ -33,6 +33,7 @@ import {
   setApprovalPublicClockForTests,
   setApprovalRateLimiterForTests,
 } from "../src/server/composition/approval-public";
+import { setApprovalEmailRateLimiterForTests } from "../src/server/composition/approval-team";
 import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
 
 const HOST = "https://hubly.mx";
@@ -173,6 +174,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     setStoragePortForTests(storage);
     setCloudflareEnvForTests(null);
     setApprovalRateLimiterForTests(null);
+    setApprovalEmailRateLimiterForTests(null);
     setApprovalPublicClockForTests(null);
     setTurnstileVerifierForTests(null);
     setEmailPortForTests(null);
@@ -201,6 +203,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
 
   afterEach(() => {
     setApprovalRateLimiterForTests(null);
+    setApprovalEmailRateLimiterForTests(null);
     setApprovalPublicClockForTests(null);
     setTurnstileVerifierForTests(null);
     setEmailPortForTests(null);
@@ -726,5 +729,89 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     expect(logged).not.toContain("fallo@ejemplo.com");
     expect(logged).not.toContain(secretMarker);
     expect(logged).not.toContain(issuedWhenFailed.data.approvalPath);
+  });
+
+  it("anti-abuso en envíos de correo (ADR 0020): bloquea bucle emitir→revocar→reemitir en D1, limita por hash de destinatario y falla cerrado en producción", async () => {
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setEmailPortForTests(emailAdapter);
+    const p1 = await seedPiece({ title: "Pieza bucle", body: "Copy anti-bucle" });
+
+    // 1. Workers Rate Limiter: comprueba claves ws/user/mail:<sha256> (jamás el correo en claro) y corta sin perder el enlace.
+    const seenKeys: string[] = [];
+    setApprovalEmailRateLimiterForTests({
+      limit: async ({ key }) => {
+        seenKeys.push(key);
+        return { success: !key.startsWith("mail:to:") };
+      },
+    });
+    const limitedByWorker = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [p1.pieceId],
+      ttlDays: 7,
+      recipientEmail: "victima@ejemplo.com",
+    });
+    expect(limitedByWorker.ok).toBe(true);
+    if (!limitedByWorker.ok) return;
+    expect(limitedByWorker.data.approvalUrl).toContain("/aprobar#");
+    expect(limitedByWorker.data.emailDelivery).toEqual({
+      status: "rate_limited",
+      recipientEmail: "victima@ejemplo.com",
+    });
+    expect(emailAdapter.sent).toHaveLength(0);
+    expect(seenKeys).toHaveLength(3);
+    expect(seenKeys[0]).toBe(`mail:ws:${WS_A}`);
+    expect(seenKeys[1]).toBe(`mail:user:${OWNER_ID}`);
+    expect(seenKeys[2]).toMatch(/^mail:to:[0-9a-f]{64}$/);
+    expect(JSON.stringify(seenKeys)).not.toContain("victima@ejemplo.com");
+    await revokeApprovalLinkAction(WS_A, { linkId: limitedByWorker.data.link.id });
+
+    // 2. Fail-closed en producción cuando falta el binding del limitador (sin perder el enlace único).
+    setApprovalEmailRateLimiterForTests(null);
+    setCloudflareEnvForTests({ NODE_ENV: "production", SITE_URL: HOST, DB: d1.binding });
+    const prodNoLimiter = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [p1.pieceId],
+      ttlDays: 7,
+      recipientEmail: "cliente@ejemplo.com",
+    });
+    setCloudflareEnvForTests(null);
+    expect(prodNoLimiter.ok).toBe(true);
+    if (!prodNoLimiter.ok) return;
+    expect(prodNoLimiter.data.approvalUrl).toContain("/aprobar#");
+    expect(prodNoLimiter.data.emailDelivery).toEqual({
+      status: "rate_limited",
+      recipientEmail: "cliente@ejemplo.com",
+    });
+    expect(emailAdapter.sent).toHaveLength(0);
+    await revokeApprovalLinkAction(WS_A, { linkId: prodNoLimiter.data.link.id });
+
+    // 3. Regresión B1: el ciclo emitir -> revocar -> reemitir choca con la cuota móvil en D1 (10/hora en total en el espacio).
+    // Ya existen 2 enlaces revocados creados hace instantes en este espacio; 8 más completan los 10 permitidos en 1 hora.
+    setApprovalEmailRateLimiterForTests({ limit: async () => ({ success: true }) });
+    for (let i = 0; i < 8; i += 1) {
+      const okRes = await issueApprovalLinkAction(WS_A, {
+        pieceIds: [p1.pieceId],
+        ttlDays: 7,
+        recipientEmail: `cliente${i}@ejemplo.com`,
+      });
+      expect(okRes.ok).toBe(true);
+      if (!okRes.ok) return;
+      expect(okRes.data.emailDelivery.status).toBe("sent");
+      await revokeApprovalLinkAction(WS_A, { linkId: okRes.data.link.id });
+    }
+    expect(emailAdapter.sent).toHaveLength(8);
+
+    // Intento #11 en la última hora (aunque todos los anteriores se revocaron): bloqueado por cuota móvil en D1.
+    const blockedByD1Quota = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [p1.pieceId],
+      ttlDays: 7,
+      recipientEmail: "spam@ejemplo.com",
+    });
+    expect(blockedByD1Quota.ok).toBe(true);
+    if (!blockedByD1Quota.ok) return;
+    expect(blockedByD1Quota.data.approvalUrl).toContain("/aprobar#");
+    expect(blockedByD1Quota.data.emailDelivery).toEqual({
+      status: "rate_limited",
+      recipientEmail: "spam@ejemplo.com",
+    });
+    expect(emailAdapter.sent).toHaveLength(8);
   });
 });

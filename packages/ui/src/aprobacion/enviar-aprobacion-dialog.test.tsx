@@ -132,5 +132,25 @@ describe("EnviarAprobacionDialog · correo opcional del cliente (ADR 0018 v1.1)"
     expect(alert?.textContent).toContain("no pudimos enviar el correo a cliente@ejemplo.com");
     expect(document.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(url);
     expect((await axe.run(document.body, AXE_OPTIONS)).violations).toEqual([]);
+
+    await act(async () => {
+      activeRoot!.render(
+        createElement(
+          EnviarAprobacionDialog,
+          makeProps({
+            enlace: {
+              url,
+              caducaEl: "2026-12-20T18:00:00.000Z",
+              totalPiezas: 1,
+              correoEnvio: { estado: "limitado", correo: "cliente@ejemplo.com" },
+            },
+          }),
+        ),
+      );
+    });
+    const limitAlert = document.querySelector('[role="alert"]');
+    expect(limitAlert?.textContent).toContain("límite temporal de envíos por correo");
+    expect(document.querySelector<HTMLInputElement>('input[readonly]')?.value).toBe(url);
+    expect((await axe.run(document.body, AXE_OPTIONS)).violations).toEqual([]);
   });
 });

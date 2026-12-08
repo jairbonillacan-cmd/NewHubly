@@ -614,9 +614,11 @@ export function ContenidoScreen({
     const { emailDelivery } = result.data;
     const correoEnvio = emailDelivery.status === "sent"
       ? { estado: "enviado" as const, correo: emailDelivery.recipientEmail }
-      : emailDelivery.status === "failed"
-        ? { estado: "fallo" as const, correo: emailDelivery.recipientEmail }
-        : null;
+      : emailDelivery.status === "rate_limited"
+        ? { estado: "limitado" as const, correo: emailDelivery.recipientEmail }
+        : emailDelivery.status === "failed"
+          ? { estado: "fallo" as const, correo: emailDelivery.recipientEmail }
+          : null;
     setEnvio({
       abierto: true,
       enviando: false,

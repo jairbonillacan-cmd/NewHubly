@@ -412,6 +412,19 @@ export class D1ApprovalLinkRepository implements ApprovalLinkRepository {
     });
   }
 
+  async countLinksCreatedSince(workspaceId: string, sinceIso: string): Promise<number> {
+    return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
+      if (!isStrictUtcIso(sinceIso)) {
+        throw new ApprovalRequestError("VALIDATION", "Ventana temporal inválida para consultar cuota de envíos.");
+      }
+      const row = await binding
+        .prepare("SELECT COUNT(*) AS total FROM approval_links WHERE workspace_id = ? AND created_at >= ?")
+        .bind(scope.workspaceId, sinceIso)
+        .first<{ total: number }>();
+      return Number(row?.total ?? 0);
+    });
+  }
+
   async listLinks(workspaceId: string, options?: ListApprovalLinksOptions): Promise<ApprovalLinkSummary[]> {
     return getTenantExecutor(this.tenant).forWorkspace(workspaceId, async (_db, scope, binding) => {
       const limit = clampLimit(options?.limit, DEFAULT_LINKS_LIMIT, MAX_LINKS_LIMIT);
