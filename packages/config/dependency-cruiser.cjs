@@ -59,12 +59,11 @@ module.exports = {
       comment: "El portal público de aprobación y sus APIs jamás importan auth, better-auth ni módulos con sesión (ADR 0018 §4).",
       from: { path: "^apps/web/src/(app/(\\(aprobacion\\)|api/aprobacion)/|server/composition/approval-public\\.ts$)" },
       to: {
-        // `reachable`: también bloquea importaciones transitivas (NB5 de #406), no solo las directas.
+        // `reachable`: bloquea también importaciones transitivas hacia los módulos de sesión del repo (NB5 de #406).
+        // `node_modules` está excluido del grafo, así que el paquete npm `better-auth` no se ve aquí: su importación
+        // directa la vigila `findPublicApprovalSessionIsolationViolations` en boundaries-report.mjs.
         reachable: true,
-        path: [
-          "^apps/web/src/server/composition/(auth|better-auth|index|approval-team|content|brand-media|chat|chat-attachments|invitations|profile|wallpaper-storage)\\.ts$",
-          "(^|node_modules/)better-auth(/|$)",
-        ],
+        path: "^apps/web/src/server/composition/(auth|better-auth|index|approval-team|content|brand-media|chat|chat-attachments|invitations|profile|wallpaper-storage)\\.ts$",
       },
     },
     {
