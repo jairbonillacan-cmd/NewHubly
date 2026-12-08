@@ -4,7 +4,6 @@ import {
   AprobacionPortal,
   AprobacionPortalEsqueleto,
   EspacioEstado,
-  Wallpaper,
   type AprobacionDecisionTipo,
   type AprobacionPortalPieza,
 } from "@hubly/ui";
@@ -159,8 +158,7 @@ export function AprobacionScreen({ turnstileSiteKey }: AprobacionScreenProps) {
   };
 
   return (
-    <main className="relative isolate min-h-dvh text-(--text-primary)">
-      <Wallpaper fondo="contornos" />
+    <main className="relative isolate min-h-dvh bg-(--surface-canvas) text-(--text-primary)">
       {carga.kind === "cargando" && <AprobacionPortalEsqueleto />}
       {carga.kind === "no_disponible" && (
         <EspacioEstado title="Enlace no disponible" message={APROBACION_NO_DISPONIBLE} />

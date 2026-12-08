@@ -158,8 +158,12 @@ const LIENZO_INICIAL = {
 } as const;
 
 /** true desde el ancho de escritorio; en el servidor y en pruebas, false (se ve la versión apilada). */
-/** Qué selector de fondo abrir. El del dock (escritorio y móvil) solo está montado en el Hub; el de la barra de arriba, siempre. */
-export function selectorDeFondo(origen: "dock" | "arriba", { escritorio, hayDock }: { escritorio: boolean; hayDock: boolean }): "desktop" | "arriba" | "mobile" {
+/** Qué selector de fondo abrir. En el HUD minimalista se abre el del riel (escritorio) o el móvil; en Lienzo libre, el del dock o la barra superior. */
+export function selectorDeFondo(
+  origen: "dock" | "arriba",
+  { escritorio, hayDock, minimalista = false }: { escritorio: boolean; hayDock: boolean; minimalista?: boolean },
+): "desktop" | "arriba" | "carril" | "mobile" {
+  if (minimalista) return escritorio ? "carril" : "mobile";
   if (!hayDock) return "arriba";
   if (origen === "arriba") return escritorio ? "arriba" : "mobile";
   return escritorio ? "desktop" : "mobile";
@@ -437,10 +441,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
     focusCapture();
   };
 
-  // Desde el lienzo se abre sobre la barra de abajo; desde la barra superior, debajo de ella, en cualquier sección.
-  // El selector del dock solo existe en el Hub; en Chat y en las demás herramientas se abre el de la barra de arriba (issue 241).
-  const openBackground = () => setPickerOpen(selectorDeFondo("dock", { escritorio: isDesktop(), hayDock: Boolean(dock) }));
-  const openBackgroundArriba = () => setPickerOpen(selectorDeFondo("arriba", { escritorio: isDesktop(), hayDock: Boolean(dock) }));
+  // Desde el HUD minimalista se abre en el riel (escritorio) o en el botón móvil; en Lienzo libre, en el dock o la barra superior (issue 241).
+  const openBackground = () => setPickerOpen(selectorDeFondo("dock", { escritorio: isDesktop(), hayDock: Boolean(dock), minimalista: prefs.distribucion !== "libre" }));
+  const openBackgroundArriba = () => setPickerOpen(selectorDeFondo("arriba", { escritorio: isDesktop(), hayDock: Boolean(dock), minimalista: prefs.distribucion !== "libre" }));
 
   // Elegir una foto abre el recorte (issue 150); se sube lo que la persona encuadra.
   const pickAvatar = (file: File) => {
@@ -568,7 +571,15 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const panelVariante = modoLienzo ? (esFondoDeImagen(fondoVisible) || enLienzo ? "glass" : "matte") : "planealo";
 
   const captureSlot = !modoLienzo && dock && (captureOpen || Boolean(linkedNoteId) || Boolean(captureError)) ? (
-    <div className="hubly-flow-in rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) p-2 shadow-(--shadow-soft)">
+    <div
+      onKeyDown={(event) => {
+        if (event.key === "Escape") {
+          setCaptureOpen(false);
+          setLinkedNoteId(null);
+        }
+      }}
+      className="hubly-flow-in rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) p-2 shadow-(--shadow-soft)"
+    >
       <CaptureField ref={inlineCapture} {...dock.entry} />
     </div>
   ) : null;
@@ -596,8 +607,8 @@ export function EspacioHoy(props: EspacioHoyProps) {
           aria-label="Tus espacios"
           className="hubly-sin-anillo"
           onAction={(key) => {
-            if (key === "__crear__") setTeamMode("crear");
-            else if (key === "__equipo__") setTeamMode("equipo");
+            if (key === "__crear__") setTimeout(() => setTeamMode("crear"), 0);
+            else if (key === "__equipo__") setTimeout(() => setTeamMode("equipo"), 0);
             else if (typeof key === "string") (props.onSelectWorkspace ?? noop)(key);
           }}
         >
@@ -654,12 +665,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
       layout={layout}
       shortcuts={topBarShortcuts}
       onSelectWorkspace={props.onSelectWorkspace ?? noop}
-      onCreateAgency={() => setTeamMode("crear")}
-      onOpenTeam={() => setTeamMode("equipo")}
-      onOpenPalette={() => setPaletteOpenWithNotify(true)}
-      onOpenApariencia={() => setPickerOpen(lado === "desktop" ? "carril" : "mobile")}
+      onCreateAgency={() => setTimeout(() => setTeamMode("crear"), 0)}
+      onOpenTeam={() => setTimeout(() => setTeamMode("equipo"), 0)}
+      onOpenPalette={() => setTimeout(() => setPaletteOpenWithNotify(true), 0)}
+      onOpenApariencia={() => setTimeout(() => setPickerOpen(lado === "desktop" ? "carril" : "mobile"), 0)}
       onToggleLienzo={() => setPrefs({ distribucion: layout === "libre" ? "lado" : "libre" })}
-      onEditProfile={props.profile ? () => setProfileOpen(true) : undefined}
+      onEditProfile={props.profile ? () => setTimeout(() => setProfileOpen(true), 0) : undefined}
       onExport={onExport}
       onSignOut={onSignOut}
       trigger={lado === "desktop" ? (
@@ -852,10 +863,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
       >
       <div key={activeWorkspace.id} className={`hubly-espacio-escena flex min-h-0 grow flex-col gap-3 ${switched ? "hubly-espacio-entra" : ""}`} {...hide}>
       {actionError && (
-        <div role="alert" className="hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs text-(--status-danger-text)">
+        <div role="alert" className="hubly-aviso hubly-pop fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)">
           <span className="size-1.5 shrink-0 rounded-full bg-(--status-danger-text)" aria-hidden="true" />
           <span className="min-w-0 py-1 break-words">{actionError.message}</span>
-          <Button size="sm" variant="danger-soft" className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs" onPress={actionError.onRetry}>Reintentar</Button>
+          <Button size="sm" variant="danger-soft" className="hubly-zona-tactil relative h-7 shrink-0 rounded-(--radius-pill) px-2.5 text-xs" onPress={actionError.onRetry}>Reintentar</Button>
         </div>
       )}
       {chat && !chat.active && herramienta === "hoy" && (() => {
@@ -1111,17 +1122,16 @@ export interface EspacioEstadoProps {
   children?: ReactNode;
 }
 
-/** Estados de carga, sin sesión y error del espacio, sobre el mismo fondo y con Hubi (#75). */
+/** Estados de carga, sin sesión y error del espacio sobre lienzo limpio y tarjeta squircle (#75). */
 export function EspacioEstado({ title, message, busy, pose = "sentado", action }: EspacioEstadoProps) {
   return (
-    <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center p-4 text-(--text-primary)">
-      <Wallpaper fondo="contornos" />
-      <div className="hubly-glass hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+    <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center bg-(--surface-canvas) p-4 text-(--text-primary)">
+      <div className="hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) px-6 py-8 text-center shadow-(--shadow-floating)">
         <Hubi acabado="volumen" pose={pose} tamano={96} decorativo {...(busy ? { className: "hubly-float" } : {})} />
-        {title && <h1 className="m-0 text-xl font-bold">{title}</h1>}
+        {title && <h1 className="m-0 text-xl font-medium tracking-(--tracking-tight)">{title}</h1>}
         <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">{message}</p>
         {action && (
-          <Button variant="primary" onPress={action.onPress}>
+          <Button variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5" onPress={action.onPress}>
             {action.label}
           </Button>
         )}

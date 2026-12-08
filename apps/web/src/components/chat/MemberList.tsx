@@ -39,8 +39,8 @@ export function ChatAvatar({ person, fallbackName }: { person?: ChatParticipant 
 export function MissingNameBanner({ userId, people }: { userId: string; people: Map<string, ChatParticipant> }) {
   const viewer = people.get(userId);
   if (!viewer || hasConfiguredName(viewer)) return null;
-  return <div role="status" className="hubly-glass flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-(--border-default) px-3 py-2 text-xs text-(--text-secondary)">
-    <span>Aún no tienes un nombre configurado. Abre «Editar perfil» en el menú de tu cuenta para que tu equipo te identifique en el chat.</span>
+  return <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-subtle) px-3.5 py-2.5 text-xs text-(--text-secondary)">
+    <span>Aún no tienes un nombre configurado. Abre «Editar perfil» en Opciones para que tu equipo te identifique en el chat.</span>
   </div>;
 }
 

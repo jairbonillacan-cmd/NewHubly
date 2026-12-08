@@ -20,6 +20,15 @@ describe("Marco del espacio (issue 241)", () => {
     expect(selectorDeFondo("arriba", { escritorio: false, hayDock: true })).toBe("mobile");
   });
 
+  it("en el HUD minimalista «Cambiar fondo» apunta siempre al riel en escritorio y al botón móvil en teléfono", () => {
+    for (const hayDock of [true, false]) {
+      expect(selectorDeFondo("dock", { escritorio: true, hayDock, minimalista: true })).toBe("carril");
+      expect(selectorDeFondo("arriba", { escritorio: true, hayDock, minimalista: true })).toBe("carril");
+      expect(selectorDeFondo("dock", { escritorio: false, hayDock, minimalista: true })).toBe("mobile");
+      expect(selectorDeFondo("arriba", { escritorio: false, hayDock, minimalista: true })).toBe("mobile");
+    }
+  });
+
   it("el selector de la barra de arriba está montado fuera del bloque del Hub", () => {
     const hub = leer("./EspacioHoy.tsx");
     const arriba = hub.indexOf('isOpen={pickerOpen === "arriba"}');

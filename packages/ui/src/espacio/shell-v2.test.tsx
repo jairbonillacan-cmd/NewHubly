@@ -3,7 +3,7 @@ import axe from "axe-core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { Carril, DEFAULT_PREFERENCIAS, EspacioHoy, HerramientaIcono, Icon, type EspacioHoyProps, type HerramientaId } from "../index";
+import { Carril, DEFAULT_PREFERENCIAS, EspacioEstado, EspacioHoy, HerramientaIcono, Icon, type EspacioHoyProps, type HerramientaId } from "../index";
 
 const noop = () => {};
 const base: EspacioHoyProps = {
@@ -121,6 +121,20 @@ describe("Shell minimalista estilo Planealo y /hub estructurado por defecto", ()
       todos: [{ id: "t1", title: "Revisar entrega", detail: "", dueDate: "2026-12-08", priority: "medium", isDone: false, noteId: null }],
     }));
     expect(shellViolations).toEqual([]);
+
+    const estadoHtml = renderToStaticMarkup(createElement(EspacioEstado, {
+      title: "Sesión caducada",
+      message: "Inicia sesión para continuar.",
+      action: { label: "Volver a entrar", onPress: noop },
+    }));
+    expect(estadoHtml).toContain("bg-(--surface-canvas)");
+    expect(estadoHtml).not.toContain("hubly-glass");
+    const estadoViolations = await axeViolations(createElement(EspacioEstado, {
+      title: "Sesión caducada",
+      message: "Inicia sesión para continuar.",
+      action: { label: "Volver a entrar", onPress: noop },
+    }));
+    expect(estadoViolations).toEqual([]);
   });
 
   it("los iconos del HUD usan currentColor sin gradientes globales con id fijo (evita pérdida en contenedores ocultos e invertidos)", () => {
