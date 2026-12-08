@@ -18,6 +18,7 @@ import {
   findPublicApprovalSessionIsolationViolations,
   findRawErrorLogViolations,
   findSqlReplaceViolations,
+  stripTrailingDynamicSegments,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -249,6 +250,15 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
         { repoRoot: "" },
       ),
     ).toEqual([]);
+
+    expect(stripTrailingDynamicSegments("/api/aprobacion/media/[linkId]/[assetId]")).toBe("/api/aprobacion/media");
+    expect(stripTrailingDynamicSegments("/api/auth/[...all]")).toBe("/api/auth");
+    expect(stripTrailingDynamicSegments("/[slug]")).toBe("");
+    expect(stripTrailingDynamicSegments("/hub")).toBe("/hub");
+    expect(stripTrailingDynamicSegments("/a/[id]/b")).toBe("/a/[id]/b");
+    const dotsStarted = Date.now();
+    stripTrailingDynamicSegments(`/x/[${"...".repeat(50_000)}]/[${"a]/[".repeat(20_000)}`);
+    expect(Date.now() - dotsStarted).toBeLessThan(500);
 
     // CodeQL (retroceso exponencial): un segmento dinámico malicioso con muchos `]/[` debe resolverse rápido.
     const hostileRoute = `apps/web/src/app/x/[${"a]/[".repeat(5_000)}b/page.tsx`;

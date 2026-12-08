@@ -126,6 +126,22 @@ export function routePathFromAppFile(relPath) {
   return segments.length === 0 ? "/" : `/${segments.join("/")}`;
 }
 
+/**
+ * Quita los segmentos dinámicos finales (`/[id]`, `/[...all]`) de una ruta. Sin regex: CodeQL marcó dos versiones
+ * con retroceso exponencial (#406), así que se recorre por segmentos en tiempo lineal.
+ */
+export function stripTrailingDynamicSegments(route) {
+  const segments = route.split("/");
+  while (segments.length > 1) {
+    const last = segments[segments.length - 1] ?? "";
+    const inner = last.slice(1, -1);
+    const isDynamic = last.length > 2 && last.startsWith("[") && last.endsWith("]") && !inner.includes("[") && !inner.includes("]");
+    if (!isDynamic) break;
+    segments.pop();
+  }
+  return segments.join("/");
+}
+
 // Regla 1 (#69, ADR 0016): Sin rutas huérfanas ni rutas retiradas en apps/web/src/app.
 export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], options = {}) {
   const retiredRoutes = options.retiredRoutes ?? RETIRED_APP_ROUTES;
@@ -141,7 +157,7 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
       );
     }
     if (route !== "/") {
-      const referencePath = route.replace(/(?:\/\[(?:\.\.\.)?[^\]/[]+\])+$/, "");
+      const referencePath = stripTrailingDynamicSegments(route);
       let isReferenced = false;
       if (referencePath.length > 0) {
         const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
