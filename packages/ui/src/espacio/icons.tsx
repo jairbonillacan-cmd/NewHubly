@@ -14,7 +14,7 @@ const TUERCA = (() => {
 })();
 
 const PATHS = {
-  chat: "M7 9h10m-10 4h6",
+  chat: "M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z",
   sol: "M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4",
   nota: "M7 3h7l5 5v13H7zM14 3v5h5M10 13h6M10 17h6",
   pin: "M9 4h6l-1 6 3 3H7l3-3zM12 13v7",
@@ -56,18 +56,12 @@ const PATHS = {
   camara: "M4 8h3l1.5-2h7L18 8h2v12H4zM12 17a3.5 3.5 0 1 0 0-7a3.5 3.5 0 1 0 0 7",
   expandir: "M4 5h16v14H4zM9 5v14M13 10l2 2-2 2",
   contraer: "M4 5h16v14H4zM9 5v14M15 10l-2 2 2 2",
+  grip: "M6 6h.01M12 6h.01M18 6h.01M6 12h.01M12 12h.01M18 12h.01M6 18h.01M12 18h.01M18 18h.01",
 } as const;
 
 export type IconName = keyof typeof PATHS;
 
-const HUBLY: Partial<Record<IconName, IconoHublyNombre>> = {
-  sol: "claro", luna: "oscuro", mas: "agregar", menos: "alejar", buscar: "buscar", imagen: "fondos", libre: "lienzo-libre",
-  lado: "lado-a-lado", enfoque: "enfoque", descargar: "descargar", salir: "cerrar-sesion", teclado: "teclado", hoy: "hoy",
-  campana: "avisos", ayuda: "ayuda", ajustes: "ajustes", lapiz: "editar-perfil", tuerca: "opciones-lienzo", mapa: "mapa",
-  encuadrar: "ver-paneles", deshacer: "restablecer", paneles: "cuadricula", chevron: "submenu",
-};
-
-/** Icono de la identidad (issue 148), a color; `activo` lo pasa a los colores sobre el acento. */
+/** Icono de la identidad heredada (issue 148); se conserva exportado por compatibilidad. */
 export function IconoHubly({ name, className, activo = false }: { name: IconoHublyNombre; className?: string | undefined; activo?: boolean }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={`${activo ? "hubly-icono-activo " : ""}${className ?? "size-4"}`}>
@@ -76,19 +70,39 @@ export function IconoHubly({ name, className, activo = false }: { name: IconoHub
   );
 }
 
+/**
+ * Icono monocromático de trazo limpio (`currentColor`) para botones, riel y menús:
+ * garantiza contraste en superficies primarias/invertidas y evita colisiones de gradientes SVG ocultos.
+ */
 export function Icon({ name, className, strokeWidth = 1.75, active = false }: {
   name: IconName; className?: string; strokeWidth?: number; active?: boolean;
 }) {
-  if (name === "chat") return <svg viewBox="0 0 24 24" fill="none" strokeLinecap="round" aria-hidden="true"
-    className={`${active ? "hubly-icono-activo " : ""}${className ?? "size-4"}`}>
-    <path d="M7 4.25h10A3.75 3.75 0 0 1 20.75 8v6A3.75 3.75 0 0 1 17 17.75h-6.3l-4.1 2.5v-2.56A3.75 3.75 0 0 1 3.25 14V8A3.75 3.75 0 0 1 7 4.25Z" fill="var(--hi-tono-2)" stroke="var(--hi-borde)" strokeWidth=".75" />
-    <path d="M16.25 4.6h.75A3.4 3.4 0 0 1 20.4 8v3.05h-6.35Z" fill="var(--hi-acento)" />
-    <path d={PATHS.chat} stroke="var(--hi-relieve)" strokeWidth="1.35" />
-  </svg>;
-  const hubly = HUBLY[name];
-  if (hubly) return <IconoHubly name={hubly} className={className} />;
+  if (name === "grip") {
+    return (
+      <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" className={className ?? "size-5"}>
+        <circle cx="6.5" cy="6.5" r="1.5" />
+        <circle cx="12" cy="6.5" r="1.5" />
+        <circle cx="17.5" cy="6.5" r="1.5" />
+        <circle cx="6.5" cy="12" r="1.5" />
+        <circle cx="12" cy="12" r="1.5" />
+        <circle cx="17.5" cy="12" r="1.5" />
+        <circle cx="6.5" cy="17.5" r="1.5" />
+        <circle cx="12" cy="17.5" r="1.5" />
+        <circle cx="17.5" cy="17.5" r="1.5" />
+      </svg>
+    );
+  }
   return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={strokeWidth} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={className ?? "size-4"}>
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={active ? Math.max(strokeWidth, 2.1) : strokeWidth}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className ?? "size-4"}
+    >
       <path d={PATHS[name]} />
     </svg>
   );

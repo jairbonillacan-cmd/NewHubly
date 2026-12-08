@@ -63,16 +63,12 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     expect(errorHtml).toContain("/marca/hubi-volumen-reparar-claro-256.webp");
     expect(errorHtml).toContain("/marca/hubi-volumen-reparar-oscuro-256.webp");
     const emptyHtml = renderToStaticMarkup(<WorkspaceScreen initialStatus="ready" todayDate="2026-11-04" />);
-    // Espacio con paneles de cristal (#75): exportar y cerrar sesión viven en el menú de cuenta, que se abre al pulsarlo.
+    // HUD minimalista estilo Planealo: búsqueda, captura rápida y opciones viven en el riel flotante y la cabecera de Hoy.
     expect(emptyHtml).toContain("No tienes pendientes para hoy.");
-    expect(emptyHtml).toContain('aria-label="Menú de tu cuenta"');
+    expect(emptyHtml).toContain('aria-label="Opciones"');
     expect(emptyHtml).toContain("Buscar o ejecutar");
-    expect(emptyHtml).toContain("Capturar pendiente");
+    expect(emptyHtml).toContain('aria-label="Nuevo pendiente (C)"');
     expect(emptyHtml).toContain("Nueva nota");
-    expect(emptyHtml).toContain("0 vencidos");
-    expect(emptyHtml).toContain("0 para hoy");
-    // El guardado y el modo de paneles salieron del dock a la barra del lienzo (issue 147).
-    expect(emptyHtml).toContain('aria-label="Lienzo y vista"');
 
     const signOutSpy = vi.fn().mockResolvedValue({ headers: new Headers(), response: { success: true } });
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -104,7 +100,6 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     expect(html).toContain("3 de noviembre");
     expect(html).toContain("Hoy · 1");
     expect(html).not.toContain("Vencidos ·");
-    expect(html).toContain("1 para hoy");
     expect(html).toContain("Nota de origen: Estrategia Q4");
     expect(html).toContain("Revisar presupuesto · Pendiente");
 
