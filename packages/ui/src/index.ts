@@ -41,3 +41,4 @@ export * from "./chat/EmojiPicker";
 export * from "./calendario";
 export * from "./clientes";
 export * from "./contenido";
+export * from "./aprobacion";
