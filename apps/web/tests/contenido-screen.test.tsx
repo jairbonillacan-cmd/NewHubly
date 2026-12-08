@@ -23,6 +23,16 @@ const actions = vi.hoisted(() => ({
 }));
 vi.mock("../src/actions/content", () => actions);
 
+// Acciones del portal de aprobación (ADR 0018): el módulo real es `server-only`, así que la pantalla se prueba con dobles.
+const approvalActions = vi.hoisted(() => ({
+  issueApprovalLinkAction: vi.fn(),
+  listApprovalLinksAction: vi.fn(),
+  listPieceApprovalDecisionsAction: vi.fn(),
+  revokeApprovalLinkAction: vi.fn(),
+  withdrawPieceFromApprovalAction: vi.fn(),
+}));
+vi.mock("../src/actions/approval", () => approvalActions);
+
 import { ContenidoScreen } from "../src/components/contenido/ContenidoScreen";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -137,6 +147,8 @@ function setupHappyMocks(piece: ContentPiece = makePiece()) {
     ok: true,
     data: { assets: [ASSET], usage: { usedBytes: 120_000, assetCount: 1 } },
   });
+  approvalActions.listApprovalLinksAction.mockResolvedValue({ ok: true, data: [] });
+  approvalActions.listPieceApprovalDecisionsAction.mockResolvedValue({ ok: true, data: [] });
 }
 
 async function mount(onContenidoCambio?: () => void) {
@@ -160,6 +172,7 @@ async function mount(onContenidoCambio?: () => void) {
 
 beforeEach(() => {
   Object.values(actions).forEach((fn) => fn.mockReset());
+  Object.values(approvalActions).forEach((fn) => fn.mockReset());
   window.history.replaceState({}, "", "/contenido");
 });
 
@@ -270,5 +283,59 @@ describe("ContenidoScreen: flujo interactivo de compositor, concurrencia 409, co
     expect(container!.textContent).toContain("Almacenamiento del espacio");
     expect(container!.textContent).toContain("cafe-hero");
     expect(container!.textContent).toContain("eliminan metadatos EXIF/GPS automáticamente");
+  });
+});
+
+describe("ContenidoScreen: aprobación del cliente (ADR 0018)", () => {
+  it("muestra el enlace vivo y la respuesta del cliente de la pieza seleccionada", async () => {
+    setupHappyMocks(makePiece({ status: "aprobacion_cliente" }));
+    approvalActions.listApprovalLinksAction.mockResolvedValue({
+      ok: true,
+      data: [{
+        id: "66666666-6666-4666-8666-666666666666",
+        workspaceId: WS,
+        brandId: BRAND_ID,
+        label: "Entrega de diciembre",
+        createdBy: ME,
+        createdAt: "2026-12-07T10:00:00.000Z",
+        expiresAt: "2099-12-14T10:00:00.000Z",
+        revokedAt: null,
+        revokedBy: null,
+        pieces: [{ linkId: "66666666-6666-4666-8666-666666666666", pieceId: PIECE_ID, state: "cambios", decidedAt: "2026-12-07T11:00:00.000Z" }],
+      }],
+    });
+    approvalActions.listPieceApprovalDecisionsAction.mockResolvedValue({
+      ok: true,
+      data: [{
+        id: "77777777-7777-4777-8777-777777777777",
+        workspaceId: WS,
+        linkId: "66666666-6666-4666-8666-666666666666",
+        pieceId: PIECE_ID,
+        decision: "cambios",
+        reviewerName: "Lucía",
+        comment: "Cambia la foto",
+        createdAt: "2026-12-07T11:00:00.000Z",
+      }],
+    });
+
+    await mount();
+
+    expect(approvalActions.listApprovalLinksAction).toHaveBeenCalledWith(WS, { pieceId: PIECE_ID });
+    expect(approvalActions.listPieceApprovalDecisionsAction).toHaveBeenCalledWith(WS, PIECE_ID);
+    expect(container!.textContent).toContain("Aprobación del cliente");
+    expect(container!.textContent).toContain("Entrega de diciembre");
+    expect(container!.textContent).toContain("Cambia la foto");
+    expect(Array.from(container!.querySelectorAll("button")).some((b) => b.textContent === "Revocar enlace")).toBe(true);
+  });
+
+  it("oculta la sección cuando el piloto de aprobación no está activo en el espacio (NOT_FOUND)", async () => {
+    setupHappyMocks(makePiece({ status: "revision" }));
+    approvalActions.listApprovalLinksAction.mockResolvedValue({ ok: false, code: "NOT_FOUND", message: "No disponible" });
+
+    await mount();
+    await flush();
+
+    expect(container!.textContent).not.toContain("Aprobación del cliente");
+    expect(container!.textContent).not.toContain("No disponible");
   });
 });

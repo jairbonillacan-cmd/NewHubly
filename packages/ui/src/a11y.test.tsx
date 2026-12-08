@@ -4,8 +4,8 @@ import axe from "axe-core";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { PIEZA_CAMBIOS, PORTAL_PROPS } from "./aprobacion/aprobacion.fixtures";
-import { AprobacionPortal, CalendarioMes, CalendarioSemana, ClientesPanel, PiezaChip, type CalendarioPiezaItem, type MarcaItem } from "./index";
+import { PIEZA_CAMBIOS, PORTAL_PROPS, SECCION_PROPS } from "./aprobacion/aprobacion.fixtures";
+import { AprobacionPiezaSeccion, AprobacionPortal, CalendarioMes, CalendarioSemana, ClientesPanel, PiezaChip, type CalendarioPiezaItem, type MarcaItem } from "./index";
 
 /**
  * happy-dom no calcula diseño, así que el contraste de color no se puede medir aquí (lo cubren los tokens semánticos
@@ -58,6 +58,8 @@ describe("accesibilidad con axe-core (WCAG 2.1 A/AA)", () => {
     ["Portal de aprobación con piezas pendientes", createElement(AprobacionPortal, PORTAL_PROPS)],
     ["Portal de aprobación listo para decidir", createElement(AprobacionPortal, { ...PORTAL_PROPS, nombre: "Ana", verificacionLista: true })],
     ["Portal de aprobación respondido", createElement(AprobacionPortal, { ...PORTAL_PROPS, piezas: [PIEZA_CAMBIOS] })],
+    ["Aprobación del cliente en el detalle de pieza", createElement(AprobacionPiezaSeccion, { ...SECCION_PROPS, enAprobacion: true })],
+    ["Aprobación del cliente cargando", createElement(AprobacionPiezaSeccion, { ...SECCION_PROPS, enlaces: null, decisiones: null })],
   ])("%s no tiene infracciones", async (_, element) => {
     expect(await axeViolations(element)).toEqual([]);
   });

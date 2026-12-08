@@ -1,7 +1,7 @@
 "use client";
 
 import { Button, Chip, Dropdown, Input, Label, ListBox, Select, Switch, TextField } from "@heroui/react";
-import { useEffect, useId, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Hubi } from "../components/brand/Hubi";
 import { accionEstado, formatMomentoHistorial, type PiezaHistorialEntrada } from "../calendario/PiezaDetalleDialog";
@@ -41,7 +41,7 @@ import {
 const TODAS = "__todas";
 const SIN = "__sin";
 const CANALES = Object.keys(CANAL_INFO) as CalendarioCanal[];
-const ESTADOS_V1: readonly CalendarioEstadoPieza[] = ["idea", "borrador", "revision", "aprobada", "publicada"];
+const ESTADOS_V1: readonly CalendarioEstadoPieza[] = ["idea", "borrador", "revision", "aprobacion_cliente", "aprobada", "publicada"];
 
 export type ContenidoPestana = "piezas" | "medios";
 
@@ -90,6 +90,8 @@ export interface ContenidoPanelProps {
   onArchivarMedio: (assetId: string, archived: boolean) => Promise<string | null>;
   onVisibilidadMedio?: ((assetId: string, visibility: "private" | "workspace") => Promise<string | null>) | undefined;
   onEliminarMedio: (assetId: string) => Promise<string | null>;
+  /** Sección extra del detalle de la pieza activa, tras el cambio de estado (aprobación del cliente). */
+  seccionDetalle?: ReactNode | undefined;
 }
 
 const normalizar = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -113,7 +115,7 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
     onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario,
     medios, usoMedios, mediosError, mediosFiltroMarcaId, mediosFiltroUso, mediosMostrarArchivados,
     onMediosFiltroMarca, onMediosFiltroUso, onMediosToggleArchivados, onMediosReintentar,
-    onSubirMedio, onArchivarMedio, onVisibilidadMedio, onEliminarMedio,
+    onSubirMedio, onArchivarMedio, onVisibilidadMedio, onEliminarMedio, seccionDetalle,
   } = props;
 
   const [pestana, setPestana] = useState<ContenidoPestana>("piezas");
@@ -364,6 +366,7 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
                     onCrearComentario={(body) => onCrearComentario(piezaActiva.id, body)}
                     onEliminarComentario={(commentId) => onEliminarComentario(piezaActiva.id, commentId)}
                     onIrABiblioteca={() => setPestana("medios")}
+                    seccionExtra={seccionDetalle}
                   />
                 ) : (
                   <div className="flex min-h-72 flex-col items-center justify-center gap-2 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-6 text-center">
@@ -429,13 +432,14 @@ interface CompositorPiezaProps {
   onCrearComentario: (body: string) => Promise<string | null>;
   onEliminarComentario: (commentId: string) => Promise<string | null>;
   onIrABiblioteca: () => void;
+  seccionExtra?: ReactNode | undefined;
 }
 
 function CompositorPieza({
   pieza, todayDate, marcas, personas, usuarioId, puedeCompartir, puedeSubirMedios,
   siguientesEstados, mediosAdjuntos, mediosBiblioteca, comentarios, historial, conflictoVersion,
   onRecargarPieza, onGuardar, onCambiarEstado, onEliminar,
-  onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario, onIrABiblioteca,
+  onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario, onIrABiblioteca, seccionExtra,
 }: CompositorPiezaProps) {
   const copyId = useId();
   const briefId = useId();
@@ -616,6 +620,8 @@ function CompositorPieza({
           )}
         </div>
       )}
+
+      {seccionExtra}
 
       <form onSubmit={(event) => void guardar(event)} aria-label="Editor de pieza editorial" className="flex flex-col gap-4" noValidate>
         <TextField value={titulo} onChange={setTitulo} maxLength={280} isReadOnly={!pieza.puedeEditar} isRequired>

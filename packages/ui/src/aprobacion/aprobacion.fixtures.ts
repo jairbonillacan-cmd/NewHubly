@@ -1,4 +1,5 @@
 // Datos de ejemplo del portal de aprobación para pruebas y Storybook (no se usan en producción).
+import type { AprobacionPiezaSeccionProps } from "./AprobacionPiezaSeccion";
 import type { AprobacionPortalPieza, AprobacionPortalProps } from "./AprobacionPortal";
 
 export const PIEZA_PENDIENTE: AprobacionPortalPieza = {
@@ -40,4 +41,22 @@ export const PORTAL_PROPS: AprobacionPortalProps = {
   enviandoId: null,
   errores: {},
   onDecidir: () => {},
+};
+
+/** Sección del detalle de pieza para el equipo: un enlace de cada vigencia y una respuesta con marcado que debe salir como texto. */
+export const SECCION_PROPS: AprobacionPiezaSeccionProps = {
+  enlaces: [
+    { id: "l1", etiqueta: "Entrega de diciembre", creadoEl: "2026-12-07T18:00:00.000Z", caducaEl: "2026-12-14T18:00:00.000Z", vigencia: "vivo", estadoPieza: "pendiente" },
+    { id: "l2", etiqueta: null, creadoEl: "2026-11-20T18:00:00.000Z", caducaEl: "2026-11-27T18:00:00.000Z", vigencia: "vencido", estadoPieza: "pendiente" },
+    { id: "l3", etiqueta: "Primer intento", creadoEl: "2026-11-10T18:00:00.000Z", caducaEl: "2026-11-17T18:00:00.000Z", vigencia: "revocado", estadoPieza: "retirada" },
+  ],
+  decisiones: [
+    { id: "d1", tipo: "cambios", nombre: "Lucía", comentario: "<b>Cambia la foto</b>", fecha: "2026-11-12T18:00:00.000Z" },
+  ],
+  enAprobacion: false,
+  puedeGestionar: true,
+  puedeEnviar: false,
+  onEnviar: () => {},
+  onRevocar: async () => null,
+  onRetirar: async () => null,
 };

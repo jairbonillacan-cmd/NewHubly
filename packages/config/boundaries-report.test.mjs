@@ -19,6 +19,7 @@ import {
   findRawErrorLogViolations,
   findSqlReplaceViolations,
   stripTrailingDynamicSegments,
+  findUndefinedCssTokenViolations,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -568,5 +569,24 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(eslintSource).toContain('{ type: "integrations", pattern: "packages/integrations" }');
     expect(eslintSource).toContain('allowTo("integrations", "integrations", "application", "domain", "contracts")');
     expect(eslintSource).toContain('allowTo("web-composition", "web-composition", "application", "contracts", "db", "integrations")');
+  });
+
+  it("Regla 9 (tokens definidos): el repo no usa tokens CSS inexistentes y la regla detecta uno nuevo (ADR 0018 PR 5b)", () => {
+    const cssFiles = [
+      ...listProjectFiles(resolve(repoRoot, "apps"), { extensions: [".css"] }),
+      ...listProjectFiles(resolve(repoRoot, "packages"), { extensions: [".css"] }),
+    ];
+    expect(findUndefinedCssTokenViolations(allCodeFiles, cssFiles, { repoRoot })).toEqual([]);
+
+    const css = [{ path: "packages/ui/src/tokens.css", content: ":root { --status-warning-bg: #fff; --accent-primary: #00f; }" }];
+    const code = [
+      { path: "packages/ui/src/a/Insignia.tsx", content: 'const a = "bg-(--status-info-bg) text-(--accent-primary)";\nconst b = { color: "var(--no-existe)" };' },
+      { path: "apps/web/src/b.ts", content: 'el.style.setProperty("--accent-custom", c); const c = "bg-(--accent-custom)";' },
+      { path: "packages/ui/src/a/Insignia.test.tsx", content: 'const t = "bg-(--solo-en-pruebas)";' },
+    ];
+    expect(findUndefinedCssTokenViolations(code, css, { repoRoot: "" })).toEqual([
+      "packages/ui/src/a/Insignia.tsx:1: el token --status-info-bg no está definido en ningún CSS (sistema de diseño, tokens semánticos)",
+      "packages/ui/src/a/Insignia.tsx:2: el token --no-existe no está definido en ningún CSS (sistema de diseño, tokens semánticos)",
+    ]);
   });
 });
