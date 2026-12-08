@@ -74,6 +74,28 @@ describe("Shell v2 y /hub estructurado por defecto", () => {
     expect(html).not.toContain('aria-label="Reportes, próximamente"');
     expect(html).toContain('aria-label="Ver herramientas próximas"');
     expect(html).toContain('aria-label="Apariencia y diseño"');
+    expect(html).toContain('data-acento="azul"');
+  });
+
+  it("en /hub prioriza Respuestas de clientes y Piezas para hoy por encima de los pendientes y muestra punto discreto de guardado en la nota", () => {
+    const html = renderToStaticMarkup(createElement(EspacioHoy, {
+      ...base,
+      herramientas: { contenido: createElement("div", null, "Contenido") },
+      todos: [{ id: "t1", title: "Llamar a estudio", detail: "", dueDate: "2026-12-08", priority: "medium", isDone: false, noteId: null }],
+      notes: [{ id: "n1", title: "Minuta", content: "Acuerdos", isPinned: true, isArchived: false }],
+      avisosAprobacion: [{ id: "a1", pieceId: "p1", tipo: "cambios", titulo: "Carrusel lanzamiento", canal: "instagram", marcaColor: "arena", detalle: "Ajustar copy" }],
+      contenidoResumen: {
+        paraHoyOAtrasadas: [{ id: "p2", titulo: "Reel producto", marcaId: null, canal: "instagram", estado: "borrador", fecha: "2026-12-08", atrasada: false, marcaColor: "azul" }],
+        enRevision: [],
+      },
+    }));
+    const idxAvisos = html.indexOf("Respuestas de clientes");
+    const idxPiezas = html.indexOf("Piezas para hoy y en revisión");
+    const idxPendiente = html.indexOf("Llamar a estudio");
+    expect(idxAvisos).toBeGreaterThan(-1);
+    expect(idxPiezas).toBeGreaterThan(idxAvisos);
+    expect(idxPendiente).toBeGreaterThan(idxPiezas);
+    expect(html).toContain('data-nota-guardado="saved"');
   });
 
   it("el carril v2 cumple WCAG 2.1 A/AA sin infracciones en axe-core", async () => {

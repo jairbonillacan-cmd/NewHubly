@@ -91,8 +91,8 @@ export interface BackgroundPickerProps {
   onOpenChange: (open: boolean) => void;
   triggerClassName?: string;
   triggerLabel?: string;
-  /** Hacia dónde se abre: arriba desde el dock, abajo desde la barra superior. */
-  placement?: "top" | "bottom end";
+  /** Hacia dónde se abre: arriba desde el dock, abajo desde la barra superior o a la derecha del riel. */
+  placement?: "top" | "bottom end" | "right bottom";
 }
 
 function WallpaperTile({ wallpaper, label, selected, onSelect }: { wallpaper: (typeof WALLPAPERS)[number]; label: string; selected: boolean; onSelect: () => void }) {

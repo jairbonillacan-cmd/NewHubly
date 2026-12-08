@@ -3,7 +3,7 @@
 import { Button, Tooltip } from "@heroui/react";
 import { useState } from "react";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
-import { useHublyNavStyle, type HublyNavStyle } from "../landing/ThemeToggle";
+import { useHublyAccent, useHublyNavStyle, type HublyNavStyle } from "../landing/ThemeToggle";
 import { HerramientaIcono, herramientasDisponibles, type Herramienta, type HerramientaId } from "./herramientas";
 import { Icon } from "./icons";
 
@@ -74,9 +74,18 @@ function Item({ herramienta, activa, expandido, navStyle, ficha, onSelect }: {
  * - Incluye botón rápido de Apariencia en el pie del riel.
  */
 export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPendientes, chat, cargando = false, habilitadas, onOpenApariencia }: CarrilProps) {
-  const [navStyle] = useHublyNavStyle();
+  const [navStyle, setNavStyle] = useHublyNavStyle();
+  const [accent] = useHublyAccent();
   const [verProximas, setVerProximas] = useState(false);
   const expandidoEfectivo = navStyle === "clasica" ? true : expandido;
+  const handleToggleExpandido = () => {
+    if (navStyle === "clasica") {
+      setNavStyle("riel");
+      if (expandido) onToggleExpandido();
+      return;
+    }
+    onToggleExpandido();
+  };
   const [hoy, ...herramientas] = herramientasDisponibles(habilitadas);
   const disponibles = herramientas.filter((tool) => tool.disponible);
   const proximas = herramientas.filter((tool) => !tool.disponible);
@@ -173,7 +182,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
                 onPress={onOpenApariencia}
                 className={`${ITEM} bg-(--surface-subtle) text-(--text-primary) data-[hovered]:bg-(--surface-interactive) ${FORMA(true)}`}
               >
-                <span aria-hidden="true" className="hubly-orb size-5 shrink-0" />
+                <span aria-hidden="true" data-acento={accent} className="hubly-orb size-5 shrink-0" />
                 <span className="hubly-carril-texto min-w-0 grow truncate text-left text-sm font-semibold">Apariencia</span>
               </Button>
             ) : (
@@ -185,7 +194,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
                   onPress={onOpenApariencia}
                   className={`${ITEM} bg-(--surface-subtle) text-(--text-primary) data-[hovered]:bg-(--surface-interactive) ${FORMA(false)}`}
                 >
-                  <span aria-hidden="true" className="hubly-orb size-5 shrink-0" />
+                  <span aria-hidden="true" data-acento={accent} className="hubly-orb size-5 shrink-0" />
                 </Button>
                 <Tooltip.Content placement="right">Apariencia y diseño</Tooltip.Content>
               </Tooltip>
@@ -194,7 +203,7 @@ export function Carril({ expandido, onToggleExpandido, activa, onSelect, hoyPend
         )}
       </nav>
       {/* Botón redondo sobre el borde derecho del carril (issues 142 y 150): mismo cristal y borde; sale solo lo que mide el hueco. */}
-      <Button variant="ghost" aria-expanded={expandidoEfectivo} aria-label={expandidoEfectivo ? "Contraer el carril" : "Expandir el carril"} onPress={onToggleExpandido}
+      <Button variant="ghost" aria-expanded={expandidoEfectivo} aria-label={expandidoEfectivo ? "Contraer el carril" : "Expandir el carril"} onPress={handleToggleExpandido}
         className="hubly-carril-asa hubly-zona-tactil absolute hubly-press z-10 flex size-6 min-w-6 items-center justify-center rounded-full p-0 text-(--text-secondary) data-[hovered]:text-(--text-primary)">
         <Icon name="chevron" className={`size-3.5 transition-transform duration-(--motion-fast) ease-(--motion-ease) motion-reduce:transition-none ${expandidoEfectivo ? "rotate-180" : ""}`} />
       </Button>

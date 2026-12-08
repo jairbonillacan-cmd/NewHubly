@@ -111,13 +111,20 @@ export function NotaPanel({ note, linkedTodos, saveState, onSave, onTogglePin, o
       className={className}
       retraso={1}
       actions={
-        <span aria-live="polite" className={`text-xs ${saveState === "error" ? "text-(--status-danger-text)" : "text-(--text-muted)"}`}>
+        <span aria-live="polite" className={`inline-flex items-center gap-1.5 text-xs ${saveState === "error" ? "text-(--status-danger-text)" : "text-(--text-muted)"}`}>
           {saveState === "error" ? (
             <Button size="sm" variant="danger-soft" onPress={() => onSave(note.id, title, content)}>
               {SAVE_LABEL.error} · Reintentar
             </Button>
           ) : (
-            SAVE_LABEL[saveState]
+            <>
+              <span
+                aria-hidden="true"
+                data-nota-guardado={saveState}
+                className={`size-1.5 shrink-0 rounded-full ${saveState === "saving" ? "bg-(--accent-primary)" : "bg-(--status-success-text)"}`}
+              />
+              <span>{SAVE_LABEL[saveState]}</span>
+            </>
           )}
         </span>
       }

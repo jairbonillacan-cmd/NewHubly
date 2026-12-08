@@ -240,7 +240,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [linkedNoteId, setLinkedNoteId] = useState<string | null>(null);
   const [linkedBrandId, setLinkedBrandId] = useState<string | null>(null);
   const [recentlyDone, setRecentlyDone] = useState<ReadonlySet<string>>(new Set());
-  const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "mobile" | null>(null);
+  const [pickerOpen, setPickerOpen] = useState<"desktop" | "arriba" | "carril" | "mobile" | null>(null);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const setPaletteOpenWithNotify = (open: boolean) => {
     setPaletteOpen(open);
@@ -665,7 +665,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
           onOpenChange={(open) => setPickerOpen(open ? "arriba" : null)} triggerClassName="pointer-events-none invisible absolute right-24 top-full size-0 min-w-0 p-0" />
       </div>
 
-      <div className="z-20 hidden min-h-0 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:flex lg:items-center">
+      <div className="relative z-20 hidden min-h-0 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:flex lg:items-center">
         <Carril
           expandido={carrilExpandido}
           onToggleExpandido={toggleCarril}
@@ -675,7 +675,16 @@ export function EspacioHoy(props: EspacioHoyProps) {
           cargando={switching}
           habilitadas={habilitadas}
           hoyPendientes={overdueCount + todayCount}
-          onOpenApariencia={openBackgroundArriba}
+          onOpenApariencia={() => setPickerOpen("carril")}
+        />
+        <BackgroundPicker
+          imagen={imagenControls}
+          prefs={prefs}
+          onChange={setPrefs}
+          isOpen={pickerOpen === "carril"}
+          placement="right bottom"
+          onOpenChange={(open) => setPickerOpen(open ? "carril" : null)}
+          triggerClassName="pointer-events-none invisible absolute bottom-3 left-full size-0 min-w-0 p-0"
         />
       </div>
 
@@ -744,7 +753,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
         </div>
       </div>}
 
-      <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--radius-card) p-2 shadow-(--shadow-pill) lg:hidden">
+      <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--radius-pane) p-2 shadow-(--shadow-pill) lg:hidden">
         {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
         <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
           <Button
