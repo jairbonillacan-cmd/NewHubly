@@ -28,7 +28,7 @@ const ChatScreen = dynamic(() => import("./chat/ChatScreen").then((mod) => mod.C
 // Sin SSR: la vista y los filtros salen de la URL y del ancho de pantalla, que solo conoce el navegador.
 const CalendarioScreen = dynamic(() => import("./calendario/CalendarioScreen").then((mod) => mod.CalendarioScreen), {
   ssr: false,
-  loading: () => <section aria-label="Cargando calendario" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+  loading: () => <section aria-label="Cargando calendario" className="hubly-surface-matte flex min-h-96 grow rounded-(--radius-pane) border border-(--border-pane)" />,
 });
 // Clientes (marcas del piloto, ADR 0011): también se descarga solo al abrirla.
 const ClientesScreen = dynamic(() => import("./clientes/ClientesScreen").then((mod) => mod.ClientesScreen), {

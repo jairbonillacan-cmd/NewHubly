@@ -164,7 +164,7 @@ export function ThreadPanel({
       // Como capa modal en pantallas estrechas, Tab y Mayús+Tab no salen del hilo.
       if (event.key === "Tab" && narrow && panel.current) trapTab(event, panel.current);
     }}
-    className="hubly-glass hubly-pop hubly-hilo fixed inset-x-0 top-0 z-40 flex min-h-0 w-full flex-col overflow-hidden lg:static lg:rounded-2xl lg:z-auto lg:w-96 lg:shrink-0">
+    className="hubly-pop hubly-hilo fixed inset-x-0 top-0 z-40 flex min-h-0 w-full flex-col overflow-hidden border border-(--border-pane) bg-(--surface-raised) shadow-(--shadow-floating) lg:static lg:z-auto lg:w-96 lg:shrink-0 lg:rounded-(--radius-surface) lg:shadow-(--shadow-soft)">
     <div className="flex shrink-0 items-center justify-between gap-2 border-b border-(--border-subtle) px-3 py-2.5">
       <div>
         <h3 ref={title} id="chat-thread-title" tabIndex={-1} className="text-base font-semibold outline-none">Hilo</h3>
@@ -194,7 +194,7 @@ export function ThreadPanel({
         {replies.map((reply) => {
           const isOwn = reply.authorId === userId;
           const author = isOwn ? "Tú" : personName(reply.authorId, people.get(reply.authorId));
-          return <li key={reply.id} className="hubly-chat-msg-enter flex gap-2.5 rounded-xl bg-(--surface-raised) p-2.5">
+          return <li key={reply.id} className="hubly-chat-msg-enter flex gap-2.5 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) p-2.5">
             <ChatAvatar person={people.get(reply.authorId)} fallbackName={isOwn ? "Tú" : undefined} />
             <div className="min-w-0 grow">
               <div className="flex flex-wrap items-baseline gap-x-2">

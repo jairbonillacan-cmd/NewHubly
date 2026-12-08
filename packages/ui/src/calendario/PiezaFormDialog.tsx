@@ -60,7 +60,7 @@ function Selector({ etiqueta, valor, opciones, onCambio, vacio }: {
     <Select selectedKey={valor ?? (vacio ? SIN : null)} onSelectionChange={(key) => onCambio(key === null || key === SIN ? null : String(key))} className="w-full min-w-0">
       <Label>{etiqueta}</Label>
       <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-      <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+      <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary) shadow-(--shadow-floating)">
         <ListBox>
           {items.map((item) => <ListBox.Item key={item.id} id={item.id} textValue={item.nombre}>{item.nombre}<ListBox.ItemIndicator /></ListBox.Item>)}
         </ListBox>
@@ -110,13 +110,13 @@ export function PiezaFormDialog({
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => { if (!open && !guardando) onCerrar(); }} isDismissable={!guardando} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-lg">
-        <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
-          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--glass-line) px-4 py-3">
-            <Heading slot="title" className="m-0 grow text-base font-semibold">{modo === "crear" ? "Nueva pieza" : "Editar pieza"}</Heading>
-            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" isDisabled={guardando} onPress={onCerrar}><Icon name="cerrar" /></Button>
+        <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--border-subtle) px-5 py-4">
+            <Heading slot="title" className="m-0 grow text-base font-medium tracking-(--tracking-tight)">{modo === "crear" ? "Nueva pieza" : "Editar pieza"}</Heading>
+            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" className="rounded-(--radius-pill)" isDisabled={guardando} onPress={onCerrar}><Icon name="cerrar" /></Button>
           </div>
           <form onSubmit={enviar} className="flex min-h-0 flex-col" noValidate>
-            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-4 py-5">
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-5">
               <TextField value={valores.titulo} onChange={(v) => { cambiar("titulo", v); if (v.trim()) setTituloVacio(false); }} maxLength={280} isRequired isInvalid={tituloVacio} autoFocus>
                 <Label>Título</Label>
                 <Input placeholder="Reel del lanzamiento, boletín de enero…" />
@@ -161,9 +161,9 @@ export function PiezaFormDialog({
               </TextField>
               {error && <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{error}</p>}
             </div>
-            <div className="flex shrink-0 justify-end gap-2 border-t border-(--glass-line) px-4 py-3">
-              <Button variant="ghost" isDisabled={guardando} onPress={onCerrar} className="min-h-11">Cancelar</Button>
-              <Button type="submit" variant="primary" isPending={guardando} className="min-h-11">{guardando ? "Guardando…" : modo === "crear" ? "Crear pieza" : "Guardar cambios"}</Button>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-(--border-subtle) px-5 py-3.5">
+              <Button variant="ghost" isDisabled={guardando} onPress={onCerrar} className="hubly-pressable min-h-11 rounded-(--radius-pill)">Cancelar</Button>
+              <Button type="submit" variant="primary" isPending={guardando} className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5">{guardando ? "Guardando…" : modo === "crear" ? "Crear pieza" : "Guardar cambios"}</Button>
             </div>
           </form>
         </Dialog>

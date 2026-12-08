@@ -1,5 +1,5 @@
 "use client";
-import { Alert, Button, Hubi, Icon, Input, LandingNav, Label, SITE_NAV_LINKS, TextField, Wallpaper } from "@hubly/ui";
+import { Alert, Button, Hubi, Icon, Input, LandingNav, Label, SITE_NAV_LINKS, TextField } from "@hubly/ui";
 import "../../landing.css";
 import React from "react";
 import { hasActiveSessionAction, signInWithMagicLinkAction, signInWithPasswordAction, signUpWithPasswordAction } from "../../../actions/auth";
@@ -16,8 +16,8 @@ const RESEND_WAIT_SECONDS = 60;
 const AUTH_ERROR_TITLE = "No se pudo iniciar sesión.";
 const LINK = "inline-flex min-h-11 items-center font-semibold text-(--accent-primary) underline underline-offset-2";
 const FIELD = "h-12 text-base";
-const PRIMARY = "min-h-12.5";
-const HEADING = "text-2xl leading-tight font-bold tracking-(--tracking-tight)";
+const PRIMARY = "hubly-pressable min-h-12.5 rounded-(--radius-pill)";
+const HEADING = "text-2xl leading-tight font-medium tracking-(--tracking-tight)";
 const TITLES = { signin: "Entra a tu espacio", signup: "Crea tu cuenta", magic: "Entra sin contraseña", sent: "Revisa tu correo" } as const;
 const SUBTITLES = {
   signin: "Tus pendientes y notas siguen donde los dejaste.",
@@ -170,13 +170,12 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
   const turnstileAction: "login" | "signup" = signUp ? "signup" : "login";
 
   return (
-    <main className="relative isolate flex min-h-dvh flex-col px-4 pt-3 pb-4 text-(--glass-text-primary)">
-      <Wallpaper fondo="contornos" />
+    <main className="relative isolate flex min-h-dvh flex-col bg-(--surface-canvas) px-4 pt-3 pb-4 text-(--text-primary)">
       <div className="-mx-4 -mt-3">
         <LandingNav links={SITE_NAV_LINKS} />
       </div>
       <div className="mx-auto flex w-full max-w-(--container-access) grow flex-col justify-center pt-12">
-        <section aria-labelledby="login-heading" className="hubly-ui-enter hubly-glass relative rounded-(--glass-radius-access-card) p-5 sm:p-9">
+        <section aria-labelledby="login-heading" className="hubly-ui-enter relative rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) p-6 shadow-(--shadow-floating) sm:p-9">
           <div className="pointer-events-none absolute right-5 bottom-full h-11.5 overflow-hidden sm:right-8">
             <Hubi acabado="volumen" pose="laptop" tamano={96} decorativo />
           </div>
@@ -192,12 +191,12 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
                 <h1 id="login-heading" tabIndex={-1} ref={heading} className={HEADING}>{TITLES[screen]}</h1>
               )}
               {isSent ? (
-                <div className="flex min-w-0 flex-col gap-2 break-words text-sm text-(--glass-text-secondary)">
+                <div className="flex min-w-0 flex-col gap-2 break-words text-sm text-(--text-secondary)">
                   <p>{signUp ? <>Te enviamos un correo a <strong>{email}</strong> para confirmar la cuenta.</> : <>Si <strong>{email}</strong> tiene cuenta en Hubly, te llegará un enlace para entrar.</>}</p>
                   <p>Puede tardar un par de minutos. Mira también en el correo no deseado.</p>
                   {signUp && <p>Cuando confirmes, esta pantalla te lleva a tu espacio.</p>}
                 </div>
-              ) : <p className="text-sm text-(--glass-text-secondary)">{SUBTITLES[mode]}</p>}
+              ) : <p className="text-sm text-(--text-secondary)">{SUBTITLES[mode]}</p>}
             </div>
             {linkNotice && !isSent && (
               <Alert status="warning" className="bg-(--status-warning-bg) text-(--status-warning-text)">
@@ -220,14 +219,14 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
                         {showPassword ? "Ocultar" : "Mostrar"}
                       </Button>
                     </div>
-                    {signUp && <p id="password-hint" className="text-sm text-(--glass-text-secondary)">Al menos 8 caracteres.</p>}
+                    {signUp && <p id="password-hint" className="text-sm text-(--text-secondary)">Al menos 8 caracteres.</p>}
                   </TextField>
                 )}
                 {signUp && (
                   <TextField name="workspaceName" value={workspaceName} onChange={setWorkspaceName} isReadOnly={submitting}>
                     <Label>Nombre de tu espacio</Label>
                     <Input className={FIELD} aria-describedby="workspace-hint" />
-                    <p id="workspace-hint" className="text-sm text-(--glass-text-secondary)">Es privado: solo lo ves tú.</p>
+                    <p id="workspace-hint" className="text-sm text-(--text-secondary)">Es privado: solo lo ves tú.</p>
                   </TextField>
                 )}
               </div>
@@ -255,24 +254,24 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
             {isSent && signUp && (
               <div className="flex flex-col gap-2">
                 <Button type="button" variant="secondary" className={PRIMARY} fullWidth onPress={() => void checkConfirmed(true)}>Ya confirmé, entrar</Button>
-                {notConfirmedYet && <p role="status" className="text-center text-sm text-(--glass-text-secondary)">Aún no vemos la confirmación en este navegador. Si la abriste en otro dispositivo, entra con tu contraseña.</p>}
+                {notConfirmedYet && <p role="status" className="text-center text-sm text-(--text-secondary)">Aún no vemos la confirmación en este navegador. Si la abriste en otro dispositivo, entra con tu contraseña.</p>}
               </div>
             )}
             {signIn && (
               <div className="flex flex-col gap-3">
-                <div aria-hidden="true" className="hidden items-center gap-3 text-sm text-(--glass-text-secondary) before:h-px before:grow before:bg-(--glass-line-strong) after:h-px after:grow after:bg-(--glass-line-strong) sm:flex">o</div>
+                <div aria-hidden="true" className="hidden items-center gap-3 text-sm text-(--text-muted) before:h-px before:grow before:bg-(--border-pane) after:h-px after:grow after:bg-(--border-pane) sm:flex">o</div>
                 <Button type="button" variant="secondary" className={PRIMARY} fullWidth isDisabled={submitting} onPress={() => changeMode("magic")}>
                   <Icon name="sobre" /> Recibir un enlace por correo
                 </Button>
               </div>
             )}
             {signUp && !isSent && (
-              <p className="text-sm text-(--glass-text-secondary)">
+              <p className="text-sm text-(--text-secondary)">
                 Te enviaremos un correo para confirmar la dirección. Al crear la cuenta aceptas los <a className={LINK} href="/terminos">Términos</a> y la <a className={LINK} href="/privacidad">Privacidad</a>.
               </p>
             )}
             {(isSent || mode !== "magic") && (
-              <div className="flex flex-wrap items-center justify-center gap-x-1 text-sm text-(--glass-text-secondary)">
+              <div className="flex flex-wrap items-center justify-center gap-x-1 text-sm text-(--text-secondary)">
                 {!isSent && (signIn ? "¿Primera vez en Hubly?" : "¿Ya tienes cuenta?")}
                 <Button type="button" variant="ghost" className={`${LINK} px-2`} isDisabled={submitting} onPress={() => changeMode(isSent ? "magic" : signIn ? "signup" : "signin")}>
                   {isSent ? "Usar otro correo" : signIn ? "Crea tu cuenta" : "Entra"}
@@ -281,7 +280,7 @@ export function LoginScreen({ initialMode = "signin", onAuthenticated, turnstile
             )}
           </form>
         </section>
-        <footer className="mt-4 text-center text-sm text-(--glass-text-secondary)">
+        <footer className="mt-4 text-center text-sm text-(--text-secondary)">
           <p className="flex items-center justify-center gap-2">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" aria-hidden="true" className="size-4 shrink-0">
               <path d="M7 11V7a5 5 0 0 1 10 0v4M5 11h14v10H5z" />

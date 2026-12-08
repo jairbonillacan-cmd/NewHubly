@@ -1,5 +1,5 @@
 "use client";
-import { Button, EspacioEstado, Hubi, Wallpaper } from "@hubly/ui";
+import { Button, EspacioEstado, Hubi } from "@hubly/ui";
 import React, { useEffect, useState } from "react";
 import { acceptWorkspaceInvitationAction } from "../actions";
 import { TurnstileWidget } from "./auth/TurnstileWidget";
@@ -95,11 +95,10 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, 
   const isRetryError = estado.kind === "error";
 
   return (
-    <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center p-4 text-(--text-primary)">
-      <Wallpaper fondo="contornos" />
-      <div className="hubly-glass hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-2xl px-6 py-8 text-center">
+    <main aria-busy={busy} role={busy ? "status" : "alert"} className="relative isolate flex min-h-dvh items-center justify-center bg-(--surface-canvas) p-4 text-(--text-primary)">
+      <div className="hubly-ui-enter flex w-full max-w-md flex-col items-center gap-4 rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) px-6 py-8 text-center shadow-(--shadow-floating)">
         <Hubi acabado="volumen" pose="sentado" tamano={96} decorativo {...(busy ? { className: "hubly-float" } : {})} />
-        <h1 className="m-0 text-xl font-bold">{isRetryError ? "No se pudo aceptar la invitación" : "Invitación a una agencia"}</h1>
+        <h1 className="m-0 text-xl font-medium tracking-(--tracking-tight)">{isRetryError ? "No se pudo aceptar la invitación" : "Invitación a una agencia"}</h1>
         <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">
           {isRetryError ? estado.message : `Vas a unirte con la cuenta ${sessionEmail || "actual"}. El correo debe coincidir con el de la invitación.`}
         </p>
@@ -111,6 +110,7 @@ export function InvitacionScreen({ sessionEmail, initialToken = "", onNavigate, 
         />
         <Button
           variant="primary"
+          className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5"
           isDisabled={busy || !turnstileToken}
           onPress={() => { if (!busy && turnstileToken) void aceptar(); }}
         >

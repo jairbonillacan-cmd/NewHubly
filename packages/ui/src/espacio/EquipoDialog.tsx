@@ -32,7 +32,7 @@ export interface EquipoDialogProps {
   chatExportHref?: ((format: "json" | "md") => string) | undefined;
 }
 
-const ROW = "flex flex-wrap items-center justify-between gap-2 rounded-lg bg-(--glass-hover) px-3 py-2";
+const ROW = "flex flex-wrap items-center justify-between gap-2 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5";
 
 /** Selector de rol con Select de HeroUI (#75, regla 2: nada de <select> nativo). */
 function RoleSelect<R extends EspacioRole>({ label, value, options, onChange }: { label: string; value: R; options: readonly R[]; onChange: (role: R) => void }) {
@@ -42,7 +42,7 @@ function RoleSelect<R extends EspacioRole>({ label, value, options, onChange }: 
         <Select.Value />
         <Select.Indicator />
       </Select.Trigger>
-      <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+      <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary) shadow-(--shadow-floating)">
         <ListBox>
           {options.map((option) => (
             <ListBox.Item key={option} id={option} textValue={ROLE_LABEL[option]}>
@@ -69,7 +69,7 @@ function CrearAgencia({ onCreate }: { onCreate: (name: string) => void }) {
         <Label>Nombre de la agencia</Label>
         <Input />
       </TextField>
-      <Button type="submit" variant="primary" isDisabled={!name.trim()} className="self-end">Crear agencia</Button>
+      <Button type="submit" variant="primary" isDisabled={!name.trim()} className="hubly-pressable min-h-11 self-end rounded-(--radius-pill) px-5">Crear agencia</Button>
     </form>
   );
 }
@@ -125,14 +125,14 @@ function Equipo(props: Omit<EquipoDialogProps, "mode" | "onClose" | "onCreateAge
       </section>
 
       {canInvite && (
-        <section aria-labelledby="equipo-invitar" className="flex flex-col gap-2 border-t border-(--glass-line) pt-4">
-          <h3 id="equipo-invitar" className="m-0 text-sm font-semibold">Invitar por enlace</h3>
+        <section aria-labelledby="equipo-invitar" className="flex flex-col gap-2 border-t border-(--border-subtle) pt-4">
+          <h3 id="equipo-invitar" className="m-0 text-sm font-medium">Invitar por enlace</h3>
           <form onSubmit={submit} className="flex flex-wrap gap-2">
             <TextField type="email" isRequired aria-label="Correo de la persona invitada" value={email} onChange={setEmail} className="min-w-48 grow">
               <Input placeholder="equipo@agencia.es" />
             </TextField>
             <RoleSelect label="Rol de la invitación" value={role} options={inviteRoles} onChange={setRole} />
-            <Button type="submit" variant="primary">Generar enlace</Button>
+            <Button type="submit" variant="primary" className="hubly-pressable rounded-(--radius-pill) px-4">Generar enlace</Button>
           </form>
           {inviteLink && (
             <div className={ROW}>
@@ -153,8 +153,8 @@ function Equipo(props: Omit<EquipoDialogProps, "mode" | "onClose" | "onCreateAge
         </section>
       )}
 
-      <section aria-labelledby="equipo-chat" className="flex flex-col gap-2 border-t border-(--glass-line) pt-4">
-        <h3 id="equipo-chat" className="m-0 text-sm font-semibold">Chat de la agencia</h3>
+      <section aria-labelledby="equipo-chat" className="flex flex-col gap-2 border-t border-(--border-subtle) pt-4">
+        <h3 id="equipo-chat" className="m-0 text-sm font-medium">Chat de la agencia</h3>
         {actor === "owner" ? (
           <>
             <p className="m-0 text-xs text-(--text-secondary)">
@@ -181,8 +181,8 @@ function Equipo(props: Omit<EquipoDialogProps, "mode" | "onClose" | "onCreateAge
         )}
       </section>
 
-      <section aria-labelledby="equipo-salir" className="flex flex-col gap-2 border-t border-(--glass-line) pt-4">
-        <h3 id="equipo-salir" className="m-0 text-sm font-semibold">Tu participación</h3>
+      <section aria-labelledby="equipo-salir" className="flex flex-col gap-2 border-t border-(--border-subtle) pt-4">
+        <h3 id="equipo-salir" className="m-0 text-sm font-medium">Tu participación</h3>
         <p className="m-0 text-xs text-(--text-secondary)">Si sales, tus elementos privados pasan a tu espacio personal. Antes puedes descargar lo que creaste aquí.</p>
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="secondary" onPress={onExportOwn}>Descargar lo que creé</Button>
@@ -199,13 +199,13 @@ function Equipo(props: Omit<EquipoDialogProps, "mode" | "onClose" | "onCreateAge
 export function EquipoDialog({ mode, onClose, onCreateAgency, ...rest }: EquipoDialogProps) {
   const title = mode === "crear" ? "Crear agencia" : `Equipo de ${rest.workspace.name}`;
   const content = (
-    <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-(--glass-line) px-4 py-3">
-        <Icon name={mode === "crear" ? "mas" : "equipo"} className="size-4 text-(--accent-primary)" />
-        <Heading slot="title" className="m-0 grow text-base font-semibold">{title}</Heading>
-        <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" onPress={onClose}><Icon name="cerrar" /></Button>
+    <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-(--border-subtle) px-5 py-4">
+        <Icon name={mode === "crear" ? "mas" : "equipo"} className="size-4 text-(--text-secondary)" />
+        <Heading slot="title" className="m-0 grow text-base font-medium tracking-(--tracking-tight)">{title}</Heading>
+        <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" className="rounded-(--radius-pill)" onPress={onClose}><Icon name="cerrar" /></Button>
       </div>
-      <div className="min-h-0 overflow-y-auto px-4 py-4">
+      <div className="min-h-0 overflow-y-auto px-5 py-5">
         {mode === "crear" ? <CrearAgencia onCreate={onCreateAgency} /> : <Equipo {...rest} />}
       </div>
     </Dialog>

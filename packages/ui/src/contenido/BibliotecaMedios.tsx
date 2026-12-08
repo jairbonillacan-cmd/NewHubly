@@ -115,7 +115,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
   return (
     <div className="flex flex-col gap-4">
       {uso && (
-        <div className="flex flex-wrap items-center gap-3 rounded-xl border border-(--glass-line) bg-(--surface-raised) px-4 py-3">
+        <div className="flex flex-wrap items-center gap-3 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) px-4 py-3.5 shadow-(--shadow-soft)">
           <div className="flex min-w-0 grow flex-col gap-1.5">
             <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
               <span className="font-semibold text-(--text-primary)">Almacenamiento del espacio</span>
@@ -139,10 +139,10 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
         <form
           onSubmit={(event) => void subir(event)}
           aria-labelledby="biblioteca-subir-titulo"
-          className="flex flex-col gap-3 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-4"
+          className="flex flex-col gap-3 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) p-4 shadow-(--shadow-soft)"
         >
           <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 id="biblioteca-subir-titulo" className="m-0 text-sm font-semibold">Subir medio a la biblioteca</h3>
+            <h3 id="biblioteca-subir-titulo" className="m-0 text-sm font-medium">Subir medio a la biblioteca</h3>
             <span className="text-xs text-(--text-muted)">JPEG, PNG, WebP, GIF (hasta 8 MB) o MP4 (hasta 15 MB)</span>
           </div>
           <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
@@ -159,7 +159,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
                   setSubidaError(null);
                   setSubidaOk(null);
                 }}
-                className="min-h-11 w-full rounded-xl border border-(--border-control) bg-(--glass-field) px-3 py-2 text-sm text-(--text-primary) file:mr-3 file:rounded-lg file:border-0 file:bg-(--accent-primary-subtle) file:px-2.5 file:py-1 file:text-xs file:font-semibold file:text-(--accent-primary)"
+                className="min-h-11 w-full rounded-(--radius-input) border border-(--border-control) bg-(--surface-subtle) px-3 py-2 text-sm text-(--text-primary) file:mr-3 file:rounded-(--radius-pill) file:border-0 file:bg-(--action-primary) file:px-3 file:py-1 file:text-xs file:font-medium file:text-(--on-action-primary)"
               />
             </div>
 
@@ -170,7 +170,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
             >
               <Label>Marca (opcional)</Label>
               <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary) shadow-(--shadow-floating)">
                 <ListBox>
                   <ListBox.Item id={SIN_MARCA} textValue="Sin marca">Sin marca<ListBox.ItemIndicator /></ListBox.Item>
                   {marcasSubidaDisponibles.map((m) => (
@@ -208,7 +208,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
                   </Switch.Content>
                 </Switch>
               )}
-              <Button type="submit" variant="primary" className="min-h-11" isPending={subiendo}>
+              <Button type="submit" variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5" isPending={subiendo}>
                 {subiendo ? "Subiendo…" : "Subir archivo"}
               </Button>
             </div>
@@ -278,7 +278,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
       {medios === null ? (
         !error && (
           <ul aria-hidden="true" className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 xl:grid-cols-3">
-            {Array.from({ length: 3 }, (_, i) => <li key={i} className="min-h-48 rounded-xl bg-(--glass-hover)" />)}
+            {Array.from({ length: 3 }, (_, i) => <li key={i} className="min-h-48 rounded-(--radius-card) bg-(--surface-subtle)" />)}
           </ul>
         )
       ) : medios.length === 0 ? (
@@ -301,7 +301,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
             return (
               <li
                 key={medio.id}
-                className="hubly-card-hover flex flex-col overflow-hidden rounded-xl border border-(--glass-line) bg-(--surface-raised)"
+                className="hubly-card-hover flex flex-col overflow-hidden rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) shadow-(--shadow-soft)"
               >
                 <div className="flex aspect-video w-full items-center justify-center overflow-hidden bg-(--surface-subtle)">
                   {esVideo ? (
@@ -335,7 +335,7 @@ export function BibliotecaMedios(props: BibliotecaMediosProps) {
                     {medio.brandNombre && (
                       <Chip size="sm" variant="soft">
                         {medio.brandColor && (
-                          <span aria-hidden="true" className={`size-2 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[medio.brandColor]}`} />
+                          <span aria-hidden="true" className={`size-2 rounded-full border border-(--border-subtle) ${MARCA_COLOR_BG[medio.brandColor]}`} />
                         )}
                         {medio.brandNombre}
                       </Chip>

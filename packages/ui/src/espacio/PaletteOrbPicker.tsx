@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type KeyboardEvent } from "react";
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { HUBLY_ACCENTS, type HublyAccent } from "../landing/ThemeToggle";
 
 export interface PaletteOrbOption {
@@ -16,6 +16,8 @@ export interface PaletteOrbPickerProps {
   includeCustom?: boolean;
   label?: string;
   size?: "sm" | "md";
+  /** Elemento opcional que fluye en la misma fila visual (p. ej. selector de color personalizado), fuera del radiogroup. */
+  trailing?: ReactNode;
   className?: string;
 }
 
@@ -32,6 +34,7 @@ export function PaletteOrbPicker({
   includeCustom = false,
   label = "Paleta de acento",
   size = "md",
+  trailing,
   className = "",
 }: PaletteOrbPickerProps) {
   const items = options ?? (includeCustom ? HUBLY_ACCENTS : DEFAULT_ORBS);
@@ -65,54 +68,57 @@ export function PaletteOrbPicker({
   const orbBox = size === "sm" ? "h-8 w-8" : "h-9 w-9";
 
   return (
-    <div role="radiogroup" aria-label={label} className={`flex flex-wrap items-center gap-(--space-1) ${className}`.trim()}>
-      {items.map((option, index) => {
-        const selected = option.id === value;
-        const tabIndex = selected || (items.every((item) => item.id !== value) && index === 0) ? 0 : -1;
-        return (
-          <button
-            key={option.id}
-            ref={(node) => { refs.current[index] = node; }}
-            type="button"
-            role="radio"
-            aria-checked={selected}
-            aria-label={option.nombre}
-            title={option.nombre}
-            tabIndex={tabIndex}
-            data-acento={option.id}
-            data-selected={selected ? "true" : undefined}
-            onClick={() => onChange(option.id)}
-            onKeyDown={(event) => handleKeyDown(index, event)}
-            className="group relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-pill) focus-visible:outline-none"
-          >
-            <span
-              aria-hidden="true"
+    <div className={`flex flex-wrap items-center gap-(--space-1) ${className}`.trim()}>
+      <div role="radiogroup" aria-label={label} className="contents">
+        {items.map((option, index) => {
+          const selected = option.id === value;
+          const tabIndex = selected || (items.every((item) => item.id !== value) && index === 0) ? 0 : -1;
+          return (
+            <button
+              key={option.id}
+              ref={(node) => { refs.current[index] = node; }}
+              type="button"
+              role="radio"
+              aria-checked={selected}
+              aria-label={option.nombre}
+              title={option.nombre}
+              tabIndex={tabIndex}
               data-acento={option.id}
               data-selected={selected ? "true" : undefined}
-              className={`hubly-orb ${orbBox} inline-flex items-center justify-center group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-(--focus-ring-color)`}
+              onClick={() => onChange(option.id)}
+              onKeyDown={(event) => handleKeyDown(index, event)}
+              className="group relative inline-flex h-11 w-11 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-pill) focus-visible:outline-none"
             >
-              {selected ? (
-                <svg
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  className="text-(--accent-on-claro) drop-shadow-xs"
-                >
-                  <path d="M5 13l4 4L19 7" />
-                </svg>
-              ) : null}
-            </span>
-          </button>
-        );
-      })}
-      <span className="sr-only" aria-live="polite">
-        {items[activeIndex]?.nombre ?? ""}
-      </span>
+              <span
+                aria-hidden="true"
+                data-acento={option.id}
+                data-selected={selected ? "true" : undefined}
+                className={`hubly-orb ${orbBox} inline-flex items-center justify-center group-focus-visible:outline-2 group-focus-visible:outline-offset-2 group-focus-visible:outline-(--focus-ring-color)`}
+              >
+                {selected ? (
+                  <svg
+                    width="14"
+                    height="14"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="text-(--accent-on-claro) drop-shadow-xs"
+                  >
+                    <path d="M5 13l4 4L19 7" />
+                  </svg>
+                ) : null}
+              </span>
+            </button>
+          );
+        })}
+        <span className="sr-only" aria-live="polite">
+          {items[activeIndex]?.nombre ?? ""}
+        </span>
+      </div>
+      {trailing}
     </div>
   );
 }

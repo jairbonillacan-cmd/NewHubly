@@ -715,10 +715,10 @@ export function ChatScreen({
     setThreadRootId(message?.id ?? null);
   }, []);
 
-  if (accessLost) return <section className="hubly-glass rounded-2xl p-4" aria-labelledby="chat-access">
-    <h1 id="chat-access" className="text-lg font-semibold">Chat</h1>
+  if (accessLost) return <section className="hubly-surface-matte rounded-(--radius-surface) border border-(--border-pane) p-6 shadow-(--shadow-soft)" aria-labelledby="chat-access">
+    <h1 id="chat-access" className="text-lg font-medium tracking-(--tracking-tight)">Chat</h1>
     <p role="alert" className="mt-2 text-sm text-(--text-secondary)">{connectionError ?? "Chat o conversación no disponible."}</p>
-    <a href="/hub" className="mt-2 inline-flex min-h-11 items-center font-semibold text-(--accent-primary)">Volver al Hub</a>
+    <a href="/hub" className="hubly-pressable mt-3 inline-flex min-h-11 items-center rounded-(--radius-pill) bg-(--action-primary) px-4 text-sm font-medium text-(--on-action-primary)">Volver al Hub</a>
   </section>;
 
   const currentUploadProgress = currentId ? (uploadProgressByConversation[currentId] ?? null) : null;

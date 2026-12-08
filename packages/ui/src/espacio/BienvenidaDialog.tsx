@@ -160,11 +160,11 @@ export function BienvenidaDialog({
     return (
       <ModalOverlay isOpen={isOpen} onOpenChange={(open) => { if (!open) onClose(); }} isDismissable className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
         <Modal className="hubly-pop hubly-modal max-w-md">
-          <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
-            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pt-5 pb-4 sm:px-6">
+          <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+            <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pt-6 pb-4 sm:px-6">
               <div className="flex flex-col items-center gap-2 text-center">
                 <div className="hubly-corto-oculto"><Hubi pose="bienvenida" tamano={72} decorativo /></div>
-                <Heading slot="title" className="m-0 text-xl leading-tight font-bold tracking-(--tracking-tight)">
+                <Heading slot="title" className="m-0 text-xl leading-tight font-medium tracking-(--tracking-tight)">
                   ¡Te uniste a {workspaceName || "la agencia"}!
                 </Heading>
                 <p className="m-0 text-sm text-(--text-secondary)">
@@ -172,14 +172,14 @@ export function BienvenidaDialog({
                   {workspaceRole ? ROL_DESCRIPCION[workspaceRole] : "Ya puedes ver el trabajo compartido del equipo y tus borradores privados."}
                 </p>
               </div>
-              <p className="m-0 rounded-xl bg-(--glass-hover) px-3.5 py-2.5 text-xs leading-relaxed text-(--text-secondary)">
+              <p className="m-0 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5 text-xs leading-relaxed text-(--text-secondary)">
                 {workspaceRole === "viewer"
                   ? "Tu acceso es de solo lectura sobre el contenido compartido del equipo. Tus notas y pendientes personales siguen siendo privados."
                   : <>Lo que crees como <strong className="text-(--text-primary)">privado</strong> solo lo ves tú; cuando esté listo, puedes compartirlo con la agencia.</>}
               </p>
             </div>
-            <div className="shrink-0 border-t border-(--glass-line) px-5 pt-3 pb-4 sm:px-6">
-              <Button variant="primary" className="min-h-11" fullWidth onPress={onClose} autoFocus>Entrar al espacio</Button>
+            <div className="shrink-0 border-t border-(--border-subtle) px-5 pt-3.5 pb-4 sm:px-6">
+              <Button variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill)" fullWidth onPress={onClose} autoFocus>Entrar al espacio</Button>
             </div>
           </Dialog>
         </Modal>
@@ -190,7 +190,7 @@ export function BienvenidaDialog({
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => { if (!open && !ocupado) onClose(); }} isDismissable={!ocupado} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-md">
-        <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
+        <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
           <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 pt-5 pb-3 sm:px-6">
             <div className="flex items-center justify-between gap-2 text-xs text-(--text-muted)">
               <span aria-current="step">Paso {paso} de {totalPasos}</span>
@@ -198,7 +198,7 @@ export function BienvenidaDialog({
                 type="button"
                 disabled={ocupado}
                 onClick={onClose}
-                className="min-h-11 cursor-pointer rounded-lg px-2 text-xs font-semibold text-(--text-secondary) hover:bg-(--hover-acento) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--focus-ring-color)"
+                className="min-h-11 cursor-pointer rounded-(--radius-pill) px-2.5 text-xs font-medium text-(--text-secondary) hover:bg-(--surface-subtle) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-(--focus-ring-color)"
               >
                 Omitir por ahora
               </button>
@@ -216,7 +216,7 @@ export function BienvenidaDialog({
               <form id="onboarding-step-1" onSubmit={(event) => void avanzarPaso1(event)} className="flex flex-col gap-4" noValidate>
                 <div className="flex flex-col items-center gap-2 text-center">
                   <div className="hubly-corto-oculto"><Hubi pose="bienvenida" tamano={68} decorativo /></div>
-                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-xl leading-tight font-bold tracking-(--tracking-tight) outline-none">
+                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-xl leading-tight font-medium tracking-(--tracking-tight) outline-none">
                     ¡Te damos la bienvenida a Hubly!
                   </Heading>
                   <p className="m-0 text-sm text-(--text-secondary)">
@@ -232,9 +232,9 @@ export function BienvenidaDialog({
                 >
                   <Radio
                     value="marca"
-                    className={({ isSelected, isFocusVisible }) => `hubly-press flex cursor-pointer flex-col gap-0.5 rounded-xl border p-3 text-left outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary) bg-(--accent-primary-subtle)" : "border-(--glass-line) bg-(--surface-raised)"}`}
+                    className={({ isSelected, isFocusVisible }) => `hubly-pressable flex cursor-pointer flex-col gap-0.5 rounded-(--radius-card) border p-3.5 text-left outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--action-primary) bg-(--surface-subtle)" : "border-(--border-pane) bg-(--surface-raised)"}`}
                   >
-                    <span className="text-sm font-semibold text-(--text-primary)">Tu marca</span>
+                    <span className="text-sm font-medium text-(--text-primary)">Tu marca</span>
                     <span className="text-xs text-(--text-secondary)">
                       Sigue en {workspaceName ? `«${workspaceName}»` : "tu espacio privado"}: sin ruido de equipo ni permisos.
                     </span>
@@ -243,9 +243,9 @@ export function BienvenidaDialog({
                   {onCreateAgency && (
                     <Radio
                       value="agencia"
-                      className={({ isSelected, isFocusVisible }) => `hubly-press flex cursor-pointer flex-col gap-0.5 rounded-xl border p-3 text-left outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary) bg-(--accent-primary-subtle)" : "border-(--glass-line) bg-(--surface-raised)"}`}
+                      className={({ isSelected, isFocusVisible }) => `hubly-pressable flex cursor-pointer flex-col gap-0.5 rounded-(--radius-card) border p-3.5 text-left outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--action-primary) bg-(--surface-subtle)" : "border-(--border-pane) bg-(--surface-raised)"}`}
                     >
-                      <span className="text-sm font-semibold text-(--text-primary)">Tu agencia</span>
+                      <span className="text-sm font-medium text-(--text-primary)">Tu agencia</span>
                       <span className="text-xs text-(--text-secondary)">
                         Crea un espacio para tu equipo, separa borradores y gestiona varias marcas.
                       </span>
@@ -267,7 +267,7 @@ export function BienvenidaDialog({
             {tienePasoMarca && paso === 2 && (
               <form id="onboarding-step-2" onSubmit={(event) => void avanzarPasoMarca(event)} className="flex flex-col gap-4" noValidate>
                 <div className="flex flex-col gap-1">
-                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-lg font-bold tracking-(--tracking-tight) outline-none">
+                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-lg font-medium tracking-(--tracking-tight) outline-none">
                     Crea tu primera marca (opcional)
                   </Heading>
                   <p className="m-0 text-sm text-(--text-secondary)">
@@ -288,9 +288,9 @@ export function BienvenidaDialog({
                         key={opcion.id}
                         value={opcion.id}
                         aria-label={opcion.nombre}
-                        className={({ isSelected, isFocusVisible }) => `hubly-press flex size-11 cursor-pointer items-center justify-center rounded-xl border-2 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary)" : "border-transparent hover:border-(--glass-line-strong)"}`}
+                        className={({ isSelected, isFocusVisible }) => `hubly-pressable flex size-11 cursor-pointer items-center justify-center rounded-(--radius-control) border-2 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--action-primary)" : "border-transparent hover:border-(--border-pane)"}`}
                       >
-                        <span aria-hidden="true" className={`size-8 rounded-lg border border-(--glass-line-strong) ${MARCA_COLOR_BG[opcion.id]}`} />
+                        <span aria-hidden="true" className={`size-8 rounded-(--radius-control) border border-(--border-subtle) ${MARCA_COLOR_BG[opcion.id]}`} />
                       </Radio>
                     ))}
                   </RadioGroup>
@@ -303,7 +303,7 @@ export function BienvenidaDialog({
             {paso === pasoAccion && (
               <form id="onboarding-step-final" onSubmit={(event) => void finalizar(event)} className="flex flex-col gap-4" noValidate>
                 <div className="flex flex-col gap-1">
-                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-lg font-bold tracking-(--tracking-tight) outline-none">
+                  <Heading slot="title" ref={headingRef} tabIndex={-1} className="m-0 text-lg font-medium tracking-(--tracking-tight) outline-none">
                     Tu primera acción real
                   </Heading>
                   <p className="m-0 text-sm text-(--text-secondary)">
@@ -317,17 +317,17 @@ export function BienvenidaDialog({
                     orientation="horizontal"
                     value={accionTipo}
                     onChange={(v) => { setAccionTipo(v as "pendiente" | "pieza"); setError(null); }}
-                    className="grid grid-cols-2 gap-1.5 rounded-xl bg-(--glass-hover) p-1"
+                    className="grid grid-cols-2 gap-1 rounded-(--radius-pill) bg-(--surface-subtle) p-1"
                   >
                     <Radio
                       value="pieza"
-                      className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-lg text-xs font-semibold outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-(--bento-card-shadow)" : "text-(--text-secondary)"}`}
+                      className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-(--radius-pill) text-xs font-medium outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-soft)" : "text-(--text-secondary)"}`}
                     >
                       Primera pieza
                     </Radio>
                     <Radio
                       value="pendiente"
-                      className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-lg text-xs font-semibold outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-(--bento-card-shadow)" : "text-(--text-secondary)"}`}
+                      className={({ isSelected, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-(--radius-pill) text-xs font-medium outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-soft)" : "text-(--text-secondary)"}`}
                     >
                       Pendiente de hoy
                     </Radio>
@@ -354,7 +354,7 @@ export function BienvenidaDialog({
                       <Radio
                         key={c.id}
                         value={c.id}
-                        className={({ isSelected, isFocusVisible }) => `hubly-press flex min-h-11 cursor-pointer items-center rounded-lg border px-3 text-xs font-semibold outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary) bg-(--accent-primary-subtle) text-(--accent-primary)" : "border-(--glass-line) bg-(--surface-raised) text-(--text-secondary)"}`}
+                        className={({ isSelected, isFocusVisible }) => `hubly-pressable flex min-h-11 cursor-pointer items-center rounded-(--radius-pill) border px-3.5 text-xs font-medium outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--action-primary) bg-(--action-primary) text-(--on-action-primary)" : "border-(--border-pane) bg-(--surface-raised) text-(--text-secondary)"}`}
                       >
                         {c.label}
                       </Radio>
@@ -367,28 +367,28 @@ export function BienvenidaDialog({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-(--glass-line) px-5 pt-3 pb-4 sm:px-6">
+          <div className="flex shrink-0 items-center justify-between gap-2 border-t border-(--border-subtle) px-5 pt-3.5 pb-4 sm:px-6">
             {paso === 1 && (
-              <Button type="submit" form="onboarding-step-1" variant="primary" className="min-h-11" fullWidth isPending={ocupado}>
+              <Button type="submit" form="onboarding-step-1" variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill)" fullWidth isPending={ocupado}>
                 {ocupado ? "Creando agencia…" : contexto === "agencia" && onCreateAgency ? "Crear agencia y seguir" : "Continuar"}
               </Button>
             )}
             {tienePasoMarca && paso === 2 && (
               <>
-                <Button type="button" variant="ghost" className="min-h-11" isDisabled={ocupado} onPress={() => setPaso(pasoAccion)}>
+                <Button type="button" variant="ghost" className="hubly-pressable min-h-11 rounded-(--radius-pill)" isDisabled={ocupado} onPress={() => setPaso(pasoAccion)}>
                   Saltar
                 </Button>
-                <Button type="submit" form="onboarding-step-2" variant="primary" className="min-h-11 grow" isPending={ocupado}>
+                <Button type="submit" form="onboarding-step-2" variant="primary" className="hubly-pressable min-h-11 grow rounded-(--radius-pill)" isPending={ocupado}>
                   {ocupado ? "Creando marca…" : nombreMarca.trim() ? "Crear marca y seguir" : "Continuar"}
                 </Button>
               </>
             )}
             {paso === pasoAccion && (
               <>
-                <Button type="button" variant="ghost" className="min-h-11" isDisabled={ocupado} onPress={onClose}>
+                <Button type="button" variant="ghost" className="hubly-pressable min-h-11 rounded-(--radius-pill)" isDisabled={ocupado} onPress={onClose}>
                   Ir directo al Hub
                 </Button>
-                <Button type="submit" form="onboarding-step-final" variant="primary" className="min-h-11 grow" isPending={ocupado}>
+                <Button type="submit" form="onboarding-step-final" variant="primary" className="hubly-pressable min-h-11 grow rounded-(--radius-pill)" isPending={ocupado}>
                   {ocupado ? "Guardando…" : primerTexto.trim() ? "Guardar y empezar" : "Empezar"}
                 </Button>
               </>

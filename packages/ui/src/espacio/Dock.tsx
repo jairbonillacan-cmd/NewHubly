@@ -173,7 +173,7 @@ function SelectorColor({ seleccionado, valor }: { seleccionado: boolean; valor: 
           ? <span className="hubly-acento-elegido size-7 rounded-full" />
           : <span className="flex size-7 items-center justify-center rounded-full border border-dashed border-(--border-control) text-(--text-secondary)"><Icon name="mas" /></span>}
       </Button>
-      <Popover.Content placement="left" className="hubly-pop-surface w-64 rounded-2xl p-3 text-(--text-primary)">
+      <Popover.Content placement="left" className="hubly-pop-surface w-64 rounded-(--radius-modal) border border-(--border-pane) p-3.5 text-(--text-primary) shadow-(--shadow-floating)">
         <Popover.Dialog aria-label="Color de acento personalizado" className="hubly-sin-anillo outline-none">
           {color && (
             <ColorPicker value={color} onChange={aplicar}>
@@ -248,10 +248,13 @@ function TemaYAcento({ distribucion, onDistribucion }: { distribucion: LayoutId;
       </div>
       <div className="flex flex-col gap-2">
         <span className="flex justify-between"><span className={SECCION}>Acento</span><span className="text-xs text-(--text-muted)">{accentName}</span></span>
-        <div className="flex flex-wrap items-center gap-1">
-          <PaletteOrbPicker value={accent} onChange={setAccentValue} label="Color de acento" size="sm" />
-          <SelectorColor seleccionado={accent === "personalizado"} valor={accentColor} />
-        </div>
+        <PaletteOrbPicker
+          value={accent}
+          onChange={setAccentValue}
+          label="Color de acento"
+          size="sm"
+          trailing={<SelectorColor seleccionado={accent === "personalizado"} valor={accentColor} />}
+        />
       </div>
       <div className="flex flex-col gap-2">
         <span className={SECCION}>Navegación</span>

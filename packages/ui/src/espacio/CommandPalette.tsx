@@ -114,13 +114,28 @@ export function CommandPalette({
   const [active, setActive] = useState(0);
   const listId = useId();
   const listRef = useRef<HTMLUListElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const placeholder = useTypedPlaceholder(isOpen && query === "", examples);
 
   useEffect(() => {
-    if (isOpen) {
-      setQuery("");
-      setActive(0);
-    }
+    if (!isOpen) return;
+    setQuery("");
+    setActive(0);
+    // Evita el autoFocus síncrono en el primer frame: en equipos Windows con pantalla táctil
+    // react-aria retiene el ModalOverlay oculto 600 ms esperando un teclado virtual inexistente.
+    let f1 = 0;
+    let f2 = 0;
+    let f3 = 0;
+    f1 = window.requestAnimationFrame(() => {
+      f2 = window.requestAnimationFrame(() => {
+        f3 = window.requestAnimationFrame(() => inputRef.current?.focus());
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(f1);
+      window.cancelAnimationFrame(f2);
+      window.cancelAnimationFrame(f3);
+    };
   }, [isOpen]);
 
   const options = useMemo<Option[]>(() => {
@@ -210,11 +225,11 @@ export function CommandPalette({
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={onOpenChange} isDismissable className="hubly-palette-overlay hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-sm">
       <Modal className="hubly-palette hubly-modal max-w-2xl">
-        <Dialog aria-label="Buscar o ejecutar" className="hubly-pop-surface flex flex-col overflow-hidden rounded-3xl text-(--text-primary) outline-none">
-          <div className="flex shrink-0 items-center gap-4 border-b border-(--glass-line) px-6">
+        <Dialog aria-label="Buscar o ejecutar" className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+          <div className="flex shrink-0 items-center gap-4 border-b border-(--border-subtle) px-6">
             <Icon name="buscar" className="size-6 shrink-0 text-(--text-muted)" strokeWidth={2.25} />
             <input
-              autoFocus
+              ref={inputRef}
               role="combobox"
               aria-expanded="true"
               aria-controls={listId}
@@ -233,7 +248,7 @@ export function CommandPalette({
             {groups.map(({ group, items }) =>
               items.length === 0 ? null : (
                 <li key={group} role="presentation">
-                  <p className="m-0 px-6 pt-5 pb-2 text-xs font-bold tracking-(--tracking-widest) text-(--text-muted) uppercase">{group}</p>
+                  <p className="m-0 px-6 pt-5 pb-2 text-xs font-medium tracking-(--tracking-widest) text-(--text-muted) uppercase">{group}</p>
                   <ul role="group" aria-label={group} className="m-0 list-none p-0">
                     {items.map(({ option, index }) => (
                       <li
@@ -244,18 +259,18 @@ export function CommandPalette({
                         data-index={index}
                         onMouseMove={() => setActive(index)}
                         onClick={() => runOption(option)}
-                        className="hubly-palette-row group flex cursor-pointer items-center gap-4 px-6 py-3 aria-selected:bg-(--accent-primary-subtle)"
+                        className="hubly-palette-row group flex cursor-pointer items-center gap-4 px-6 py-3 aria-selected:bg-(--surface-subtle)"
                       >
-                        <span aria-hidden="true" className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-(--glass-hover) text-(--text-secondary) transition-colors group-aria-selected:bg-(--accent-primary) group-aria-selected:text-(--text-on-accent)">
+                        <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-(--radius-control) bg-(--surface-subtle) text-(--text-secondary) transition-colors group-aria-selected:bg-(--action-primary) group-aria-selected:text-(--on-action-primary)">
                           {option.brandColor
                             ? <span className={`size-3.5 rounded-full ${MARCA_COLOR_BG[option.brandColor]} ring-2 ring-(--surface-raised)`} />
-                            : <Icon name={option.icon} className="size-5" />}
+                            : <Icon name={option.icon} className="size-4.5" />}
                         </span>
                         <span className="flex min-w-0 grow flex-col">
-                          <span className="truncate text-base font-semibold group-aria-selected:text-(--accent-primary)">{option.label}</span>
+                          <span className="truncate text-base font-medium text-(--text-primary)">{option.label}</span>
                           {option.hint && <span className="truncate text-sm text-(--text-secondary)">{option.hint}</span>}
                         </span>
-                        <Icon name="chevron" className="size-4 shrink-0 text-(--text-muted) transition-transform group-aria-selected:translate-x-0.5 group-aria-selected:text-(--accent-primary)" />
+                        <Icon name="chevron" className="size-4 shrink-0 text-(--text-muted) transition-transform group-aria-selected:translate-x-0.5 group-aria-selected:text-(--text-primary)" />
                       </li>
                     ))}
                   </ul>
@@ -273,7 +288,7 @@ export function CommandPalette({
               </li>
             )}
           </ul>
-          <div aria-hidden="true" className="flex shrink-0 items-center gap-4 border-t border-(--glass-line) bg-(--glass-hover) px-6 py-3 text-xs text-(--text-secondary)">
+          <div aria-hidden="true" className="flex shrink-0 items-center gap-4 border-t border-(--border-subtle) bg-(--surface-subtle) px-6 py-3 text-xs text-(--text-secondary)">
             <span className="flex items-center gap-1.5"><Kbd><Kbd.Content>↑</Kbd.Content></Kbd><Kbd><Kbd.Content>↓</Kbd.Content></Kbd> Navegar</span>
             <span className="flex items-center gap-1.5"><Kbd><Kbd.Content>↵</Kbd.Content></Kbd> Abrir</span>
             <button type="button" tabIndex={-1} onClick={close} className="ml-auto flex cursor-pointer items-center gap-1.5 border-0 bg-transparent p-0 text-xs text-(--text-secondary)"><Kbd><Kbd.Content>Esc</Kbd.Content></Kbd> Cerrar</button>
