@@ -40,6 +40,7 @@ export interface HoyPanelProps {
   onChangeVisibility?: ((id: string, visibility: EspacioVisibility) => void) | undefined;
   onClearFilter: () => void;
   onClose?: (() => void) | undefined;
+  variante?: "glass" | "matte" | undefined;
   className?: string | undefined;
 }
 
@@ -93,7 +94,7 @@ const AVISO_BADGE: Record<EspacioAprobacionAviso["tipo"], { label: string; class
   vencido: { label: "Enlace vencido", className: "bg-(--status-danger-bg) text-(--status-danger-text)" },
 };
 
-export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
+export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, variante = "glass", className }: HoyPanelProps) {
   const notesById = new Map(notes.map((note) => [note.id, note]));
   const hayPiezasEditorial = Boolean(
     !filter
@@ -116,6 +117,7 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       title={filter === "vencidos" ? "Hoy · solo vencidos" : filter === "hoy" ? "Hoy · solo para hoy" : "Hoy"}
       icon="hoy"
       onClose={onClose}
+      variante={variante}
       className={className}
       actions={
         (calendarioChip || filter) && (

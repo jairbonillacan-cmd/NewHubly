@@ -168,7 +168,7 @@ describe('Preferencias por persona (#83 y #387)', () => {
     const clk1 = { now: () => new Date('2026-12-07T18:00:00.000Z'), todayString: () => '2026-12-07' };
     const clk2 = { now: () => new Date('2026-12-08T10:00:00.000Z'), todayString: () => '2026-12-08' };
     expect(await getUserPreferences(repo, { userId: 'u-1' })).toEqual({
-      wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light', onboardingCompletedAt: null,
+      wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'side_by_side', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light', onboardingCompletedAt: null,
     });
     await saveUserPreferences(repo, { wallpaper: 'tinta', panelOpacity: 64 }, { userId: 'u-1' });
     const done1 = await completeUserOnboarding(repo, clk1, { userId: 'u-1' });
@@ -177,7 +177,7 @@ describe('Preferencias por persona (#83 y #387)', () => {
     expect((await completeUserOnboarding(repo, clk2, { userId: 'u-1' })).onboardingCompletedAt).toBe('2026-12-07T18:00:00.000Z');
     // Un cambio posterior de tema conserva onboardingCompletedAt y tampoco acepta falsificarlo en el patch.
     const saved = await saveUserPreferences(repo, { theme: 'dark', onboardingCompletedAt: null } as never, { userId: 'u-1' });
-    expect(saved).toMatchObject({ wallpaper: 'tinta', panelOpacity: 64, theme: 'dark', layoutMode: 'free', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
+    expect(saved).toMatchObject({ wallpaper: 'tinta', panelOpacity: 64, theme: 'dark', layoutMode: 'side_by_side', onboardingCompletedAt: '2026-12-07T18:00:00.000Z' });
     // Si el repositorio implementa markOnboardingCompleted atómico, completeUserOnboarding lo usa directamente sin read-modify-write.
     let atomicCalled = 0;
     const atomicRepo = {

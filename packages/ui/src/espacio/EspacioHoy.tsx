@@ -473,8 +473,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
     { id: "fondo", label: "Cambiar fondo", hint: "Elige el fondo de tu espacio", icon: "imagen", run: () => setTimeout(openBackground, 0) },
     prefs.distribucion === "enfoque"
-      ? { id: "libre", label: "Salir del modo enfoque", hint: "Vuelven todos tus paneles", icon: "libre", run: () => setPrefs({ distribucion: "libre" }) }
+      ? { id: "lado", label: "Salir del modo enfoque", hint: "Vuelve tu espacio estructurado", icon: "lado", run: () => setPrefs({ distribucion: "lado" }) }
       : { id: "enfoque", label: "Modo enfoque", hint: "Solo el panel de Hoy", icon: "enfoque", run: () => setPrefs({ distribucion: "enfoque" }) },
+    prefs.distribucion === "libre"
+      ? { id: "estructurada", label: "Cambiar a vista estructurada", hint: "Notas a la izquierda y operación a la derecha", icon: "lado", run: () => setPrefs({ distribucion: "lado" }) }
+      : { id: "libre", label: "Abrir lienzo libre", hint: "Organiza los paneles a tu gusto", icon: "libre", run: () => setPrefs({ distribucion: "libre" }) },
     { id: "tema", label: theme === "dark" ? "Cambiar a tema claro" : "Cambiar a tema oscuro", hint: "Cambia los colores de tu espacio", icon: theme === "dark" ? "sol" : "luna", run: () => setTheme(theme === "dark" ? "light" : "dark") },
     ...(props.profile ? [{ id: "perfil", label: "Editar perfil", hint: "Tu nombre y tu foto", icon: "usuario" as const, run: () => setTimeout(() => setProfileOpen(true), 0) }] : []),
     { id: "agencia", label: "Crear agencia", hint: "Para trabajar con tu equipo", icon: "mas", run: () => setTimeout(() => setTeamMode("crear"), 0) },
@@ -551,6 +554,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
     return { etiqueta, cantidad: n, onAbrir: () => selectHerramienta("calendario") };
   })() : undefined;
 
+  const fondoVisible = prefs.fondo === "imagen" && !wallpaperUrl ? "contornos" : prefs.fondo;
+  const enLienzo = !chat?.active && desktop && layout === "libre" && herramienta === "hoy";
+  const panelVariante = esFondoDeImagen(fondoVisible) || enLienzo ? "glass" : "matte";
+
   const hoyPanel = (className: string) => (
     <HoyPanel
       todos={todos}
@@ -567,6 +574,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}
+      variante={panelVariante}
       className={className}
     />
   );
@@ -582,6 +590,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       onCreateTodoFromNote={linkCaptureToNote}
       onCreateNote={() => void createNote()}
       onClose={() => setPrefs({ paneles: { nota: false } })}
+      variante={panelVariante}
       className={className}
     />
   );
@@ -595,10 +604,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
       loadingMoreNotes={props.loadingMoreNotes}
       onLoadMoreNotes={props.onLoadMoreNotes}
       onClose={() => setPrefs({ paneles: { notas: false } })}
+      variante={panelVariante}
       className={className}
     />
   );
-  const enLienzo = !chat?.active && desktop && layout === "libre" && herramienta === "hoy";
   // El fondo se elige desde la tuerca; el selector se ancla, invisible, a la barra del lienzo.
   const barraProps: Omit<LienzoBarraProps, "lienzo"> = {
     layout, onLayout: (distribucion) => setPrefs({ distribucion }), onOpenFondo: openBackground,
@@ -617,7 +626,6 @@ export function EspacioHoy(props: EspacioHoyProps) {
     ...widgets.lienzo.map((id) => ({ id: `widget-${id}`, rect: WIDGET_INICIAL[id], node: <WidgetPanel id={id} {...widgetDatos} /> })),
   ];
 
-  const fondoVisible = prefs.fondo === "imagen" && !wallpaperUrl ? "contornos" : prefs.fondo;
   return (
     // Marco fijo (#105): en escritorio, una cuadrícula con la barra superior, el carril y el dock fijos; solo el contenido se desliza.
     <div ref={rootRef} className={`relative isolate min-h-dvh text-(--text-primary) lg:grid lg:h-dvh lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[var(--frame-topbar-h)_minmax(0,1fr)_auto] lg:gap-3 lg:overflow-hidden lg:p-3 ${esFondoDeImagen(fondoVisible) ? "hubly-fondo-imagen" : ""} ${chat?.active ? "flex h-dvh flex-col overflow-hidden" : ""}`}>
@@ -642,9 +650,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
           onOpenTeam={() => setTeamMode("equipo")}
           toolName={chat?.active ? "Chat" : herramientaPorId(herramienta).nombre}
           panels={prefs.paneles}
-          onTogglePanel={(id) => setPrefs({ distribucion: layout === "enfoque" ? "libre" : layout, paneles: { [id]: !prefs.paneles[id] } })}
+          onTogglePanel={(id) => setPrefs({ distribucion: layout === "enfoque" ? "lado" : layout, paneles: { [id]: !prefs.paneles[id] } })}
           focusMode={layout === "enfoque"}
-          onToggleFocus={() => setPrefs({ distribucion: layout === "enfoque" ? "libre" : "enfoque" })}
+          onToggleFocus={() => setPrefs({ distribucion: layout === "enfoque" ? "lado" : "enfoque" })}
           userEmail={props.userEmail}
           userName={profileName}
           avatarUrl={avatarUrl}
@@ -667,6 +675,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
           cargando={switching}
           habilitadas={habilitadas}
           hoyPendientes={overdueCount + todayCount}
+          onOpenApariencia={openBackgroundArriba}
         />
       </div>
 
@@ -702,6 +711,14 @@ export function EspacioHoy(props: EspacioHoyProps) {
           widgets: WIDGETS.map((widget) => ({ id: widget.id, nombre: widget.nombre, puesto: widgets.puestos.includes(widget.id) })),
           onWidget: (id) => { const widget = WIDGETS.find((entry) => entry.id === id); if (widget) toggleWidget(widget.id); },
         }} />
+      ) : layout === "lado" && panels.hoy && sideCount > 0 ? (
+      <div data-hub-vista="estructurada" className="flex flex-col gap-3 lg:grid lg:min-h-144 lg:grow lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:gap-4">
+        <div className="order-2 flex min-h-0 flex-col gap-3 lg:order-1">
+          {panels.nota && notaPanel(panels.notas ? "min-h-72 lg:grow-[1.25]" : "min-h-72 lg:grow")}
+          {panels.notas && notasPanel(panels.nota ? "lg:grow-[0.85]" : "lg:grow")}
+        </div>
+        {hoyPanel("order-1 max-h-160 lg:order-2 lg:max-h-none")}
+      </div>
       ) : (
       <div className={`flex flex-col gap-3 lg:min-h-144 lg:grow ${gridClass}`}>
         {panels.hoy && hoyPanel(`max-h-160 lg:max-h-none ${hoyClass}`)}
@@ -727,7 +744,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
         </div>
       </div>}
 
-      <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--glass-radius-access-card) p-2 lg:hidden">
+      <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--radius-card) p-2 shadow-(--shadow-pill) lg:hidden">
         {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
         <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
           <Button

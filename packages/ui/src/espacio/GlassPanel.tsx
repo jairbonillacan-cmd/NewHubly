@@ -12,21 +12,27 @@ export interface GlassPanelProps {
   onClose?: (() => void) | undefined;
   children: ReactNode;
   className?: string | undefined;
+  /** «glass» para lienzo o fondos ilustrados; «matte» para la vista estructurada limpia de Diseño v2. */
+  variante?: "glass" | "matte" | undefined;
   /** Escalón de la animación de entrada (0 a 4). */
   retraso?: 0 | 1 | 2 | 3 | 4;
 }
 
-/** Panel de cristal con cabecera (icono, título, acciones y cerrar), como en la propuesta B (#75, sección 1). */
-export function GlassPanel({ id, title, icon, actions, onClose, children, className, retraso = 0 }: GlassPanelProps) {
+/** Panel de cristal o superficie mate squircle con cabecera (icono, título, acciones y cerrar). */
+export function GlassPanel({ id, title, icon, actions, onClose, children, className, variante = "glass", retraso = 0 }: GlassPanelProps) {
   const headingId = id ? `${id}-titulo` : undefined;
+  const surfaceClass = variante === "matte"
+    ? "hubly-surface-matte border border-(--border-pane) shadow-(--shadow-soft)"
+    : "hubly-glass rounded-(--radius-card)";
   return (
     <section
       id={id}
       aria-labelledby={headingId}
       data-delay={retraso || undefined}
-      className={`hubly-glass hubly-ui-enter flex min-h-0 flex-col overflow-hidden rounded-2xl text-(--text-primary) ${className ?? ""}`}
+      data-panel-variante={variante}
+      className={`${surfaceClass} hubly-ui-enter flex min-h-0 flex-col overflow-hidden text-(--text-primary) ${className ?? ""}`}
     >
-      <div data-lienzo-asa className="flex items-center gap-2.5 border-b border-(--glass-line) py-2.5 pr-2.5 pl-3.5">
+      <div data-lienzo-asa className="flex items-center gap-2.5 border-b border-(--border-subtle) py-2.5 pr-2.5 pl-4">
         <span className="text-(--accent-primary)">
           <Icon name={icon} />
         </span>
