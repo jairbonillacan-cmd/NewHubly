@@ -67,18 +67,18 @@ export function CalendarioSemana({
               const id = e.dataTransfer?.getData("text/plain");
               if (id) onDropPieceOnDate(id, day.date);
             }}
-            className={`flex min-h-48 flex-col gap-2 rounded-xl border p-2.5 transition-colors ${
+            className={`flex min-h-48 flex-col gap-2 rounded-(--radius-card) border p-3 transition-colors ${
               dragOverDate === day.date
-                ? "border-(--accent-primary) bg-(--accent-primary-subtle)"
-                : "border-(--border-subtle) bg-(--surface-raised)"
+                ? "border-(--action-primary) bg-(--surface-interactive)"
+                : "border-(--border-pane) bg-(--surface-raised)"
             }`}
           >
             <header className="flex items-center justify-between gap-1 border-b border-(--border-subtle) pb-2">
               <div className="flex items-center gap-1.5">
-                <span className="text-xs font-semibold text-(--text-secondary)">{day.weekdayLabel}</span>
+                <span className="text-xs font-medium text-(--text-muted)">{day.weekdayLabel}</span>
                 <span
-                  className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-bold ${
-                    day.isToday ? "bg-(--accent-primary) text-(--text-on-accent)" : "text-(--text-primary)"
+                  className={`inline-flex size-6 items-center justify-center rounded-full text-xs font-semibold tabular-nums ${
+                    day.isToday ? "bg-(--action-primary) text-(--on-action-primary)" : "text-(--text-primary)"
                   }`}
                 >
                   {day.dayNumber}

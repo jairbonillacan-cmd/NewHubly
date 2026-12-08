@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Chip, Input, Label, Switch, TextField } from "@heroui/react";
+import { Button, Input, Label, Switch, TextField } from "@heroui/react";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { Dialog, Heading, Modal, ModalOverlay, Radio, RadioGroup, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Hubi } from "../components/brand/Hubi";
@@ -16,6 +16,7 @@ import {
 import { formatBytes } from "../contenido/types";
 import { Icon } from "../espacio/icons";
 import { SegmentedPillTabs } from "../espacio/SegmentedPillTabs";
+import { EmptyWell, FloatingSheet, MatteCard, MetaChip, PageHeader, PillButton } from "../primitives";
 
 // Pantalla de Clientes (Fase 2 + Diseño v2): tarjetas cuadradas 1:1 y lobby de marca con datos reales.
 
@@ -160,7 +161,7 @@ export function ClientesPanel(props: ClientesPanelProps) {
   );
 
   return (
-    <section aria-labelledby="clientes-titulo" className="hubly-surface-matte hubly-ui-enter flex min-h-96 grow flex-col gap-4 rounded-(--radius-pane) border border-(--border-pane) p-4 shadow-(--shadow-soft) lg:p-5">
+    <section aria-labelledby="clientes-titulo" className="hubly-flow-in flex min-h-96 grow flex-col gap-5">
       {marcaAbierta ? (
         <MarcaLobby
           marca={marcaAbierta}
@@ -177,23 +178,21 @@ export function ClientesPanel(props: ClientesPanelProps) {
         />
       ) : (
         <>
-          <header className="flex flex-wrap items-center gap-3">
-            <div className="flex min-w-0 grow flex-col">
-              <h2 id="clientes-titulo" className="m-0 text-xl font-semibold tracking-(--tracking-tight)">Clientes</h2>
-              <p className="m-0 text-sm text-(--text-secondary)">
-                {props.puedeCompartir ? "Las marcas con las que trabaja tu equipo." : "Las marcas con las que trabajas."} Cada pieza del calendario puede llevar una.
-              </p>
-            </div>
-            {props.cargando && <span role="status" className="text-xs text-(--text-muted)">Actualizando…</span>}
-            {puedeGestionar && marcas !== null && (
-              <Button variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill)" onPress={() => setFormulario({ modo: "crear" })}>
-                Nueva marca
-              </Button>
-            )}
-          </header>
+          <PageHeader
+            titleId="clientes-titulo"
+            title="Clientes"
+            subtitle={props.puedeCompartir ? "Las marcas con las que trabaja tu equipo." : "Las marcas con las que trabajas."}
+            status={props.cargando ? <span role="status" className="text-xs text-(--text-muted)">Actualizando…</span> : undefined}
+            actions={puedeGestionar && marcas !== null ? (
+              <PillButton tone="primary" onClick={() => setFormulario({ modo: "crear" })}>
+                <Icon name="mas" className="size-4" />
+                <span>Nueva marca</span>
+              </PillButton>
+            ) : undefined}
+          />
 
           {props.error && (
-            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-(--radius-input) bg-(--status-danger-bg) px-4 py-3 text-sm text-(--status-danger-text)">
+            <div role="alert" className="flex flex-wrap items-center gap-3 rounded-(--radius-card) bg-(--status-danger-bg) px-4 py-3 text-sm text-(--status-danger-text)">
               <span className="grow">{props.error}</span>
               {props.onReintentar && (
                 <Button variant="ghost" className="min-h-11 font-semibold" onPress={props.onReintentar}>Reintentar</Button>
@@ -204,7 +203,7 @@ export function ClientesPanel(props: ClientesPanelProps) {
           {marcas === null ? (
             !props.error && (
               <ul aria-hidden="true" className="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
-                {Array.from({ length: 3 }, (_, i) => <li key={i} className="min-h-48 rounded-(--radius-card) bg-(--surface-raised) sm:aspect-square" />)}
+                {Array.from({ length: 3 }, (_, i) => <li key={i} className="hubly-surface-matte min-h-48 sm:aspect-square" />)}
               </ul>
             )
           ) : marcas.length === 0 ? (
@@ -212,13 +211,13 @@ export function ClientesPanel(props: ClientesPanelProps) {
           ) : (
             <>
               {archivadas.length > 0 ? (
-                <Tabs selectedKey={pestanaVisible} onSelectionChange={(key) => setPestana(key as Pestana)} className="flex grow flex-col gap-4">
-                  <TabList aria-label="Mostrar marcas" className="flex flex-nowrap gap-1 self-start overflow-x-auto rounded-(--radius-pill) bg-(--surface-raised) p-1 shadow-(--shadow-soft)">
+                <Tabs selectedKey={pestanaVisible} onSelectionChange={(key) => setPestana(key as Pestana)} className="flex grow flex-col gap-5">
+                  <TabList aria-label="Mostrar marcas" className="flex flex-nowrap gap-1 self-start overflow-x-auto rounded-(--radius-pill) bg-(--surface-subtle) p-1">
                     {([["activas", `Activas · ${activas.length}`], ["archivadas", `Archivadas · ${archivadas.length}`]] as const).map(([id, texto]) => (
                       <Tab
                         key={id}
                         id={id}
-                        className={({ isSelected, isFocusVisible }) => `hubly-pressable flex min-h-10 shrink-0 cursor-pointer items-center rounded-(--radius-pill) border border-transparent px-4 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--action-primary) font-semibold text-(--on-action-primary) shadow-(--shadow-soft)" : "text-(--text-secondary) hover:text-(--text-primary)"}`}
+                        className={({ isSelected, isFocusVisible }) => `hubly-pressable flex min-h-10 shrink-0 cursor-pointer items-center rounded-(--radius-pill) border border-transparent px-4 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--shadow-soft)" : "text-(--text-secondary) hover:text-(--text-primary)"}`}
                       >
                         {texto}
                       </Tab>
@@ -226,18 +225,19 @@ export function ClientesPanel(props: ClientesPanelProps) {
                   </TabList>
                   <TabPanel id={pestanaVisible} className="flex grow flex-col outline-none">
                     {visibles.length === 0 ? (
-                      <div role="status" className="hubly-ui-enter flex grow flex-col items-center justify-center gap-3 py-8 text-center">
-                        <Hubi pose="comunidad" tamano={96} decorativo />
-                        <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
-                          {pestanaVisible === "activas" ? "Todas las marcas están archivadas. Restaura una para volver a usarla." : "No hay marcas archivadas."}
-                        </p>
-                      </div>
+                      <EmptyWell
+                        role="status"
+                        visual={<Hubi pose="comunidad" tamano={96} decorativo />}
+                        title={pestanaVisible === "activas" ? "Todas las marcas están archivadas" : "No hay marcas archivadas"}
+                        description={pestanaVisible === "activas" ? "Restaura una marca para volver a usarla." : undefined}
+                      />
                     ) : (
                       <ul aria-label={pestanaVisible === "activas" ? "Marcas activas" : "Marcas archivadas"} className="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
-                        {visibles.map((marca) => (
+                        {visibles.map((marca, index) => (
                           <MarcaTarjeta
                             key={marca.id}
                             marca={marca}
+                            index={index}
                             conteos={conteosPorMarca.get(marca.id)}
                             mostrarConteos={piezas !== undefined || medios !== undefined}
                             puedeGestionar={puedeGestionar}
@@ -254,10 +254,11 @@ export function ClientesPanel(props: ClientesPanelProps) {
                 </Tabs>
               ) : (
                 <ul aria-label="Marcas activas" className="m-0 grid list-none grid-cols-1 gap-4 p-0 sm:grid-cols-2 lg:grid-cols-3">
-                  {activas.map((marca) => (
+                  {activas.map((marca, index) => (
                     <MarcaTarjeta
                       key={marca.id}
                       marca={marca}
+                      index={index}
                       conteos={conteosPorMarca.get(marca.id)}
                       mostrarConteos={piezas !== undefined || medios !== undefined}
                       puedeGestionar={puedeGestionar}
@@ -297,21 +298,25 @@ export function ClientesPanel(props: ClientesPanelProps) {
 
 function SinMarcas({ puedeGestionar, onCrear }: { puedeGestionar: boolean; onCrear: () => void }) {
   return (
-    <div className="flex grow flex-col items-center justify-center gap-3 py-10 text-center">
-      <Hubi pose="comunidad" tamano={120} decorativo />
-      <h3 className="m-0 text-lg font-semibold">Aún no hay marcas</h3>
-      <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
-        {puedeGestionar
-          ? "Crea la primera marca para organizar el calendario por cliente."
-          : "Cuando alguien con permisos de administración cree una marca, aparecerá aquí."}
-      </p>
-      {puedeGestionar && <Button variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill)" onPress={onCrear}>Crear la primera marca</Button>}
-    </div>
+    <EmptyWell
+      visual={<Hubi pose="comunidad" tamano={120} decorativo />}
+      title="Aún no hay marcas"
+      description={puedeGestionar
+        ? "Crea la primera marca para organizar el calendario por cliente."
+        : "Cuando alguien con permisos de administración cree una marca, aparecerá aquí."}
+      action={puedeGestionar ? (
+        <PillButton tone="primary" onClick={onCrear}>
+          <Icon name="mas" className="size-4" />
+          <span>Crear la primera marca</span>
+        </PillButton>
+      ) : undefined}
+    />
   );
 }
 
-function MarcaTarjeta({ marca, conteos, mostrarConteos, puedeGestionar, puedeCompartir, calendarioHref, onAbrir, onEditar, onArchivar }: {
+function MarcaTarjeta({ marca, index, conteos, mostrarConteos, puedeGestionar, puedeCompartir, calendarioHref, onAbrir, onEditar, onArchivar }: {
   marca: MarcaItem;
+  index: number;
   conteos: MarcaConteos | undefined;
   mostrarConteos: boolean;
   puedeGestionar: boolean;
@@ -328,63 +333,61 @@ function MarcaTarjeta({ marca, conteos, mostrarConteos, puedeGestionar, puedeCom
   const mediosCount = conteos?.medios ?? 0;
 
   return (
-    <li
+    <MatteCard
+      as="li"
+      variant="tile"
+      interactive
+      staggerIndex={index}
       aria-labelledby={tituloId}
       data-brand-color={marca.color}
       data-marca-card="square"
-      className="hubly-card-squircle hubly-card-hover flex min-h-52 flex-col gap-3 border border-(--border-pane) p-5 sm:aspect-square"
+      className="flex min-h-52 flex-col gap-3 p-6 sm:aspect-square"
     >
       <div className="flex items-start justify-between gap-2">
         <span
           aria-hidden="true"
-          className={`flex size-12 shrink-0 items-center justify-center rounded-(--radius-input) border border-(--border-subtle) text-base font-semibold text-(--text-primary) ${MARCA_COLOR_BG[marca.color]}`}
+          className={`flex size-11 shrink-0 items-center justify-center rounded-(--radius-input) border border-(--border-subtle) text-base font-medium text-(--text-primary) ${MARCA_COLOR_BG[marca.color]}`}
         >
           {inicial}
         </span>
         <div className="flex flex-wrap justify-end gap-1">
-          {puedeCompartir && marca.visibilidad === "private" && <Chip size="sm" variant="soft"><Icon name="candado" className="size-3" />Solo tú</Chip>}
-          {marca.archivada && <Chip size="sm" variant="soft">Archivada</Chip>}
+          {puedeCompartir && marca.visibilidad === "private" && (
+            <MetaChip tone="raised" icon={<Icon name="candado" className="size-3" />}>Solo tú</MetaChip>
+          )}
+          {marca.archivada && <MetaChip tone="raised">Archivada</MetaChip>}
         </div>
       </div>
 
-      <div className="flex min-w-0 grow flex-col gap-2">
-        <h3 id={tituloId} className="m-0 text-base font-semibold">
+      <div className="flex min-w-0 grow flex-col gap-2.5 pt-1">
+        <h3 id={tituloId} className="m-0 text-base font-medium tracking-(--tracking-tight)">
           <button
             type="button"
             onClick={onAbrir}
-            className="w-full cursor-pointer truncate rounded-(--radius-control) border-0 bg-transparent p-0 text-left text-base font-semibold text-(--text-primary) hover:text-(--accent-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+            className="w-full cursor-pointer truncate rounded-(--radius-control) border-0 bg-transparent p-0 text-left text-base font-medium text-(--text-primary) hover:opacity-80 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
           >
             {marca.nombre}
           </button>
         </h3>
         {mostrarConteos ? (
-          <div className="flex flex-wrap gap-1.5 text-xs text-(--text-secondary)">
-            <span className="rounded-(--radius-pill) bg-(--surface-subtle) px-2.5 py-0.5 tabular-nums">
-              {activasCount} {activasCount === 1 ? "activa" : "activas"}
-            </span>
-            {aprobacionCount > 0 && (
-              <span className="rounded-(--radius-pill) bg-(--status-warning-bg) px-2.5 py-0.5 font-medium text-(--status-warning-text) tabular-nums">
-                {aprobacionCount} en aprobación
-              </span>
-            )}
-            <span className="rounded-(--radius-pill) bg-(--surface-subtle) px-2.5 py-0.5 tabular-nums">
-              {mediosCount} {mediosCount === 1 ? "medio" : "medios"}
-            </span>
+          <div className="flex flex-wrap gap-1.5">
+            <MetaChip tone="raised">{activasCount} {activasCount === 1 ? "activa" : "activas"}</MetaChip>
+            {aprobacionCount > 0 && <MetaChip tone="warning">{aprobacionCount} en aprobación</MetaChip>}
+            <MetaChip tone="raised">{mediosCount} {mediosCount === 1 ? "medio" : "medios"}</MetaChip>
           </div>
         ) : (
           <button
             type="button"
             onClick={onAbrir}
-            className="self-start rounded-(--radius-pill) border-0 bg-(--surface-subtle) px-2.5 py-1 text-xs font-medium text-(--text-secondary) hover:bg-(--surface-interactive) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+            className="hubly-pressable self-start cursor-pointer rounded-(--radius-pill) border-0 bg-(--surface-raised) px-3 py-1 text-xs font-medium text-(--text-secondary) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
           >
             Abrir lobby
           </button>
         )}
       </div>
 
-      <div className="mt-auto flex flex-wrap items-center gap-1 border-t border-(--border-subtle) pt-2.5">
+      <div className="mt-auto flex flex-wrap items-center gap-1 pt-2">
         {!marca.archivada && (
-          <a href={calendarioHref} className="hubly-pressable flex min-h-11 items-center rounded-(--radius-pill) px-2.5 text-xs font-semibold text-(--accent-primary) hover:bg-(--hover-acento)">
+          <a href={calendarioHref} className="hubly-pressable flex min-h-11 items-center rounded-(--radius-pill) px-2.5 text-xs font-medium text-(--text-secondary) no-underline hover:bg-(--surface-raised) hover:text-(--text-primary)">
             Ver en el calendario
           </a>
         )}
@@ -395,13 +398,13 @@ function MarcaTarjeta({ marca, conteos, mostrarConteos, puedeGestionar, puedeCom
                 <Icon name="lapiz" className="size-4" />
               </Button>
             )}
-            <Button variant="ghost" className="min-h-11 rounded-(--radius-pill) text-xs" aria-label={`${marca.archivada ? "Restaurar" : "Archivar"} ${marca.nombre}`} onPress={onArchivar}>
+            <Button variant="ghost" className="min-h-11 rounded-(--radius-pill) text-xs text-(--text-secondary)" aria-label={`${marca.archivada ? "Restaurar" : "Archivar"} ${marca.nombre}`} onPress={onArchivar}>
               <Icon name={marca.archivada ? "deshacer" : "archivar"} className="size-4" />{marca.archivada ? "Restaurar" : "Archivar"}
             </Button>
           </span>
         )}
       </div>
-    </li>
+    </MatteCard>
   );
 }
 
@@ -429,38 +432,36 @@ function MarcaLobby({
 
   const renderListaPiezas = (lista: readonly MarcaResumenPieza[], vacio: string) => (
     lista.length === 0 ? (
-      <div className="hubly-card-squircle border border-(--border-pane) px-5 py-8 text-center text-sm text-(--text-secondary)">
-        {vacio}
-      </div>
+      <EmptyWell compact title={vacio} />
     ) : (
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {lista.map((pieza) => {
+        {lista.map((pieza, idx) => {
           const contenido = (
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-              <span className="min-w-0 grow truncate text-sm font-semibold text-(--text-primary)">{pieza.titulo}</span>
-              {pieza.campana && <span className="rounded-(--radius-pill) bg-(--surface-subtle) px-2 py-0.5 text-xs text-(--text-secondary)">{pieza.campana}</span>}
-              <span className="rounded-(--radius-pill) bg-(--surface-subtle) px-2 py-0.5 text-xs font-medium text-(--text-secondary)">{CANAL_INFO[pieza.canal].abbr}</span>
-              <span className={`rounded-(--radius-pill) px-2.5 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+              <span className="min-w-0 grow truncate text-sm font-medium text-(--text-primary)">{pieza.titulo}</span>
+              {pieza.campana && <MetaChip>{pieza.campana}</MetaChip>}
+              <MetaChip>{CANAL_INFO[pieza.canal].abbr}</MetaChip>
+              <span className={`rounded-(--radius-pill) px-2.5 py-0.5 text-xs font-medium ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
                 {ESTADO_PIEZA_LABEL[pieza.estado]}
               </span>
               <span className="shrink-0 text-xs text-(--text-muted) tabular-nums">{pieza.fecha}</span>
             </div>
           );
           return (
-            <li key={pieza.id}>
+            <MatteCard key={pieza.id} as="li" variant="raised" interactive staggerIndex={idx} className="overflow-hidden">
               {contenidoPiezaHref ? (
                 <a
                   href={contenidoPiezaHref(pieza.id)}
-                  className="hubly-card-squircle hubly-pressable flex min-h-14 items-center border border-(--border-pane) px-4 py-3 text-left no-underline hover:border-(--border-default) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                  className="flex min-h-13 items-center px-4 py-3 text-left no-underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                 >
                   {contenido}
                 </a>
               ) : (
-                <div className="hubly-card-squircle flex min-h-14 items-center border border-(--border-pane) px-4 py-3">
+                <div className="flex min-h-13 items-center px-4 py-3">
                   {contenido}
                 </div>
               )}
-            </li>
+            </MatteCard>
           );
         })}
       </ul>
@@ -468,66 +469,65 @@ function MarcaLobby({
   );
 
   return (
-    <div data-marca-lobby={marca.id} className="hubly-flow-in flex grow flex-col gap-4">
-      <div className="flex flex-wrap items-center gap-3 border-b border-(--border-subtle) pb-4">
-        <Button
-          type="button"
-          variant="ghost"
-          className="hubly-pressable min-h-11 gap-1.5 rounded-(--radius-pill) px-3 text-sm"
-          onPress={onVolver}
+    <FloatingSheet
+      titleId="clientes-titulo"
+      title={marca.nombre}
+      subtitle={(
+        <>
+          <span>{colorNombre}</span>
+          {puedeCompartir && <span>· {marca.visibilidad === "private" ? "Solo tú" : "Compartida con la agencia"}</span>}
+          {marca.archivada && <span>· Archivada</span>}
+        </>
+      )}
+      closeLabel="Todas las marcas"
+      closeText="Todas las marcas"
+      closeIcon="chevron"
+      onClose={onVolver}
+      dataAttr={{ "data-marca-lobby": marca.id }}
+      leading={(
+        <span
+          aria-hidden="true"
+          className={`flex size-10 shrink-0 items-center justify-center rounded-(--radius-input) border border-(--border-subtle) text-sm font-medium text-(--text-primary) ${MARCA_COLOR_BG[marca.color]}`}
         >
-          <Icon name="chevron" className="size-4 rotate-180" />
-          Todas las marcas
-        </Button>
-        <div className="flex min-w-0 grow items-center gap-3">
-          <span
-            aria-hidden="true"
-            className={`flex size-11 shrink-0 items-center justify-center rounded-(--radius-input) border border-(--border-subtle) text-base font-semibold text-(--text-primary) ${MARCA_COLOR_BG[marca.color]}`}
-          >
-            {inicial}
-          </span>
-          <div className="flex min-w-0 grow flex-col">
-            <h2 id="clientes-titulo" className="m-0 truncate text-xl font-semibold tracking-(--tracking-tight)">{marca.nombre}</h2>
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-(--text-secondary)">
-              <span>{colorNombre}</span>
-              {puedeCompartir && <span>· {marca.visibilidad === "private" ? "Solo tú" : "Compartida con la agencia"}</span>}
-              {marca.archivada && <span>· Archivada</span>}
-            </div>
-          </div>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+          {inicial}
+        </span>
+      )}
+      actions={(
+        <>
           {!marca.archivada && (
-            <a href={calendarioHref} className="hubly-pressable inline-flex min-h-11 items-center rounded-(--radius-pill) bg-(--surface-raised) px-3.5 text-xs font-semibold text-(--accent-primary) shadow-(--shadow-soft) hover:bg-(--hover-acento)">
+            <a href={calendarioHref} className="hubly-pill-control hubly-zona-tactil relative min-h-9 px-3.5 text-xs no-underline" data-tone="subtle">
               Ver en el calendario
             </a>
           )}
           {contenidoHref && (
-            <a href={contenidoHref} className="hubly-pressable inline-flex min-h-11 items-center rounded-(--radius-pill) bg-(--surface-raised) px-3.5 text-xs font-semibold text-(--text-primary) shadow-(--shadow-soft) hover:bg-(--surface-interactive)">
+            <a href={contenidoHref} className="hubly-pill-control hubly-zona-tactil relative min-h-9 px-3.5 text-xs no-underline" data-tone="subtle">
               Ir a Contenido
             </a>
           )}
           {puedeGestionar && (
             <>
               {!marca.archivada && (
-                <Button variant="outline" className="hubly-pressable min-h-11 rounded-(--radius-pill) text-xs" onPress={onEditar}>
-                  <Icon name="lapiz" className="size-3.5" /> Editar
-                </Button>
+                <PillButton tone="subtle" size="sm" onClick={onEditar}>
+                  <Icon name="lapiz" className="size-3.5" />
+                  <span>Editar</span>
+                </PillButton>
               )}
-              <Button variant="ghost" className="hubly-pressable min-h-11 rounded-(--radius-pill) text-xs" onPress={onArchivar}>
-                <Icon name={marca.archivada ? "deshacer" : "archivar"} className="size-3.5" /> {marca.archivada ? "Restaurar" : "Archivar"}
-              </Button>
+              <PillButton tone="ghost" size="sm" onClick={onArchivar}>
+                <Icon name={marca.archivada ? "deshacer" : "archivar"} className="size-3.5" />
+                <span>{marca.archivada ? "Restaurar" : "Archivar"}</span>
+              </PillButton>
             </>
           )}
-        </div>
-      </div>
-
+        </>
+      )}
+    >
       <SegmentedPillTabs<LobbyPestana>
         label={`Secciones de ${marca.nombre}`}
         mode="tablist"
         idPrefix="marca-lobby"
         value={seccion}
         onChange={setSeccion}
-        className="border border-(--border-pane) bg-(--surface-canvas)"
+        className="bg-(--surface-subtle)"
         options={[
           { id: "activas", label: "Piezas activas", count: piezasActivas.length },
           { id: "aprobaciones", label: "Aprobaciones y publicadas", count: piezasAprobacion.length },
@@ -551,13 +551,11 @@ function MarcaLobby({
       {seccion === "medios" && (
         <div role="tabpanel" id="marca-lobby-panel-medios" aria-labelledby="marca-lobby-tab-medios">
           {medios.length === 0 ? (
-            <div className="hubly-card-squircle border border-(--border-pane) px-5 py-8 text-center text-sm text-(--text-secondary)">
-              Esta marca todavía no tiene medios asociados en la biblioteca.
-            </div>
+            <EmptyWell compact title="Esta marca todavía no tiene medios asociados en la biblioteca." />
           ) : (
             <ul aria-label={`Medios de ${marca.nombre}`} className="m-0 grid list-none grid-cols-1 gap-3 p-0 sm:grid-cols-2 lg:grid-cols-3">
-              {medios.map((medio) => (
-                <li key={medio.id} className="hubly-card-squircle flex flex-col overflow-hidden border border-(--border-pane)">
+              {medios.map((medio, idx) => (
+                <MatteCard key={medio.id} as="li" variant="raised" interactive staggerIndex={idx} className="flex flex-col overflow-hidden">
                   <div className="aspect-video w-full overflow-hidden bg-(--surface-subtle)">
                     {medio.mimeType.startsWith("video/") ? (
                       <video src={medio.url} controls preload="metadata" playsInline aria-label={medio.fileName} className="size-full object-contain" />
@@ -569,7 +567,7 @@ function MarcaLobby({
                     <span className="min-w-0 truncate font-medium text-(--text-primary)">{medio.fileName}</span>
                     <span className="shrink-0 text-(--text-muted) tabular-nums">{formatBytes(medio.byteSize)}</span>
                   </div>
-                </li>
+                </MatteCard>
               ))}
             </ul>
           )}
@@ -578,21 +576,21 @@ function MarcaLobby({
 
       {seccion === "resumen" && (
         <div role="tabpanel" id="marca-lobby-panel-resumen" aria-labelledby="marca-lobby-tab-resumen" className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <div className="hubly-card-squircle flex flex-col gap-1 border border-(--border-pane) p-4">
+          <MatteCard variant="tile" staggerIndex={0} className="flex flex-col gap-1 p-5">
             <span className="text-xs font-medium text-(--text-muted)">Piezas activas</span>
-            <span className="text-2xl font-semibold text-(--text-primary) tabular-nums">{piezasActivas.length}</span>
-          </div>
-          <div className="hubly-card-squircle flex flex-col gap-1 border border-(--border-pane) p-4">
+            <span className="text-2xl font-medium text-(--text-primary) tabular-nums">{piezasActivas.length}</span>
+          </MatteCard>
+          <MatteCard variant="tile" staggerIndex={1} className="flex flex-col gap-1 p-5">
             <span className="text-xs font-medium text-(--text-muted)">Aprobaciones y publicadas</span>
-            <span className="text-2xl font-semibold text-(--text-primary) tabular-nums">{piezasAprobacion.length}</span>
-          </div>
-          <div className="hubly-card-squircle flex flex-col gap-1 border border-(--border-pane) p-4">
+            <span className="text-2xl font-medium text-(--text-primary) tabular-nums">{piezasAprobacion.length}</span>
+          </MatteCard>
+          <MatteCard variant="tile" staggerIndex={2} className="flex flex-col gap-1 p-5">
             <span className="text-xs font-medium text-(--text-muted)">Medios en biblioteca</span>
-            <span className="text-2xl font-semibold text-(--text-primary) tabular-nums">{medios.length}</span>
-          </div>
+            <span className="text-2xl font-medium text-(--text-primary) tabular-nums">{medios.length}</span>
+          </MatteCard>
         </div>
       )}
-    </div>
+    </FloatingSheet>
   );
 }
 
