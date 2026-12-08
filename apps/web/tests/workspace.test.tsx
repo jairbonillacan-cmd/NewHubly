@@ -6,10 +6,11 @@ import * as ui from "@hubly/ui";
 vi.mock("server-only", () => ({}));
 import { createTodoAction, exportWorkspaceAction, loadWorkspaceDashboardAction, saveNoteAction } from "../src/actions";
 import { signOutAction } from "../src/actions/auth";
+import { loadContentSnapshotAction } from "../src/actions/content";
 import { HoyPage } from "../src/app/(workspace)/hub/page";
 import {
   TZ_REFRESH_STORAGE_KEY, type ActionErrorState, WorkspaceScreen, classifyTodoItemForView,
-  executeProtectedAction, itemPermissions, settleOverdueBatch, shouldTriggerQuickCaptureShortcut, syncTimeZoneAndMaybeRefresh,
+  executeProtectedAction, itemPermissions, settleOverdueBatch, shouldTriggerQuickCaptureShortcut, syncTimeZoneAndMaybeRefresh, toPalettePieces,
 } from "../src/components/WorkspaceScreen";
 import { createSystemClock, isValidIanaTimeZone, resolveActiveWorkspaceCookie, setActiveWorkspaceCookieForTests, setBetterAuthForTests, setClockNowForTests, setD1DatabaseForTests, setSessionResolverForTests, setStoragePortForTests, setTimeZoneResolverForTests } from "../src/server/composition";
 import { createTestD1Database, seedTestUser, type TestD1Handle } from "./helpers/test-d1";
@@ -381,6 +382,28 @@ describe("Agencias en Hoy: permisos de interfaz por elemento (#64, #78)", () => 
           pendingReview: [],
         },
       });
+
+      // Carga bajo demanda de Ctrl+K: devuelve solo piezas visibles (nunca privadas ajenas ni archivadas) y mapea la marca.
+      localD1.sqlite.prepare(
+        "INSERT INTO brands (id, workspace_id, created_by, visibility, name, color, created_at, updated_at) VALUES ('b-ctrlk', ?, 'u-1', 'workspace', 'Café Aurora', 'arena', ?, ?)",
+      ).run(agencyId, iso, iso);
+      localD1.sqlite.prepare(
+        "INSERT INTO content_pieces (id, workspace_id, brand_id, created_by, visibility, title, brief, campaign, channel, planned_date, planned_time, assignee_id, status, published_date, archived_at, created_at, updated_at) VALUES ('cp-arch', ?, 'b-ctrlk', 'u-1', 'workspace', 'Archivada', '', '', 'instagram', '2026-11-05', NULL, NULL, 'idea', NULL, ?, ?, ?)",
+      ).run(agencyId, iso, iso, iso);
+      localD1.sqlite.prepare(
+        "UPDATE content_pieces SET brand_id = 'b-ctrlk', campaign = 'Invierno' WHERE id = 'cp-2'",
+      ).run();
+      const snap = await loadContentSnapshotAction(agencyId, { limit: 200 });
+      expect(snap.ok).toBe(true);
+      if (snap.ok) {
+        const items = toPalettePieces(snap.data.pieces, snap.data.brands);
+        expect(items.map((p) => p.id)).not.toContain("cp-ajena");
+        expect(items.map((p) => p.id)).not.toContain("cp-arch");
+        expect(items.find((p) => p.id === "cp-2")).toMatchObject({
+          marcaNombre: "Café Aurora",
+          campana: "Invierno",
+        });
+      }
     } finally {
       if (previousContentPilot === undefined) delete process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
       else process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = previousContentPilot;

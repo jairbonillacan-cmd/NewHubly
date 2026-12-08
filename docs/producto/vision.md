@@ -1,6 +1,6 @@
 # Visión de producto y voz de Hubly
 
-Estado: vigente desde el 6 de noviembre de 2026 (issue 131). La aprobó el dueño. Resume y ajusta al repositorio el documento «Product Vision & Brand Direction». Tabla de estado (§2) y estado arquitectónico (§6) sincronizados con el código real y el [PRD oficial](PRD.md) el 6 de diciembre de 2026.
+Estado: vigente desde el 6 de noviembre de 2026 (issue 131). La aprobó el dueño. Resume y ajusta al repositorio el documento «Product Vision & Brand Direction». Tabla de estado (§2) y estado arquitectónico (§6) sincronizados con el código real y el [PRD oficial](PRD.md) el 8 de diciembre de 2026.
 
 Este documento guía los textos públicos, la landing y las propuestas de producto. No cambia la [Constitución](../CONSTITUCION.md): «¿qué sigue y quién lo tiene?» sigue siendo la pregunta de cada pantalla, y la pieza sigue siendo la columna vertebral del contenido.
 
@@ -26,9 +26,9 @@ Antes de escribir un texto o proponer una función, se comprueba aquí y en el m
 | Organizar ideas y tareas | Disponible | Hoy (vencidos, hoy, próximos, sin fecha, hechos), notas con autoguardado, pendientes creados desde una nota, captura en una línea (fecha, prioridad y nota), búsqueda, 21 fondos y fondo propio, modo claro/oscuro, exportación (JSON/MD) y zona horaria |
 | Trabajar con tu equipo | Disponible *(chat interno en piloto)* | Crear agencias, invitar con enlace temporal, 4 roles y notas/pendientes compartidos ya están en producción; el chat interno de agencia funciona en piloto para agencias habilitadas |
 | Calendario editorial y marcas/clientes | En piloto | `/calendario`, `/clientes` y exportación (`/api/contenido` en JSON, Markdown e ICS) activos en espacios del piloto; fuera del piloto muestran «Próximamente» |
-| Contenido (compositor de piezas y biblioteca de medios) | Próximamente | `/contenido` muestra todavía la página «Próximamente» del carril |
-| Revisión y aprobación del cliente | Próximamente | Nada construido |
-| Programación y publicación en redes | Próximamente | Nada construido |
+| Contenido (compositor de piezas y biblioteca de medios) | En piloto *(pendiente GA)* | `/contenido`, comentarios internos, biblioteca privada de medios por marca en R2 e integración en `/hub` y onboarding 60 s implementados ([ADR 0017](../adr/0017-compositor-contenido-medios-r2-y-hub.md)) detrás del piloto de contenido |
+| Revisión y aprobación del cliente | En piloto en `main` *(pendiente publicación)* | Portal público `/aprobar` sin cuenta, enlaces con caducidad/revocación, medios firmados, respuestas en `/contenido` y avisos en `/hub` ([ADR 0018](../adr/0018-portal-aprobacion-cliente.md)) |
+| Programación y publicación en redes | Próximamente | Pendiente de **ADR 0019** (Workflows + Queues + Meta) |
 | Reportes y métricas / Anuncios | Próximamente | Solo las páginas «Próximamente» de Reportes y Anuncios (`/anuncios` aplazado a Fase 5+) |
 | Integraciones, automatización e IA | Sin fecha | No se anuncian en la landing |
 | Precios | Próximamente | `/precios` muestra los planes sin monto hasta cerrar la Fase 3 |
@@ -91,9 +91,10 @@ Modelo de crecimiento: **Espacio → Marcas → (Campañas / Proyectos) → piez
 - roles, invitaciones con token hasheado y visibilidad `private`/`workspace` ([ADR 0007](../adr/0007-roles-invitaciones-y-visibilidad-agencia.md));
 - notas y pendientes por espacio;
 - chat interno de agencia en piloto (`chat_*`, [ADR 0010](../adr/0010-chat-interno-de-agencia.md) y [ADR 0012](../adr/0012-chat-agencia-2.md));
-- tablas `brands`, `content_pieces` y `content_piece_events` en piloto ([ADR 0011](../adr/0011-marcas-piezas-y-calendario-editorial.md)).
+- tablas `brands`, `content_pieces`, `content_piece_events`, `content_piece_comments`, `brand_media_assets`, `brand_media_reservations` y `content_piece_media` en piloto ([ADR 0011](../adr/0011-marcas-piezas-y-calendario-editorial.md), [ADR 0017](../adr/0017-compositor-contenido-medios-r2-y-hub.md));
+- tablas `approval_links`, `approval_link_pieces` y `approval_decisions` en `main` detrás de `PublicApprovalDb` y `TenantDb` ([ADR 0018](../adr/0018-portal-aprobacion-cliente.md), migración `0009` pendiente de promoción a `produccion`).
 
-Aún no existe la tabla de proyectos (hoy la campaña es texto en cada pieza) ni las tablas de biblioteca de medios, aprobaciones externas o publicación programada (ver matriz PRD ↔ ADR en [PRD.md](PRD.md)).
+Aún no existe la tabla de proyectos (hoy la campaña es texto en cada pieza) ni las tablas de cuentas OAuth / publicación programada (ver matriz PRD ↔ ADR en [PRD.md](PRD.md)).
 
 Antes de tocar modelos, permisos, tokens públicos o autenticación hace falta un ADR aprobado conforme a [docs/adr/README.md](../adr/README.md) que:
 1. describa el estado actual verificado en código;

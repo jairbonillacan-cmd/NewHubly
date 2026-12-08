@@ -79,6 +79,8 @@ export interface ContenidoScreenProps {
   currentUserId: string;
   workspaceKind: "personal" | "agency";
   initialPieceId?: string | null | undefined;
+  /** Secuencia que permite re-seleccionar la misma pieza desde `Ctrl+K` o Hoy aunque el usuario hubiera abierto otra. */
+  initialPieceSeq?: number | undefined;
   onContenidoCambio?: (() => void) | undefined;
 }
 
@@ -149,7 +151,7 @@ function writePieceIdInUrl(pieceId: string | null) {
 }
 
 export function ContenidoScreen({
-  workspaceId, todayDate, currentUserId, workspaceKind, initialPieceId, onContenidoCambio,
+  workspaceId, todayDate, currentUserId, workspaceKind, initialPieceId, initialPieceSeq, onContenidoCambio,
 }: ContenidoScreenProps) {
   const [snapshot, setSnapshot] = useState<ContentWorkspaceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -197,7 +199,7 @@ export function ContenidoScreen({
 
   useEffect(() => {
     if (initialPieceId) setSelectedId(initialPieceId);
-  }, [initialPieceId]);
+  }, [initialPieceId, initialPieceSeq]);
 
   useEffect(() => {
     setCargando(true);

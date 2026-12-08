@@ -1,7 +1,7 @@
 # PRD oficial de Hubly (NewHubly)
 
 Estado: Vivo (fuente de verdad funcional)
-Última verificación contra código: 2026-12-07 (`main` con ADR 0017 Módulos 2.1–2.3 y Módulo 2.4 Onboarding 60 s; producción `19cbb4d` en `hubly.mx`)
+Última verificación contra código: 2026-12-08 (`main` con ADR 0017 Módulos 2.1–2.4 y ADR 0018 Módulo 3.1; producción `e884cc6` en `hubly.mx`)
 Documentos rectores: [Constitución](../CONSTITUCION.md) · [Visión y voz](vision.md) · [Inventario de necesidades](inventario.md) · [Plan técnico](../PLAN.md) · [ADRs](../adr/README.md) · [Despliegue Cloudflare](../operacion/despliegue-cloudflare.md)
 
 > **Regla de gobernanza:** este PRD define **qué** construimos, **para quién** y **cuándo está hecho**. Nunca sustituye a la [Constitución](../CONSTITUCION.md) ni a un ADR. Cualquier entrega que toque arquitectura, tablas/migraciones D1, permisos/`TenantDb`, tokens o rutas públicas, almacenamiento R2, colas/workflows, pagos, webhooks o integraciones externas exige **Issue + ADR aprobado antes del PR de implementación** (`riesgo:alto`, [ADR 0016](../adr/0016-reglas-agiles-corrections-as-code.md)).
@@ -38,7 +38,7 @@ Alineado a [docs/producto/vision.md](vision.md):
 
 ## 2. Mapa de estado real del producto (fuente de verdad)
 
-Verificado contra `apps/web/src/app/`, `packages/db/src/schema-d1.ts` (`27` tablas, migraciones `0001`–`0008`), `packages/domain/` y `packages/application/`.
+Verificado contra `apps/web/src/app/`, `packages/db/src/schema-d1.ts` (`30` tablas, migraciones `0001`–`0009`), `packages/domain/` y `packages/application/`.
 
 | Capacidad / Ruta | Estado real | Qué existe hoy en código y producción (`hubly.mx`) | Bandera / ADR |
 |---|---|---|---|
@@ -270,7 +270,7 @@ Cada bloque requiere su propio ADR antes de iniciar implementación:
 | **2.4 Onboarding 60 s (`/hub?bienvenida=1`)** | **2** | **Implementado en `main`** | [0007](../adr/0007-roles-invitaciones-y-visibilidad-agencia.md), [0015](../adr/0015-arquitectura-cloudflare.md) | Ninguno (Issue #387, migración `0008_user_onboarding.sql`) | `riesgo:alto` (migración `user_preferences`) |
 | **2.5 Graduación de pilotos a GA** | **2** | **Siguiente** *(mecanismo listo en `main`, #393: `HUBLY_*_ROLLOUT=general`, reversible sin desplegar; [runbook §7](../operacion/despliegue-cloudflare.md#7-graduación-de-pilotos-a-disponibilidad-general-prd-módulo-25))* | [0011](../adr/0011-marcas-piezas-y-calendario-editorial.md), [0012](../adr/0012-chat-agencia-2.md), [0015](../adr/0015-arquitectura-cloudflare.md) | No requiere ADR (puerta operativa Workers Paid + validación) | `riesgo:normal` |
 | **3.1 Portal de aprobación del cliente sin cuenta** | **3** | **Implementado en `main` (piloto)** | [0011](../adr/0011-marcas-piezas-y-calendario-editorial.md), [0015](../adr/0015-arquitectura-cloudflare.md), [0017](../adr/0017-compositor-contenido-medios-r2-y-hub.md) | Ninguno ([ADR 0018](../adr/0018-portal-aprobacion-cliente.md) completado: migración `0009`, repositorios, servicios/API, `/aprobar`, UI del equipo y aviso en `/hub`; Issue #390) | **`riesgo:alto`** |
-| **3.2 Programación y publicación durable (Meta)** | **3** | **Pendiente** | [0011](../adr/0011-marcas-piezas-y-calendario-editorial.md), [0015](../adr/0015-arquitectura-cloudflare.md) | **ADR 0019 (obligatorio antes de código)** | **`riesgo:alto`** |
+| **3.2 Programación y publicación durable (Meta)** | **3** | **ADR aceptado** *(listo para implementación en fases)* | [0011](../adr/0011-marcas-piezas-y-calendario-editorial.md), [0015](../adr/0015-arquitectura-cloudflare.md) | **[ADR 0019](../adr/0019-programacion-publicacion-durable-meta.md) (`Aceptado`, Issue #415)** | **`riesgo:alto`** |
 | Reportes reales (`/reportes`), IA (AI Gateway) y salud de cuentas | 4 | Futuro | [0015](../adr/0015-arquitectura-cloudflare.md) | ADR 0020+ (métricas e ingesta) y ADR de `AiPort` + cuotas | `riesgo:alto` |
 | Notificaciones/recetas, búsqueda global y Chat DO+WS | 5 | Futuro | [0012](../adr/0012-chat-agencia-2.md), [0015](../adr/0015-arquitectura-cloudflare.md) | ADR por frente al iniciar Fase 5 | `riesgo:alto` |
 | Stripe, planes y límites en `/precios` | 6 | Futuro | [0015](../adr/0015-arquitectura-cloudflare.md) | ADR de facturación, webhooks Stripe y cuotas | `riesgo:alto` |
@@ -280,4 +280,4 @@ Cada bloque requiere su propio ADR antes de iniciar implementación:
 
 1. **ADR 0017 — Compositor `/contenido`, comentarios de pieza, vínculo en `/hub` y biblioteca de medios privada en R2 por marca (`riesgo:alto`, [aprobado](../adr/0017-compositor-contenido-medios-r2-y-hub.md), Issue #379):** define tablas D1 (`brand_media_assets`, `brand_media_reservations`, `content_piece_media`, `content_piece_comments`, `body`/`version` en `content_pieces` y `brand_id`/`piece_id` en `todos`), streaming/`Range` en `StoragePort`, reubicación NV-1, cuotas por espacio, cuarentena `quarantine/` en R2, reglas `TenantDb`/`db.batch()` y pruebas D1.
 2. **ADR 0018 — Portal de aprobación del cliente sin cuenta (`riesgo:alto`, [aceptado](../adr/0018-portal-aprobacion-cliente.md), Issue #390):** define tablas de enlaces y decisiones con token hasheado, caducidad/revocación, invalidez automática ante edición posterior, servicio aislado de lectura pública sin exponer datos del workspace, Turnstile/Rate Limiting y cabeceras estrictas.
-3. **ADR 0019 — Programación y publicación durable con Cloudflare Workflows y Queues — conector Meta (`riesgo:alto`, pendiente de redactar):** define `PublishingPort`, almacenamiento cifrado de credenciales OAuth, tabla de trabajos con clave de idempotencia única, reintentos/DLQ, verificación de firma de webhooks y cierre real con cuenta de prueba Meta.
+3. **ADR 0019 — Programación y publicación durable con Cloudflare Workflows y Queues — conector Meta (`riesgo:alto`, [aceptado](../adr/0019-programacion-publicacion-durable-meta.md), Issue #415):** define `PublishingPort`, `OAuthTokenCipher` (AES-256-GCM vía Web Crypto), frontera cerrada `PublishingWorkerDb`, migración `0010_meta_publishing.sql` con clave de idempotencia única, Worker durable `apps/publisher` (Workflows + Queues + DLQ), URL efímera firmada para ingesta de medios R2, verificación HMAC de webhooks y cierre real con cuenta de prueba Meta.
