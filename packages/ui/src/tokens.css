@@ -99,6 +99,7 @@
   /* Geometría squircle generosa y sombras ambientales (Diseño v2) */
   --radius-pane: 2rem; --radius-modal: 2rem; --radius-surface: 1.75rem; --radius-card: 1.5rem;
   --radius-subcard: 1rem; --radius-input: 1rem; --radius-control: 0.75rem; --radius-pill: 9999px;
+  --kanban-col-min: 16.5rem;
   --shadow-soft: 0 0.125rem 0.75rem rgba(0, 0, 0, 0.045), 0 0 0 0.0625rem rgba(27, 27, 30, 0.06);
   --shadow-floating: 0 0.625rem 1.875rem rgba(0, 0, 0, 0.09), 0 0.0625rem 0.1875rem rgba(0, 0, 0, 0.05);
   --shadow-modal: 0 1.5rem 4rem rgba(0, 0, 0, 0.16), 0 0.25rem 1.125rem rgba(0, 0, 0, 0.06);

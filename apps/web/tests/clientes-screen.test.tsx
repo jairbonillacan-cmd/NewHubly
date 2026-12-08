@@ -7,6 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const actions = vi.hoisted(() => ({
   loadBrandsOverviewAction: vi.fn(),
+  loadContentSnapshotAction: vi.fn(),
+  loadBrandMediaLibraryAction: vi.fn(),
   createBrandAction: vi.fn(),
   updateBrandAction: vi.fn(),
 }));
@@ -160,5 +162,74 @@ describe("Clientes: montaje con acciones", () => {
     expect(actions.createBrandAction).toHaveBeenCalledWith(WS, { name: "Brisa", color: "azul", visibility: "workspace" });
     expect(container!.querySelector('[role="alert"]')).toBeNull();
     expect(container!.querySelector('[aria-label="Marcas activas"]')?.textContent).toContain("Brisa");
+  });
+
+  it("carga piezas y medios reales en el Lobby de marca sin romper si las cargas secundarias fallan", async () => {
+    const aurora = brand({});
+    actions.loadBrandsOverviewAction.mockResolvedValue({ ok: true, data: { brands: [aurora], canManage: true } });
+    actions.loadContentSnapshotAction.mockResolvedValue({
+      ok: true,
+      data: {
+        workspaceId: WS,
+        brands: [aurora],
+        pieces: [{
+          id: "66666666-6666-4666-8666-666666666666",
+          workspaceId: WS,
+          brandId: aurora.id,
+          createdBy: ME,
+          title: "Reel de temporada",
+          brief: "",
+          body: "Copy real",
+          campaign: "Invierno",
+          channel: "instagram",
+          status: "borrador",
+          plannedDate: "2026-12-09",
+          plannedTime: "10:00",
+          publishedDate: null,
+          assigneeId: ME,
+          visibility: "workspace",
+          version: 1,
+          archivedAt: null,
+          createdAt: "2026-12-07T10:00:00.000Z",
+          updatedAt: "2026-12-07T10:00:00.000Z",
+        }],
+        campaigns: ["Invierno"],
+        members: [],
+      },
+    });
+    actions.loadBrandMediaLibraryAction.mockResolvedValue({
+      ok: true,
+      data: {
+        assets: [{
+          id: "77777777-7777-4777-8777-777777777777",
+          workspaceId: WS,
+          brandId: aurora.id,
+          createdBy: ME,
+          visibility: "workspace",
+          fileName: "cafe-hero.webp",
+          mimeType: "image/webp",
+          byteSize: 120_000,
+          width: 1080,
+          height: 1080,
+          tags: [],
+          usageCount: 1,
+          archivedAt: null,
+          createdAt: "2026-12-07T09:00:00.000Z",
+          updatedAt: "2026-12-07T09:00:00.000Z",
+          url: "/api/media/brands/777",
+          downloadUrl: "/api/media/brands/777?download=1",
+        }],
+        usage: { usedBytes: 120_000, assetCount: 1 },
+      },
+    });
+    await mount();
+
+    expect(container!.textContent).toContain("1 activa");
+    expect(container!.textContent).toContain("1 medio");
+    const abrir = Array.from(container!.querySelectorAll("button")).find((b) => b.textContent === "Café Aurora")!;
+    await act(async () => { abrir.click(); });
+    expect(container!.querySelector(`[data-marca-lobby="${aurora.id}"]`)).not.toBeNull();
+    expect(container!.textContent).toContain("Reel de temporada");
+    expect(container!.querySelector('a[href="/contenido?pieza=66666666-6666-4666-8666-666666666666"]')).not.toBeNull();
   });
 });
