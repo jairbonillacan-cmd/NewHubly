@@ -53,6 +53,19 @@ export interface EspacioContenidoResumen {
   enRevision: readonly EspacioContenidoPiezaResumen[];
 }
 
+/** Aviso de la aprobación del cliente para Hoy (ADR 0018): cambios pedidos o enlace vencido sin respuesta. */
+export interface EspacioAprobacionAviso {
+  /** Clave estable del aviso (decisión o enlace + pieza). */
+  id: string;
+  pieceId: string;
+  tipo: "cambios" | "vencido";
+  titulo: string;
+  canal: CalendarioCanal;
+  marcaColor?: CalendarioColorMarca | null | undefined;
+  /** Texto plano ya preparado: «Lucía: Cambia la foto» o «Venció el 14 de diciembre sin respuesta». */
+  detalle: string;
+}
+
 export interface EspacioTodo {
   id: string;
   title: string;
