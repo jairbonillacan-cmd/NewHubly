@@ -205,4 +205,23 @@ describe("Estilo, acento y tamaño del HUD entre pestañas (issue 273)", () => {
     theme.setEstilo("medianoche");
     expect(tab.themeColor()).toBe(rgb(16, 22, 34));
   });
+
+  it("el estilo de navegación de otra pestaña se sincroniza y descarta valores inválidos", async () => {
+    const { theme, tab } = await openTab("light");
+    const view = vi.fn();
+    theme.subscribeToNavStyle(view);
+    expect(theme.getHublyNavStyle()).toBe("riel");
+    tab.otherTabSets("clasica", "hubly-nav-style");
+    expect(tab.attr("data-nav-style")).toBe("clasica");
+    expect(theme.getHublyNavStyle()).toBe("clasica");
+    tab.otherTabSets("compacta", "hubly-nav-style");
+    expect(tab.attr("data-nav-style")).toBe("compacta");
+    tab.otherTabSets("invalida", "hubly-nav-style");
+    expect(theme.getHublyNavStyle()).toBe("compacta");
+    tab.otherTabSets("riel", "hubly-nav-style");
+    expect(tab.attr("data-nav-style")).toBeUndefined();
+    expect(theme.getHublyNavStyle()).toBe("riel");
+    expect(view).toHaveBeenCalledTimes(3);
+    expect(tab.setItem).not.toHaveBeenCalled();
+  });
 });

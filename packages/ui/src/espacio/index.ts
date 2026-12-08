@@ -18,4 +18,6 @@ export * from "./EquipoDialog";
 export * from "./PerfilDialog";
 export * from "./FotoRecorte";
 export * from "./Lienzo";
+export * from "./PaletteOrbPicker";
+export * from "./SegmentedPillTabs";
 export * from "./EspacioHoy";

@@ -3,10 +3,12 @@
 
 export const tokens = {
   color: {
-    surfaceCanvas: "var(--surface-canvas)", surfaceRaised: "var(--surface-raised)", surfaceSubtle: "var(--surface-subtle)", surfaceInteractive: "var(--surface-interactive)",
+    surfaceCanvas: "var(--surface-canvas)", surfaceRaised: "var(--surface-raised)", surfaceSubtle: "var(--surface-subtle)", surfaceInteractive: "var(--surface-interactive)", surfaceActiveOrb: "var(--surface-active-orb)",
     textPrimary: "var(--text-primary)", textSecondary: "var(--text-secondary)", textMuted: "var(--text-muted)", textOnAccent: "var(--text-on-accent)",
-    borderSubtle: "var(--border-subtle)", borderDefault: "var(--border-default)", borderControl: "var(--border-control)", borderStrong: "var(--border-strong)",
+    borderSubtle: "var(--border-subtle)", borderDefault: "var(--border-default)", borderPane: "var(--border-pane)", borderControl: "var(--border-control)", borderStrong: "var(--border-strong)",
+    actionPrimary: "var(--action-primary)", actionPrimaryHover: "var(--action-primary-hover)", onActionPrimary: "var(--on-action-primary)",
     accentPrimary: "var(--accent-primary)", accentPrimaryHover: "var(--accent-primary-hover)", accentPrimarySubtle: "var(--accent-primary-subtle)",
+    ambientA: "var(--ambient-a)", ambientB: "var(--ambient-b)",
     statusSuccessBg: "var(--status-success-bg)", statusSuccessText: "var(--status-success-text)",
     statusWarningBg: "var(--status-warning-bg)", statusWarningText: "var(--status-warning-text)",
     statusDangerBg: "var(--status-danger-bg)", statusDangerText: "var(--status-danger-text)",
@@ -21,6 +23,8 @@ export const tokens = {
     blur: "var(--glass-blur)", blurMobile: "var(--glass-blur-mobile)", fallbackBg: "var(--glass-fallback-bg)",
     textPrimary: "var(--glass-text-primary)", textSecondary: "var(--glass-text-secondary)", textMuted: "var(--glass-text-muted)", heroOverlayVeil: "var(--glass-hero-veil)",
     accessBarRadius: "var(--glass-radius-access-bar)", accessCardRadius: "var(--glass-radius-access-card)",
+    invertedBg: "var(--glass-inverted-bg)", invertedFallback: "var(--glass-inverted-fallback)", invertedText: "var(--glass-inverted-text)", invertedBorder: "var(--glass-inverted-border)",
+    invertedBlur: "var(--glass-inverted-blur)", invertedSaturate: "var(--glass-inverted-saturate)",
   },
   landing: {
     tintBlue: "var(--tint-blue)", tintSand: "var(--tint-sand)", tintGreen: "var(--tint-green)", tintLilac: "var(--tint-lilac)", textFaint: "var(--text-faint)",
@@ -52,6 +56,18 @@ export const tokens = {
   },
   radius: {
     sm: "var(--radius-sm)", md: "var(--radius-md)", lg: "var(--radius-lg)", xl: "var(--radius-xl)", "2xl": "var(--radius-2xl)", full: "var(--radius-full)",
+    pane: "var(--radius-pane)", modal: "var(--radius-modal)", surface: "var(--radius-surface)", card: "var(--radius-card)",
+    subcard: "var(--radius-subcard)", input: "var(--radius-input)", control: "var(--radius-control)", pill: "var(--radius-pill)",
+  },
+  shadow: {
+    soft: "var(--shadow-soft)", floating: "var(--shadow-floating)", modal: "var(--shadow-modal)", pill: "var(--shadow-pill)",
+  },
+  motion: {
+    squash: "var(--motion-squash)", quick: "var(--motion-quick)", exit: "var(--motion-exit)", reduced: "var(--motion-reduced)",
+    fast: "var(--motion-fast)", flow: "var(--motion-flow)", space: "var(--motion-space)", morph: "var(--motion-morph)", rebound: "var(--motion-rebound)",
+    ease: "var(--motion-ease)", easeMove: "var(--motion-ease-move)", easeSpring: "var(--motion-ease-spring)",
+    easeNavMorph: "var(--motion-ease-nav-morph)", easeNavTransform: "var(--motion-ease-nav-transform)",
+    easeRebound: "var(--motion-ease-rebound)", easeOrb: "var(--motion-ease-orb)",
   },
   border: { thin: "var(--border-width-thin)" },
   focus: { ringColor: "var(--focus-ring-color)", ringWidth: "var(--focus-ring-width)", ringOffset: "var(--focus-ring-offset)" },

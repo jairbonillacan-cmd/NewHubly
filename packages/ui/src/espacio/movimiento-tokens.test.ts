@@ -97,5 +97,16 @@ describe("Movimiento con tokens en tokens.css (issue 252)", () => {
     expect(css).toContain(".hubly-faq-panel:not([hidden])");
     expect(css).toContain("details[open] > .hubly-nav-menu");
     expect(css).toContain(".hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; }");
+
+    // Primitivas táctiles v2 (Diseño v2): todas <= 300 ms y con apagado en movimiento reducido.
+    for (const token of ["--motion-squash", "--motion-flow", "--motion-morph", "--motion-rebound"]) {
+      const value = Number(new RegExp(`${token}:\\s*(\\d+)ms`).exec(css)?.[1] ?? NaN);
+      expect(value, `${token} debe existir en ms y ser <= 300 ms`).toBeGreaterThan(0);
+      expect(value, `${token} debe ser <= 300 ms`).toBeLessThanOrEqual(300);
+    }
+    expect(css).toContain(".hubly-morph-pill");
+    expect(css).toContain(".hubly-pressable");
+    expect(css).toContain(".hubly-orb");
+    expect(css).toContain(".hubly-glass-inverted");
   });
 });
