@@ -1,6 +1,6 @@
 # 0019. Programación y publicación durable con Cloudflare Workflows y Queues — conector Meta
 
-Estado: Propuesto
+Estado: Aceptado (por el dueño, 2026-12-08)
 Fecha: 2026-12-08
 Issue: #415
 PRD: [docs/producto/PRD.md](../producto/PRD.md) (Módulo 3.2)
@@ -136,7 +136,7 @@ Estado real verificado en código (`origin/main` `5696caf`):
 
 División en PRs coherentes contra `main` (guía ≤ ~600–800 líneas de código de producción por PR sin contar tests ni SQL):
 
-1. **PR 1 (este PR, `riesgo:alto` solo docs):** Issue #415 + ADR 0019 en `Estado: Propuesto` + actualización de índice y PRD. *Puerta: aprobación explícita del dueño antes de empezar PR 2.*
+1. **PR 1 (este PR, `riesgo:alto` solo docs):** Issue #415 + ADR 0019 en `Estado: Aceptado (por el dueño, 2026-12-08)` + actualización de índice y PRD. *Puerta: aprobación explícita del dueño antes de empezar PR 2.*
 2. **PR 2 (`riesgo:alto`):** dominio (`@hubly/domain`), contratos Zod (`@hubly/contracts`), `OAuthTokenCipher` (Web Crypto) y pruebas puras/criptográficas.
 3. **PR 3 (`riesgo:alto`):** migración `0010_meta_publishing.sql`, esquema Drizzle, frontera cerrada `PublishingWorkerDb`, repositorios D1 y pruebas reales en D1 local (aislamiento, idempotencia, congelación, RBAC).
 4. **PR 4 (`riesgo:alto`):** `MetaPublishingAdapter` + verificador HMAC de webhooks en `@hubly/integrations`, rutas OAuth/webhook/media-ingest en `apps/web` y Worker durable `apps/publisher` (Workflows + Queues + DLQ) con pruebas end-to-end de reintento sin duplicación.
