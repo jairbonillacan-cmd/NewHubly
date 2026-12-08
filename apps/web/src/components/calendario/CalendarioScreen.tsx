@@ -25,6 +25,8 @@ export interface CalendarioScreenProps {
   currentUserId: string;
   /** Solo en una agencia se puede compartir una pieza con el equipo. */
   workspaceKind: "personal" | "agency";
+  /** Marca solicitada desde la búsqueda global `Ctrl+K` (permite filtrar incluso con el calendario ya montado). */
+  selectedBrandRequest?: { brandId: string; seq: number } | null | undefined;
   /** Avisa al contenedor del espacio para mantener al día el chip «N piezas esta semana» de Hoy. */
   onSemanaCambio?: (() => void) | undefined;
 }
@@ -149,10 +151,17 @@ export function memberNames(members: ContentWorkspaceSnapshot["members"], curren
  * Calendario editorial del piloto (ADR 0011, #196): mes, semana o lista con filtros en la URL.
  * Lee con `loadContentSnapshotAction`; si el espacio cambia, el componente se monta de nuevo (key) y nunca muestra datos del anterior.
  */
-export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind, onSemanaCambio }: CalendarioScreenProps) {
+export function CalendarioScreen({ workspaceId, todayDate, currentUserId, workspaceKind, selectedBrandRequest, onSemanaCambio }: CalendarioScreenProps) {
   const [url, setUrl] = useState<CalendarioUrlState>(() => (typeof window === "undefined"
     ? { vista: "mes", fecha: null, filtros: {}, busqueda: "", soloAtrasadas: false }
     : parseCalendarioUrl(window.location.search, vistaCalendarioPorDefecto())));
+  useEffect(() => {
+    if (!selectedBrandRequest) return;
+    setUrl((prev) => ({
+      ...prev,
+      filtros: { ...prev.filtros, marca: selectedBrandRequest.brandId },
+    }));
+  }, [selectedBrandRequest]);
   const { busqueda, soloAtrasadas } = url;
   const [guardado, setGuardado] = useState<ContentWorkspaceSnapshot | null>(null);
   const [marcasConocidas, setMarcasConocidas] = useState<ReadonlyMap<string, Brand>>(() => new Map());
