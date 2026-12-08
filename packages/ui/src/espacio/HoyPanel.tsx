@@ -6,7 +6,7 @@ import { Hubi } from "../components/brand/Hubi";
 import { GlassPanel, IconButton } from "./GlassPanel";
 import {
   PRIORITY_LABEL, TODO_GROUP_LABEL, relativeDateLabel, todoGroup,
-  type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type HoyFilter, type TodoGroupId,
+  type EspacioAprobacionAviso, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type HoyFilter, type TodoGroupId,
 } from "./types";
 
 const GROUP_ORDER: TodoGroupId[] = ["vencidos", "hoy", "proximos", "sin_fecha"];
@@ -31,6 +31,8 @@ export interface HoyPanelProps {
   calendarioChip?: { etiqueta: string; cantidad: number | null; onAbrir: () => void } | undefined;
   /** Bloque editorial «Piezas para hoy y en revisión» (ADR 0017); se oculta si no hay elementos o piloto desactivado. */
   contenidoResumen?: EspacioContenidoResumen | undefined;
+  /** Respuestas de clientes que piden acción (ADR 0018): cambios pedidos y enlaces vencidos sin respuesta; se oculta si está vacío. */
+  avisosAprobacion?: readonly EspacioAprobacionAviso[] | undefined;
   onAbrirPieza?: ((pieceId: string) => void) | undefined;
   /** Marcas visibles del espacio para pintar el distintivo en pendientes vinculados sin filtrar nombres ajenos. */
   marcasPorId?: ReadonlyMap<string, EspacioMarcaBadge> | undefined;
@@ -86,7 +88,12 @@ function TodoRow({ todo, note, marca, todayDate, fresh, onToggle, onChangeVisibi
 }
 
 /** Panel «Hoy» del espacio (#75, sección 1): vencidos, hoy, próximos y sin fecha; los hechos quedan aparte. */
-export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
+const AVISO_BADGE: Record<EspacioAprobacionAviso["tipo"], { label: string; className: string }> = {
+  cambios: { label: "Pidió cambios", className: "bg-(--status-warning-bg) text-(--status-warning-text)" },
+  vencido: { label: "Enlace vencido", className: "bg-(--status-danger-bg) text-(--status-danger-text)" },
+};
+
+export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
   const notesById = new Map(notes.map((note) => [note.id, note]));
   const hayPiezasEditorial = Boolean(
     !filter
@@ -156,6 +163,36 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       ))}
       {filter && grouped.length === 0 && (
         <p className="m-0 px-4 py-6 text-sm text-(--text-secondary)">{filter === "vencidos" ? "No tienes nada vencido." : "No tienes pendientes para hoy."}</p>
+      )}
+      {!filter && avisosAprobacion && avisosAprobacion.length > 0 && (
+        <section aria-labelledby="hoy-aprobacion-titulo" className="border-t border-(--glass-line) px-4 pt-3 pb-2">
+          <h3 id="hoy-aprobacion-titulo" className="m-0 pb-2 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase">
+            Respuestas de clientes · {avisosAprobacion.length}
+          </h3>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {avisosAprobacion.map((aviso) => (
+              <li key={aviso.id}>
+                <button
+                  type="button"
+                  onClick={() => onAbrirPieza?.(aviso.pieceId)}
+                  className="hubly-press flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                >
+                  <span className="flex w-full min-w-0 items-center gap-2">
+                    {aviso.marcaColor && (
+                      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[aviso.marcaColor]}`} />
+                    )}
+                    <span className="min-w-0 grow truncate font-medium text-(--text-primary)">{aviso.titulo}</span>
+                    <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[aviso.canal].abbr}</span>
+                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${AVISO_BADGE[aviso.tipo].className}`}>
+                      {AVISO_BADGE[aviso.tipo].label}
+                    </span>
+                  </span>
+                  <span className="w-full truncate text-xs text-(--text-secondary)">{aviso.detalle}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
       )}
       {hayPiezasEditorial && contenidoResumen && (
         <section aria-labelledby="hoy-piezas-titulo" className="border-t border-(--glass-line) px-4 pt-3 pb-2">

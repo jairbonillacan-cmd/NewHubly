@@ -1,5 +1,5 @@
 "use client";
-import { canEditItem, parseQuickCapture, suggestOverdueTodos, type Brand, type HubContentSummary } from "@hubly/application";
+import { canEditItem, parseQuickCapture, suggestOverdueTodos, type ApprovalHubSummary, type Brand, type HubContentSummary } from "@hubly/application";
 import { createTodoSchema, type PresenceStatus, type UserPreferences } from "@hubly/contracts";
 import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type BienvenidaVariante, type CalendarioCanal, type CalendarioColorMarca, type HerramientaId, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState } from "@hubly/ui";
 import dynamic from "next/dynamic";
@@ -13,6 +13,8 @@ import {
 } from "../actions";
 import { signOutAction } from "../actions/auth";
 import { countWeekContentPiecesAction, createBrandAction, createContentPieceAction, loadHubContentSummaryAction } from "../actions/content";
+import { loadHubApprovalSummaryAction } from "../actions/approval";
+import { avisosDeAprobacion } from "./hub-aprobacion";
 import { createLatestWins } from "./latest-wins";
 import { createNoteSaveQueue } from "./note-save-queue";
 import { syncDocumentTitleMentions } from "./chat/title-mentions";
@@ -225,6 +227,9 @@ export function WorkspaceScreen({
   const [contentWeekCount, setContentWeekCount] = useState<number | null>(initialContentWeekCount);
   const [contentHubSummary, setContentHubSummary] = useState<HubContentSummary | null>(initialContentHubSummary);
   const [contentBrands, setContentBrands] = useState<Brand[]>(initialContentBrands);
+  // Respuestas de clientes (ADR 0018): se cargan en el cliente tras pintar Hoy para no alargar la carga inicial del hub.
+  const [approvalHub, setApprovalHub] = useState<{ workspaceId: string; summary: ApprovalHubSummary } | null>(null);
+  const [approvalHubTick, setApprovalHubTick] = useState(0);
   const [selectedContentPieceId, setSelectedContentPieceId] = useState<string | null>(null);
   const [activeWs, setActiveWs] = useState<WorkspaceSummary | undefined>(initialActiveWorkspace);
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>(initialWorkspaces ?? (initialActiveWorkspace ? [initialActiveWorkspace] : []));
@@ -347,6 +352,25 @@ export function WorkspaceScreen({
       enRevision: contentHubSummary.pendingReview.map(mapItem),
     };
   }, [contentEnabled, contentHubSummary, contentBrands, todayDate]);
+
+  const isAgency = activeWs?.kind === "agency";
+  useEffect(() => {
+    // Fuera de una agencia o del piloto no hay enlaces de aprobación. Al refrescar se conserva el aviso anterior (sin parpadeo).
+    if (!wsId || !contentEnabled || !isAgency) return;
+    let vigente = true;
+    void loadHubApprovalSummaryAction(wsId)
+      .then((res) => {
+        if (!vigente || activeWorkspaceIdRef.current !== wsId) return;
+        setApprovalHub(res.ok ? { workspaceId: wsId, summary: res.data } : null);
+      })
+      .catch(() => undefined);
+    return () => { vigente = false; };
+  }, [wsId, contentEnabled, isAgency, approvalHubTick]);
+  // El resumen se ata a su espacio: tras cambiar de espacio nunca se ven avisos del anterior mientras llega el nuevo.
+  const avisosAprobacion = useMemo(
+    () => (contentEnabled && isAgency && approvalHub && approvalHub.workspaceId === wsId ? avisosDeAprobacion(approvalHub.summary, contentBrands) : []),
+    [contentEnabled, isAgency, approvalHub, wsId, contentBrands],
+  );
 
   if (initialStatus !== "ready") {
     if (initialStatus === "loading") return <EspacioEstado busy message="Cargando tu espacio de trabajo…" />;
@@ -612,6 +636,7 @@ export function WorkspaceScreen({
         if (res.ok && activeWorkspaceIdRef.current === targetWsId) setContentHubSummary(res.data);
       })
       .catch(() => undefined);
+    setApprovalHubTick((tick) => tick + 1);
   };
 
   const isSessionRedirect = (err: unknown): boolean => {
@@ -719,6 +744,7 @@ export function WorkspaceScreen({
         // key: al cambiar de espacio el calendario y contenido se montan de nuevo y nunca muestran piezas del anterior (movimiento.md).
         calendarioResumen: { piezasSemana: contentWeekCount },
         contenidoResumen,
+        avisosAprobacion,
         contenidoMarcas,
         onAbrirContenidoPieza: (pieceId) => setSelectedContentPieceId(pieceId),
         herramientas: {

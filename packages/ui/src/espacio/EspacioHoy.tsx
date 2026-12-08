@@ -24,7 +24,7 @@ import { esFondoDeImagen } from "./fondos";
 import { useEspacioPreferencias, type EspacioPreferencias } from "./preferencias";
 import { TopBar } from "./TopBar";
 import {
-  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
+  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioAprobacionAviso, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
   type EspacioNote, type EspacioPresence, type EspacioProfile, type EspacioRole, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type HoyFilter, type NoteSaveState,
 } from "./types";
 import { Wallpaper } from "./Wallpaper";
@@ -121,6 +121,8 @@ export interface EspacioHoyProps {
   calendarioResumen?: { piezasSemana: number | null } | undefined;
   /** Bloque editorial de Hoy (ADR 0017): piezas para hoy/atrasadas y en revisión; se oculta si está vacío o fuera del piloto. */
   contenidoResumen?: EspacioContenidoResumen | undefined;
+  /** Respuestas de clientes en Hoy (ADR 0018): cambios pedidos y enlaces vencidos sin respuesta. */
+  avisosAprobacion?: readonly EspacioAprobacionAviso[] | undefined;
   /** Marcas activas visibles en el espacio (ADR 0017) para vincular pendientes y mostrar distintivos en Hoy. */
   contenidoMarcas?: readonly EspacioMarcaBadge[] | undefined;
   /** Al elegir una pieza desde Hoy se avisa al contenedor y se navega a `/contenido?pieza=...`. */
@@ -534,6 +536,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       freshIds={freshIds}
       calendarioChip={calendarioChip}
       contenidoResumen={habilitadas.has("contenido") ? props.contenidoResumen : undefined}
+      avisosAprobacion={habilitadas.has("contenido") ? props.avisosAprobacion : undefined}
       onAbrirPieza={habilitadas.has("contenido") ? abrirContenidoPieza : undefined}
       marcasPorId={marcasPorId.size > 0 ? marcasPorId : undefined}
       onToggle={(id) => void toggleTodo(id)}
