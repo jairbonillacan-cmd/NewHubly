@@ -46,6 +46,10 @@ export type {
 
 /** Reglas puras que la UI del equipo necesita para no ofrecer acciones que el servidor rechazaría (ADR 0018 PR 5b). */
 export {
+  APPROVAL_EMAIL_MAX_PER_DAY,
+  APPROVAL_EMAIL_MAX_PER_HOUR,
+  APPROVAL_EMAIL_USER_MAX_PER_DAY,
+  APPROVAL_EMAIL_USER_MAX_PER_HOUR,
   APPROVAL_LINK_LABEL_MAX,
   APPROVAL_LINK_MAX_PIECES,
   APPROVAL_LINK_TTL_DEFAULT_DAYS,
@@ -129,6 +133,8 @@ export interface IssuedApprovalLink {
   /** Token en claro mostrado una sola vez al emisor. Jamás se persiste ni se vuelve a devolver. */
   rawToken: string;
   approvalPath: string;
+  /** Correo opcional validado para enviar el enlace vía `EmailPort` (jamás persistido en D1). */
+  recipientEmail?: string;
 }
 
 export interface ListApprovalLinksOptions {
@@ -141,6 +147,10 @@ export interface ApprovalLinkRepository {
   issueLink(input: IssueApprovalLinkRepoInput): Promise<ApprovalLinkSummary>;
   listLinks(workspaceId: string, options?: ListApprovalLinksOptions): Promise<ApprovalLinkSummary[]>;
   listLinksForPieces?(workspaceId: string, pieceIds: readonly string[]): Promise<ApprovalLinkSummary[]>;
+  /** Cuenta enlaces creados en el espacio desde `sinceIso` (incluidos revocados) para limitar envíos de correo (ADR 0020). */
+  countLinksCreatedSince?(workspaceId: string, sinceIso: string): Promise<number>;
+  /** Cuenta enlaces creados por la persona autenticada en todos sus espacios desde `sinceIso` (cierra rotación entre agencias, ADR 0020). */
+  countLinksCreatedByCurrentUserSince?(sinceIso: string): Promise<number>;
   listPieceDecisions(workspaceId: string, pieceId: string): Promise<ApprovalDecisionRecord[]>;
   listDecisionsForPieces(workspaceId: string, pieceIds: readonly string[]): Promise<Record<string, ApprovalDecisionRecord[]>>;
   listHubApprovalSummary(workspaceId: string, nowIso: string, limit?: number): Promise<ApprovalHubSummary>;
@@ -559,6 +569,7 @@ export function createApprovalLinkService(
         link,
         rawToken,
         approvalPath: `${publicBasePath}#${rawToken}`,
+        ...(parsed.data.recipientEmail ? { recipientEmail: parsed.data.recipientEmail } : {}),
       };
     },
 

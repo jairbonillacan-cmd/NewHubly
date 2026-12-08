@@ -322,6 +322,47 @@ describe("ADR 0018 PR 3b: D1ApprovalLinkRepository y D1ApprovalPublicRepository 
       expect(ok51.pieces[0]?.pieceId).toBe(extraPiece);
     });
 
+    it("countLinksCreatedSince y countLinksCreatedByCurrentUserSince cuentan revocados, respetan aislamiento y validan sinceIso estricto (ADR 0020)", async () => {
+      const uCountOwner = uuid();
+      const uCountAdmin = uuid();
+      await db.batch([
+        db.prepare("INSERT INTO user (id, name, display_name, email, email_verified, created_at, updated_at) VALUES (?, 'Cuota Owner', 'Cuota Owner', ?, 1, ?, ?)").bind(uCountOwner, `${uCountOwner}@hubly.test`, iso(), iso()),
+        db.prepare("INSERT INTO user (id, name, display_name, email, email_verified, created_at, updated_at) VALUES (?, 'Cuota Admin', 'Cuota Admin', ?, 1, ?, ?)").bind(uCountAdmin, `${uCountAdmin}@hubly.test`, iso(), iso()),
+      ]);
+      const wsCount1 = await newWorkspace("agency", "Agencia Cuota 1", [[uCountOwner, "owner"], [uCountAdmin, "admin"]]);
+      const wsCount2 = await newWorkspace("agency", "Agencia Cuota 2", [[uCountOwner, "owner"]]);
+      const p1 = await newPiece(wsCount1, { createdBy: uCountOwner });
+      const p2 = await newPiece(wsCount1, { createdBy: uCountAdmin });
+      const p3 = await newPiece(wsCount2, { createdBy: uCountOwner });
+      const pForeign = await newPiece(agencyB, { brandId: brandB1, createdBy: U_OUTSIDER });
+      const tOld = iso(-3 * 60 * 60 * 1000);
+      const tNow = iso();
+      const tSinceHour = iso(-60 * 60 * 1000);
+      const exp = iso(7 * DAY_MS);
+
+      // 1 enlace antiguo de uCountOwner en wsCount1 (fuera de 1 h), 1 reciente revocado de uCountAdmin en wsCount1,
+      // 1 reciente de uCountOwner en wsCount2 y 1 reciente de U_OUTSIDER en agencyB.
+      await teamRepo(uCountOwner).issueLink({ workspaceId: wsCount1, linkId: uuid(), tokenHash: hashHex(), label: null, createdAt: tOld, expiresAt: exp, pieceIds: [p1] });
+      const adminLink = await teamRepo(uCountAdmin).issueLink({ workspaceId: wsCount1, linkId: uuid(), tokenHash: hashHex(), label: null, createdAt: tNow, expiresAt: exp, pieceIds: [p2] });
+      await teamRepo(uCountAdmin).revokeLink({ workspaceId: wsCount1, linkId: adminLink.id, revokedAt: iso(20) });
+      await teamRepo(uCountOwner).issueLink({ workspaceId: wsCount2, linkId: uuid(), tokenHash: hashHex(), label: null, createdAt: tNow, expiresAt: exp, pieceIds: [p3] });
+      await teamRepo(U_OUTSIDER).issueLink({ workspaceId: agencyB, linkId: uuid(), tokenHash: hashHex(), label: null, createdAt: tNow, expiresAt: exp, pieceIds: [pForeign] });
+
+      // Por espacio: wsCount1 tiene 1 en 1 h (el de uCountAdmin aunque revocado) y 2 en 24 h; jamás incluye agencyB ni wsCount2.
+      expect(await teamRepo(uCountOwner).countLinksCreatedSince(wsCount1, tSinceHour)).toBe(1);
+      expect(await teamRepo(uCountOwner).countLinksCreatedSince(wsCount1, iso(-24 * 60 * 60 * 1000))).toBe(2);
+      await expect(teamRepo(U_OUTSIDER).countLinksCreatedSince(wsCount1, tSinceHour)).rejects.toThrow(TenantAccessError);
+
+      // Por usuario (TenantDb.forUser): uCountOwner ve solo sus propios enlaces entre wsCount1 y wsCount2 (1 en 1 h, 2 en 24 h).
+      expect(await teamRepo(uCountOwner).countLinksCreatedByCurrentUserSince(tSinceHour)).toBe(1);
+      expect(await teamRepo(uCountOwner).countLinksCreatedByCurrentUserSince(iso(-24 * 60 * 60 * 1000))).toBe(2);
+      expect(await teamRepo(uCountAdmin).countLinksCreatedByCurrentUserSince(tSinceHour)).toBe(1);
+
+      // Rechaza sinceIso no estricto con VALIDATION.
+      await expect(teamRepo(uCountOwner).countLinksCreatedSince(wsCount1, "2026-12-08")).rejects.toThrow(ApprovalRequestError);
+      await expect(teamRepo(uCountOwner).countLinksCreatedByCurrentUserSince("no-iso")).rejects.toThrow(ApprovalRequestError);
+    });
+
     it("revokeLink devuelve piezas pendientes a revision, respeta las decididas, es idempotente y rechaza editor/cross-tenant", async () => {
       const pPending = await newPiece(agencyA, { brandId: brandA1 });
       const pDecided = await newPiece(agencyA, { brandId: brandA1 });

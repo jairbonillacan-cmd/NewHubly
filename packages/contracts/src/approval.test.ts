@@ -41,6 +41,26 @@ describe('contratos del portal de aprobación (ADR 0018)', () => {
     expect(createApprovalLinkSchema.safeParse({ pieceIds: [uuid(1)], label: 'a\u0007b' }).success).toBe(false);
   });
 
+  it('crear enlace: correo opcional del cliente válido, vacío ignorado e inyecciones rechazadas', () => {
+    expect(createApprovalLinkSchema.parse({ pieceIds: [uuid(1)], recipientEmail: '  cliente@ejemplo.com  ' }).recipientEmail).toBe(
+      'cliente@ejemplo.com',
+    );
+    expect(createApprovalLinkSchema.parse({ pieceIds: [uuid(1)], recipientEmail: '   ' }).recipientEmail).toBeUndefined();
+    for (const bad of [
+      'no-es-correo',
+      'cliente@localhost',
+      'cliente@ejemplo.12',
+      'cliente@ejemplo.com\r\nBcc:otro@ejemplo.com',
+      'cliente@ejemplo.com\u0000',
+      'cliente@ejemplo.com,extra@ejemplo.com',
+      'a..b@ejemplo.com',
+      `${'a'.repeat(65)}@ejemplo.com`,
+      `a@${'b.'.repeat(127)}mx`,
+    ]) {
+      expect(createApprovalLinkSchema.safeParse({ pieceIds: [uuid(1)], recipientEmail: bad }).success).toBe(false);
+    }
+  });
+
   it('revocar y retirar exigen UUID', () => {
     expect(revokeApprovalLinkSchema.safeParse({ linkId: uuid(1) }).success).toBe(true);
     expect(revokeApprovalLinkSchema.safeParse({ linkId: 'x' }).success).toBe(false);

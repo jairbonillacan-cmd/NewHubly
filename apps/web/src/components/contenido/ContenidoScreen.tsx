@@ -607,16 +607,30 @@ export function ContenidoScreen({
       pieceIds: valores.pieceIds,
       ttlDays: valores.dias,
       ...(valores.etiqueta ? { label: valores.etiqueta } : {}),
+      ...(valores.correoCliente ? { recipientEmail: valores.correoCliente } : {}),
     }));
     if (!result.ok) {
       setEnvio((prev) => ({ ...prev, enviando: false, error: result.message }));
       return;
     }
+    const { emailDelivery } = result.data;
+    const correoEnvio = emailDelivery.status === "sent"
+      ? { estado: "enviado" as const, correo: emailDelivery.recipientEmail }
+      : emailDelivery.status === "rate_limited"
+        ? { estado: "limitado" as const, correo: emailDelivery.recipientEmail }
+        : emailDelivery.status === "failed"
+          ? { estado: "fallo" as const, correo: emailDelivery.recipientEmail }
+          : null;
     setEnvio({
       abierto: true,
       enviando: false,
       error: null,
-      enlace: { url: result.data.approvalUrl, caducaEl: result.data.link.expiresAt, totalPiezas: result.data.link.pieces.length },
+      enlace: {
+        url: result.data.approvalUrl,
+        caducaEl: result.data.link.expiresAt,
+        totalPiezas: result.data.link.pieces.length,
+        correoEnvio,
+      },
     });
     recargarTodo();
   };
