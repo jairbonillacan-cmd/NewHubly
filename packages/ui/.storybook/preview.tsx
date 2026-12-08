@@ -59,7 +59,7 @@ const preview: Preview = {
           data-theme={theme}
           style={{
             minHeight: tokens.layout.viewportHeight,
-            backgroundColor: "var(--surface-primary, var(--surface-canvas))",
+            backgroundColor: "var(--surface-canvas)",
             color: tokens.color.textPrimary,
             fontFamily: tokens.font.sans,
             padding: tokens.space[6],

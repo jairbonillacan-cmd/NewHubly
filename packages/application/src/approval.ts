@@ -44,6 +44,16 @@ export type {
   PublicApprovalPortalView,
 } from '@hubly/domain';
 
+/** Reglas puras que la UI del equipo necesita para no ofrecer acciones que el servidor rechazaría (ADR 0018 PR 5b). */
+export {
+  APPROVAL_LINK_LABEL_MAX,
+  APPROVAL_LINK_MAX_PIECES,
+  APPROVAL_LINK_TTL_DEFAULT_DAYS,
+  APPROVAL_LINK_TTL_MAX_DAYS,
+  canIssueApprovalLink,
+  isApprovalLinkLive,
+} from '@hubly/domain';
+
 export const APPROVAL_MEDIA_HKDF_INFO = 'hubly-approval-media-v1';
 export const DEFAULT_APPROVAL_PUBLIC_PATH = '/aprobar';
 export const DEFAULT_APPROVAL_MEDIA_BASE_PATH = '/api/aprobacion/media';

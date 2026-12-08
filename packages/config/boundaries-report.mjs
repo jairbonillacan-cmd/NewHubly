@@ -566,3 +566,31 @@ export function findPublicApprovalSessionIsolationViolations(files, options = {}
   }
   return violations;
 }
+
+// Regla 9 (Constitución, sistema de diseño): cada token `(--x)` o `var(--x)` usado en código debe estar definido en algún
+// CSS del repo (o fijado con `setProperty`). Un token inexistente pinta transparente sin error: pasó con
+// `--status-info-*` en la insignia «Activo» del PR 5b de ADR 0018.
+const CSS_CUSTOM_PROPERTY_DECL_RE = /(--[\w-]+)\s*:/g;
+const SET_PROPERTY_DECL_RE = /setProperty\(\s*["'](--[\w-]+)["']/g;
+const CSS_TOKEN_USE_RE = /(?:-\(|var\()(--[\w-]+)/g;
+
+export function findUndefinedCssTokenViolations(codeFiles, cssFiles, options = {}) {
+  const defined = new Set();
+  for (const { content } of normalizeItems(cssFiles, options)) {
+    for (const match of content.matchAll(CSS_CUSTOM_PROPERTY_DECL_RE)) defined.add(match[1]);
+  }
+  const code = normalizeItems(codeFiles, options);
+  for (const { content } of code) {
+    for (const match of content.matchAll(SET_PROPERTY_DECL_RE)) defined.add(match[1]);
+  }
+  const violations = [];
+  for (const { rel, content } of code) {
+    if (!isProductionCodePath(rel)) continue;
+    for (const match of content.matchAll(CSS_TOKEN_USE_RE)) {
+      if (defined.has(match[1])) continue;
+      const line = content.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(`${rel}:${line}: el token ${match[1]} no está definido en ningún CSS (sistema de diseño, tokens semánticos)`);
+    }
+  }
+  return violations;
+}
