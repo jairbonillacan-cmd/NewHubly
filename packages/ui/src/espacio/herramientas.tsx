@@ -1,5 +1,3 @@
-import { IconoHubly } from "./icons";
-
 // Herramientas del carril (#105, ADR 0009). Hoy es el centro; las demás llegan una a una y, mientras tanto, solo
 // muestran su página «Próximamente»: nada de datos inventados.
 
@@ -43,7 +41,29 @@ export const herramientaDeRuta = (pathname: string): HerramientaId => {
   return isHerramientaId(id) ? id : "hoy";
 };
 
-/** Icono de cada herramienta en la identidad nueva (issue 148); activo, usa su versión sobre el acento. */
+const HERRAMIENTA_PATHS: Record<HerramientaId, string> = {
+  hoy: "M12 4v2M5.64 6.64l1.41 1.41M18.36 6.64l-1.41 1.41M7 15a5 5 0 0 1 10 0M3 15h18M7 19h10",
+  calendario: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 10h16M8 2v4M16 2v4",
+  contenido: "M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM8 8h8M8 12h8M8 16h5",
+  clientes: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+  anuncios: "M3 11v2a1 1 0 0 0 1 1h2l3.5 5h2l-1.8-5H13l6 3V5l-6 3H4a1 1 0 0 0-1 1z",
+  reportes: "M4 20h16M7 16v-4M12 16V8M17 16v-7",
+};
+
+/** Icono minimalista de trazo limpio (`currentColor`) para cada herramienta del riel y el dock móvil. */
 export function HerramientaIcono({ id, activo = false, className = "size-6" }: { id: HerramientaId; activo?: boolean; className?: string }) {
-  return <IconoHubly name={id} activo={activo} className={className} />;
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={activo ? 2.1 : 1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d={HERRAMIENTA_PATHS[id]} />
+    </svg>
+  );
 }

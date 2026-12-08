@@ -308,58 +308,65 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
             <span className="text-xs text-(--text-muted)">Solo lo ves tú</span>
           </div>
           <TemaYAcento distribucion={prefs.distribucion} onDistribucion={(distribucion) => onChange({ distribucion })} />
-          <span className="flex justify-between"><span className={SECCION}>Fondo</span><span className="text-xs text-(--text-muted)">{nombreFondo}</span></span>
-          <div className="hubly-scroll -mx-1 flex max-h-80 flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
-            {/* Una sola rejilla de ilustraciones; si se mueven o no lo decide el interruptor, apagado por defecto (#251, movimiento.md). */}
-            <span className="flex items-center justify-between gap-2">
-              <span className="text-xs text-(--text-muted)">Ilustraciones</span>
-              <Switch size="sm" isSelected={movimiento === "animado"} onChange={(on) => setMovimiento(on ? "animado" : "quieto")}>
-                <Switch.Content className="flex min-h-11 flex-row items-center gap-2 text-xs text-(--text-secondary)">
-                  Con movimiento
-                  <Switch.Control><Switch.Thumb /></Switch.Control>
-                </Switch.Content>
-              </Switch>
-            </span>
-            <div role="group" aria-label="Ilustraciones" className="grid grid-cols-4 gap-1.5">
-              {WALLPAPERS_ILUSTRADOS.map((wallpaper) => (
-                <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={wallpaper.claro}
-                  selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
-              ))}
+          <details className="rounded-(--radius-input) border border-(--border-pane) bg-(--surface-subtle) px-3 py-2">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 py-1 text-xs font-medium text-(--text-secondary)">
+              <span>Fondo y cristal (Lienzo)</span>
+              <span className="truncate text-(--text-muted)">{nombreFondo}</span>
+            </summary>
+            <div className="mt-2.5 flex flex-col gap-3">
+              <div className="hubly-scroll -mx-1 flex max-h-64 flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
+                {/* Una sola rejilla de ilustraciones; si se mueven o no lo decide el interruptor, apagado por defecto (#251, movimiento.md). */}
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-(--text-muted)">Ilustraciones</span>
+                  <Switch size="sm" isSelected={movimiento === "animado"} onChange={(on) => setMovimiento(on ? "animado" : "quieto")}>
+                    <Switch.Content className="flex min-h-11 flex-row items-center gap-2 text-xs text-(--text-secondary)">
+                      Con movimiento
+                      <Switch.Control><Switch.Thumb /></Switch.Control>
+                    </Switch.Content>
+                  </Switch>
+                </span>
+                <div role="group" aria-label="Ilustraciones" className="grid grid-cols-4 gap-1.5">
+                  {WALLPAPERS_ILUSTRADOS.map((wallpaper) => (
+                    <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={wallpaper.claro}
+                      selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
+                  ))}
+                </div>
+                <span className="text-xs text-(--text-muted)">Patrones</span>
+                <div role="group" aria-label="Patrones" className="grid grid-cols-4 gap-1.5">
+                  {WALLPAPERS.filter((wallpaper) => wallpaper.id !== "patron").map((wallpaper) => (
+                    <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={theme === "dark" ? wallpaper.oscuro : wallpaper.claro}
+                      selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
+                  ))}
+                </div>
+                {imagen ? (
+                  <TuImagenTile controls={imagen} selected={prefs.fondo === "imagen"} onSelect={() => onChange({ fondo: "imagen" })} />
+                ) : (
+                  <span className="flex items-center gap-2 rounded-xl border border-dashed border-(--glass-line-strong) p-2 text-xs text-(--text-muted)">
+                    <Icon name="imagen" /> Tu imagen · pronto
+                  </span>
+                )}
+              </div>
+              <Slider
+                aria-label="Opacidad de los paneles"
+                minValue={60}
+                maxValue={98}
+                step={2}
+                value={prefs.opacidad}
+                onChange={(value) => onChange({ opacidad: Array.isArray(value) ? (value[0] ?? prefs.opacidad) : value })}
+                className="flex flex-col gap-2"
+              >
+                <span className="flex items-baseline justify-between">
+                  <span className={SECCION}>Opacidad de los paneles</span>
+                  <Slider.Output className="text-xs font-semibold text-(--text-primary) tabular-nums">{() => `${prefs.opacidad} %`}</Slider.Output>
+                </span>
+                <Slider.Track className="hubly-opacidad-pista h-1 w-full rounded-full">
+                  <Slider.Fill className="rounded-full bg-(--accent-primary)" />
+                  <Slider.Thumb className="hubly-opacidad-pomo size-4 rounded-full border-0" />
+                </Slider.Track>
+                <span aria-hidden="true" className="flex justify-between text-xs text-(--text-muted)"><span>Más cristal</span><span>Más sólido</span></span>
+              </Slider>
             </div>
-            <span className="text-xs text-(--text-muted)">Patrones</span>
-            <div role="group" aria-label="Patrones" className="grid grid-cols-4 gap-1.5">
-              {WALLPAPERS.filter((wallpaper) => wallpaper.id !== "patron").map((wallpaper) => (
-                <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={theme === "dark" ? wallpaper.oscuro : wallpaper.claro}
-                  selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
-              ))}
-            </div>
-            {imagen ? (
-              <TuImagenTile controls={imagen} selected={prefs.fondo === "imagen"} onSelect={() => onChange({ fondo: "imagen" })} />
-            ) : (
-              <span className="flex items-center gap-2 rounded-xl border border-dashed border-(--glass-line-strong) p-2 text-xs text-(--text-muted)">
-                <Icon name="imagen" /> Tu imagen · pronto
-              </span>
-            )}
-          </div>
-          <Slider
-            aria-label="Opacidad de los paneles"
-            minValue={60}
-            maxValue={98}
-            step={2}
-            value={prefs.opacidad}
-            onChange={(value) => onChange({ opacidad: Array.isArray(value) ? (value[0] ?? prefs.opacidad) : value })}
-            className="flex flex-col gap-2"
-          >
-            <span className="flex items-baseline justify-between">
-              <span className={SECCION}>Opacidad de los paneles</span>
-              <Slider.Output className="text-xs font-semibold text-(--text-primary) tabular-nums">{() => `${prefs.opacidad} %`}</Slider.Output>
-            </span>
-            <Slider.Track className="hubly-opacidad-pista h-1 w-full rounded-full">
-              <Slider.Fill className="rounded-full bg-(--accent-primary)" />
-              <Slider.Thumb className="hubly-opacidad-pomo size-4 rounded-full border-0" />
-            </Slider.Track>
-            <span aria-hidden="true" className="flex justify-between text-xs text-(--text-muted)"><span>Más cristal</span><span>Más sólido</span></span>
-          </Slider>
+          </details>
         </Popover.Dialog>
       </Popover.Content>
     </Popover>

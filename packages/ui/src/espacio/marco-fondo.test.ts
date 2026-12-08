@@ -28,14 +28,18 @@ describe("Marco del espacio (issue 241)", () => {
     expect(bloqueHub === -1 || arriba < bloqueHub).toBe(true);
   });
 
-  it("el asa del carril y el botón de reintento tienen una zona táctil de 44 px", () => {
+  it("los orbes del carril y el botón de reintento cumplen una zona táctil de al menos 44 px", () => {
     let zona = "";
-    postcss.parse(leer("../tokens.css")).walkRules(".hubly-zona-tactil::before", (rule) => {
+    const css = postcss.parse(leer("../tokens.css"));
+    css.walkRules(".hubly-zona-tactil::before", (rule) => {
       rule.walkDecls((decl) => { zona += `${decl.prop}:${decl.value};`; });
     });
     expect(zona).toMatch(/width:max\(100%, 2\.75rem\);/);
     expect(zona).toMatch(/height:max\(100%, 2\.75rem\);/);
-    expect(leer("./Carril.tsx")).toMatch(/hubly-carril-asa hubly-zona-tactil absolute/);
+    const tokens = leer("../tokens.css");
+    expect(Number(/--orb-nav-size:\s*([\d.]+)rem/.exec(tokens)![1]) * 16).toBeGreaterThanOrEqual(44);
+    expect(Number(/--orb-nav-compact:\s*([\d.]+)rem/.exec(tokens)![1]) * 16).toBeGreaterThanOrEqual(44);
+    expect(leer("./Carril.tsx")).toContain("hubly-orb-btn");
     expect(leer("./EspacioHoy.tsx")).toMatch(/className="hubly-zona-tactil relative[^"]*"[^>]*onPress=\{actionError\.onRetry\}/);
   });
 });

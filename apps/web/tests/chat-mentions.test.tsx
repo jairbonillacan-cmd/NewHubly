@@ -112,7 +112,8 @@ describe("Notificaciones y resaltado de menciones en el chat (issue 208)", () =>
     );
     expect(carrilHtml).toContain('data-carril-mentions="3"');
     expect(carrilHtml).toContain("Chat, 3 menciones sin leer");
-    expect(carrilHtml).toContain('>Chat</span> <span data-carril-mentions="3"');
+    expect(carrilHtml).toContain('data-carril-mentions="3"');
+    expect(carrilHtml).toContain(">3</span>");
 
     const carrilCollapsedHtml = renderToStaticMarkup(
       <Carril
@@ -156,7 +157,7 @@ describe("Notificaciones y resaltado de menciones en el chat (issue 208)", () =>
     expect(hoyHtml).toContain('data-hoy-mentions="2"');
     expect(hoyHtml).toContain("2 menciones sin leer");
     expect(hoyHtml).toContain('data-carril-mentions="2"');
-    expect(hoyHtml).toContain("bg-(--accent-primary-subtle)");
+    expect(hoyHtml).toContain("bg-(--action-primary)");
     expect(hoyHtml).not.toContain("--surface-brand-soft");
   });
 

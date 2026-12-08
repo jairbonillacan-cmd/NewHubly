@@ -4,7 +4,7 @@ import { Button, Dropdown } from "@heroui/react";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HubiFace } from "../components/brand/HublyLogo";
 import { Hubi, type HubiPose } from "../components/brand/Hubi";
-import { hydrateThemePreference, onThemePreferenceChosen, useHublyTheme, type HublyThemePreference } from "../landing/ThemeToggle";
+import { hydrateThemePreference, onThemePreferenceChosen, useHublyNavStyle, useHublyTheme, type HublyThemePreference } from "../landing/ThemeToggle";
 import { CommandPalette, type PaletteAction, type PalettePieceItem } from "./CommandPalette";
 import { useFondoMovimiento } from "./fondoMovimiento";
 import { Bandeja, WIDGETS, WIDGET_INICIAL, WidgetPanel, WidgetsCajon, toggleWidget, useWidgets, type WidgetDatos } from "./widgets";
@@ -18,13 +18,14 @@ import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
 import { NotaPanel } from "./NotaPanel";
 import { NotasPanel } from "./NotasPanel";
+import { OpcionesMenu } from "./OpcionesMenu";
 import { FotoRecorte } from "./FotoRecorte";
 import { PerfilDialog, avatarFileError } from "./PerfilDialog";
 import { esFondoDeImagen } from "./fondos";
 import { useEspacioPreferencias, type EspacioPreferencias } from "./preferencias";
 import { TopBar } from "./TopBar";
 import {
-  relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioAprobacionAviso, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
+  ROLE_LABEL, relativeDateLabel, type CaptureAnalysis, type CaptureInput, type EspacioAprobacionAviso, type EspacioContenidoResumen, type EspacioInvitation, type EspacioInviteRole, type EspacioMarcaBadge, type EspacioMember,
   type EspacioNote, type EspacioPresence, type EspacioProfile, type EspacioRole, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type HoyFilter, type NoteSaveState,
 } from "./types";
 import { Wallpaper } from "./Wallpaper";
@@ -207,6 +208,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [teamMode, setTeamMode] = useState<EquipoDialogMode | null>(null);
   const [prefs, setPrefs] = useEspacioPreferencias(props.initialPreferences, props.onPreferencesChange);
   const [theme, setTheme] = useHublyTheme();
+  const [navStyle] = useHublyNavStyle();
+  const [optionsOpen, setOptionsOpen] = useState<"desktop" | "mobile" | null>(null);
+  const [captureOpen, setCaptureOpen] = useState(false);
   const [wallpaperUrl, setWallpaperUrl] = useState<string | null>(props.wallpaperImageUrl ?? null);
   const imagenControls: WallpaperImageControls | undefined = props.onUploadWallpaper && props.onRemoveWallpaper
     ? {
@@ -292,6 +296,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   const desktopCapture = useRef<HTMLInputElement>(null);
   const mobileCapture = useRef<HTMLInputElement>(null);
+  const inlineCapture = useRef<HTMLInputElement>(null);
   const [initialIdsState, setInitialIdsState] = useState<{ wsId: string; ids: ReadonlySet<string> }>(() => ({
     wsId: activeWorkspace.id,
     ids: new Set(todos.map((todo) => todo.id)),
@@ -336,8 +341,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
   const isDesktop = () => typeof window !== "undefined" && window.innerWidth >= DESKTOP_MIN_WIDTH;
   const focusCapture = useCallback(() => {
-    const target = isDesktop() ? desktopCapture.current : mobileCapture.current;
-    target?.focus();
+    setCaptureOpen(true);
+    setTimeout(() => {
+      const target = inlineCapture.current ?? (isDesktop() ? desktopCapture.current : mobileCapture.current);
+      target?.focus();
+    }, 0);
   }, []);
 
   const showToast = (message: string, undo?: () => void) => setToast({ id: Date.now(), message, undo });
@@ -555,8 +563,129 @@ export function EspacioHoy(props: EspacioHoyProps) {
   })() : undefined;
 
   const fondoVisible = prefs.fondo === "imagen" && !wallpaperUrl ? "contornos" : prefs.fondo;
-  const enLienzo = !chat?.active && desktop && layout === "libre" && herramienta === "hoy";
-  const panelVariante = esFondoDeImagen(fondoVisible) || enLienzo ? "glass" : "matte";
+  const modoLienzo = layout === "libre";
+  const enLienzo = !chat?.active && desktop && modoLienzo && herramienta === "hoy";
+  const panelVariante = modoLienzo ? (esFondoDeImagen(fondoVisible) || enLienzo ? "glass" : "matte") : "planealo";
+
+  const captureSlot = !modoLienzo && dock && (captureOpen || Boolean(linkedNoteId) || Boolean(captureError)) ? (
+    <div className="hubly-flow-in rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) p-2 shadow-(--shadow-soft)">
+      <CaptureField ref={inlineCapture} {...dock.entry} />
+    </div>
+  ) : null;
+
+  const displayWorkspaceName = switching
+    ? targetName
+    : (activeWorkspace.kind === "agency" ? activeWorkspace.name : "Espacio personal");
+  const brandOrbTrigger = (
+    <Dropdown>
+      <Dropdown.Trigger
+        aria-label={`Cambiar de espacio (actual: ${displayWorkspaceName})`}
+        className={navStyle === "clasica"
+          ? "hubly-pressable inline-flex h-9 max-w-36 cursor-pointer items-center gap-2 rounded-(--radius-pill) border-0 bg-transparent px-2 text-sm font-medium text-(--text-primary) hover:bg-(--surface-subtle)"
+          : "hubly-orb-btn cursor-pointer border-0 motion-reduce:transition-none"}
+      >
+        <HubiFace className={navStyle === "compacta" ? "size-5" : "size-6"} />
+        {navStyle === "clasica" && (
+          <span className="truncate">
+            {switching ? targetName : (activeWorkspace.kind === "agency" ? activeWorkspace.name : "Hubly")}
+          </span>
+        )}
+      </Dropdown.Trigger>
+      <Dropdown.Popover placement="right top" className="hubly-pop-surface hubly-popover-scroll w-64 rounded-(--radius-card) p-1.5 text-(--text-primary) shadow-(--shadow-floating)">
+        <Dropdown.Menu
+          aria-label="Tus espacios"
+          className="hubly-sin-anillo"
+          onAction={(key) => {
+            if (key === "__crear__") setTeamMode("crear");
+            else if (key === "__equipo__") setTeamMode("equipo");
+            else if (typeof key === "string") (props.onSelectWorkspace ?? noop)(key);
+          }}
+        >
+          <Dropdown.Section aria-label="Espacios">
+            {workspaces.map((ws) => {
+              const nombre = ws.kind === "personal" ? "Espacio personal" : ws.name;
+              const activo = ws.id === activeWorkspace.id;
+              const itemLabel = `${nombre}${activo ? " (activo)" : ""}${ws.kind === "agency" ? `, ${ROLE_LABEL[ws.role]}` : ""}`;
+              return (
+                <Dropdown.Item
+                  key={ws.id}
+                  id={ws.id}
+                  textValue={nombre}
+                  aria-label={itemLabel}
+                  className="flex min-h-10 items-center gap-2 rounded-(--radius-control) px-2.5 text-sm"
+                >
+                  <Icon name={ws.kind === "agency" ? "equipo" : "usuario"} className="size-4 shrink-0" />
+                  <span className="min-w-0 grow truncate">{nombre}</span>
+                  {ws.kind === "agency" && <span className="shrink-0 text-xs text-(--text-muted)">{ROLE_LABEL[ws.role]}</span>}
+                  {activo && <Icon name="check" className="size-4 shrink-0 text-(--action-primary)" />}
+                </Dropdown.Item>
+              );
+            })}
+          </Dropdown.Section>
+          <Dropdown.Section aria-label="Acciones" className="border-t border-(--border-subtle) pt-1">
+            {activeWorkspace.kind === "agency" && !switching ? (
+              <Dropdown.Item id="__equipo__" textValue="Equipo e invitaciones" className="flex min-h-10 items-center gap-2 rounded-(--radius-control) px-2.5 text-sm">
+                <Icon name="equipo" className="size-4 shrink-0" />
+                <span>Equipo e invitaciones</span>
+              </Dropdown.Item>
+            ) : null}
+            <Dropdown.Item id="__crear__" textValue="Crear agencia" className="flex min-h-10 items-center gap-2 rounded-(--radius-control) px-2.5 text-sm">
+              <Icon name="mas" className="size-4 shrink-0" />
+              <span>Crear agencia</span>
+            </Dropdown.Item>
+          </Dropdown.Section>
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
+  );
+
+  const renderOpcionesMenu = (lado: "desktop" | "mobile") => (
+    <OpcionesMenu
+      isOpen={optionsOpen === lado}
+      onOpenChange={(open) => setOptionsOpen(open ? lado : null)}
+      placement={lado === "desktop" ? "top start" : "top end"}
+      workspaces={workspaces}
+      activeWorkspace={activeWorkspace}
+      userEmail={props.userEmail}
+      userName={profileName}
+      timezone={timezone}
+      presence={presence}
+      {...(props.profile?.onChangePresence ? { onChangePresence: (status: EspacioPresence) => void changePresence(status) } : {})}
+      layout={layout}
+      shortcuts={topBarShortcuts}
+      onSelectWorkspace={props.onSelectWorkspace ?? noop}
+      onCreateAgency={() => setTeamMode("crear")}
+      onOpenTeam={() => setTeamMode("equipo")}
+      onOpenPalette={() => setPaletteOpenWithNotify(true)}
+      onOpenApariencia={() => setPickerOpen(lado === "desktop" ? "carril" : "mobile")}
+      onToggleLienzo={() => setPrefs({ distribucion: layout === "libre" ? "lado" : "libre" })}
+      onEditProfile={props.profile ? () => setProfileOpen(true) : undefined}
+      onExport={onExport}
+      onSignOut={onSignOut}
+      trigger={lado === "desktop" ? (
+        <Button
+          variant="ghost"
+          aria-label="Opciones"
+          data-active={optionsOpen === "desktop" || pickerOpen === "carril" ? "true" : undefined}
+          className={navStyle === "clasica"
+            ? "hubly-pressable min-h-10 justify-start gap-2 rounded-(--radius-control) px-0 text-sm font-medium text-(--text-muted) hover:text-(--text-primary)"
+            : "hubly-orb-btn motion-reduce:transition-none"}
+        >
+          <Icon name="grip" className="size-5" />
+          {navStyle === "clasica" && <span>Opciones</span>}
+        </Button>
+      ) : (
+        <Button
+          variant="ghost"
+          aria-label="Opciones"
+          data-active={optionsOpen === "mobile" || pickerOpen === "mobile" ? "true" : undefined}
+          className="hubly-mobile-options-orb pointer-events-auto motion-reduce:transition-none"
+        >
+          <Icon name="grip" className="size-5" />
+        </Button>
+      )}
+    />
+  );
 
   const hoyPanel = (className: string) => (
     <HoyPanel
@@ -574,6 +703,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}
+      workspaceBadge={!modoLienzo && activeWorkspace.kind === "agency" ? activeWorkspace.name : undefined}
+      focusMode={layout === "enfoque"}
+      onToggleFocus={!modoLienzo ? () => setPrefs({ distribucion: layout === "enfoque" ? "lado" : "enfoque" }) : undefined}
+      onQuickAdd={!modoLienzo ? () => { setCaptureOpen((open) => !open); setTimeout(() => inlineCapture.current?.focus(), 0); } : undefined}
+      captureSlot={captureSlot}
       variante={panelVariante}
       className={className}
     />
@@ -581,6 +715,11 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const notaPanel = (className: string) => (
     <NotaPanel
       note={openedNote}
+      allNotes={!modoLienzo ? notes : undefined}
+      onSelectNote={!modoLienzo ? openNote : undefined}
+      hasMoreNotes={props.hasMoreNotes}
+      loadingMoreNotes={props.loadingMoreNotes}
+      onLoadMoreNotes={props.onLoadMoreNotes}
       linkedTodos={openedNote ? todos.filter((todo) => todo.noteId === openedNote.id) : []}
       saveState={openedNote ? (noteSaveStates[openedNote.id] ?? "saved") : "saved"}
       onSave={onSaveNote}
@@ -604,7 +743,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       loadingMoreNotes={props.loadingMoreNotes}
       onLoadMoreNotes={props.onLoadMoreNotes}
       onClose={() => setPrefs({ paneles: { notas: false } })}
-      variante={panelVariante}
+      variante={esFondoDeImagen(fondoVisible) || enLienzo ? "glass" : "matte"}
       className={className}
     />
   );
@@ -626,46 +765,58 @@ export function EspacioHoy(props: EspacioHoyProps) {
     ...widgets.lienzo.map((id) => ({ id: `widget-${id}`, rect: WIDGET_INICIAL[id], node: <WidgetPanel id={id} {...widgetDatos} /> })),
   ];
 
+  const mobileTools = herramientasDisponibles(habilitadas).filter((t) => t.id !== "hoy" && t.disponible);
+
   return (
-    // Marco fijo (#105): en escritorio, una cuadrícula con la barra superior, el carril y el dock fijos; solo el contenido se desliza.
-    <div ref={rootRef} className={`relative isolate min-h-dvh text-(--text-primary) lg:grid lg:h-dvh lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[var(--frame-topbar-h)_minmax(0,1fr)_auto] lg:gap-3 lg:overflow-hidden lg:p-3 ${esFondoDeImagen(fondoVisible) ? "hubly-fondo-imagen" : ""} ${chat?.active ? "flex h-dvh flex-col overflow-hidden" : ""}`}>
-      <Wallpaper fondo={fondoVisible} imagenUrl={wallpaperUrl} animado={fondoMovimiento === "animado"} />
-      <a href="#contenido" className="sr-only z-50 rounded-lg bg-(--surface-raised) px-3 py-2 text-sm font-semibold focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Saltar al contenido</a>
+    <div
+      ref={rootRef}
+      data-shell-modo={modoLienzo ? "lienzo" : "minimalista"}
+      className={modoLienzo
+        ? `relative isolate min-h-dvh text-(--text-primary) lg:grid lg:h-dvh lg:grid-cols-[auto_minmax(0,1fr)] lg:grid-rows-[var(--frame-topbar-h)_minmax(0,1fr)_auto] lg:gap-3 lg:overflow-hidden lg:p-3 ${esFondoDeImagen(fondoVisible) ? "hubly-fondo-imagen" : ""} ${chat?.active ? "flex h-dvh flex-col overflow-hidden" : ""}`
+        : `relative isolate flex min-h-dvh flex-col bg-(--surface-canvas) text-(--text-primary) lg:h-dvh lg:flex-row lg:overflow-hidden ${chat?.active ? "h-dvh overflow-hidden" : ""}`}
+    >
+      {modoLienzo && <Wallpaper fondo={fondoVisible} imagenUrl={wallpaperUrl} animado={fondoMovimiento === "animado"} />}
+      <a href="#contenido" className="sr-only z-50 rounded-(--radius-control) bg-(--surface-raised) px-3 py-2 text-sm font-medium text-(--text-primary) shadow-(--shadow-floating) focus:not-sr-only focus:fixed focus:top-3 focus:left-3">Saltar al contenido</a>
 
-      <div className="hubly-marco-arriba relative sticky top-0 z-30 shrink-0 p-3 lg:static lg:col-span-2 lg:p-0">
-        <TopBar
-          todayDate={todayDate}
-          timezone={timezone}
-          shortcuts={topBarShortcuts}
-          onOpenPalette={() => setPaletteOpenWithNotify(true)}
-          onOpenBackground={openBackgroundArriba}
-          seccion={{ esHub: !chat?.active && herramienta === "hoy", nombre: chat?.active ? "Chat" : herramientaPorId(herramienta).nombre }}
-          onExport={onExport}
-          onSignOut={onSignOut}
-          workspaces={workspaces}
-          activeWorkspace={activeWorkspace}
-          {...(switching ? { switchingTo: { name: targetName, kind: targetKind } } : {})}
-          onSelectWorkspace={props.onSelectWorkspace ?? noop}
-          onCreateAgency={() => setTeamMode("crear")}
-          onOpenTeam={() => setTeamMode("equipo")}
-          toolName={chat?.active ? "Chat" : herramientaPorId(herramienta).nombre}
-          panels={prefs.paneles}
-          onTogglePanel={(id) => setPrefs({ distribucion: layout === "enfoque" ? "lado" : layout, paneles: { [id]: !prefs.paneles[id] } })}
-          focusMode={layout === "enfoque"}
-          onToggleFocus={() => setPrefs({ distribucion: layout === "enfoque" ? "lado" : "enfoque" })}
-          userEmail={props.userEmail}
-          userName={profileName}
-          avatarUrl={avatarUrl}
-          avatarBusy={avatarBusy}
-          presence={presence}
-          {...(props.profile?.onChangePresence ? { onChangePresence: (status: EspacioPresence) => void changePresence(status) } : {})}
-          {...(props.profile ? { onEditProfile: () => setProfileOpen(true), onPickAvatar: pickAvatar } : {})}
-        />
-        <BackgroundPicker imagen={imagenControls} prefs={prefs} onChange={setPrefs} isOpen={pickerOpen === "arriba"} placement="bottom end"
-          onOpenChange={(open) => setPickerOpen(open ? "arriba" : null)} triggerClassName="pointer-events-none invisible absolute right-24 top-full size-0 min-w-0 p-0" />
-      </div>
+      {modoLienzo && (
+        <div className="hubly-marco-arriba relative sticky top-0 z-30 shrink-0 p-3 lg:static lg:col-span-2 lg:p-0">
+          <TopBar
+            todayDate={todayDate}
+            timezone={timezone}
+            shortcuts={topBarShortcuts}
+            onOpenPalette={() => setPaletteOpenWithNotify(true)}
+            onOpenBackground={openBackgroundArriba}
+            seccion={{ esHub: !chat?.active && herramienta === "hoy", nombre: chat?.active ? "Chat" : herramientaPorId(herramienta).nombre }}
+            onExport={onExport}
+            onSignOut={onSignOut}
+            workspaces={workspaces}
+            activeWorkspace={activeWorkspace}
+            {...(switching ? { switchingTo: { name: targetName, kind: targetKind } } : {})}
+            onSelectWorkspace={props.onSelectWorkspace ?? noop}
+            onCreateAgency={() => setTeamMode("crear")}
+            onOpenTeam={() => setTeamMode("equipo")}
+            toolName={chat?.active ? "Chat" : herramientaPorId(herramienta).nombre}
+            panels={prefs.paneles}
+            onTogglePanel={(id) => setPrefs({ distribucion: layout, paneles: { [id]: !prefs.paneles[id] } })}
+            focusMode={false}
+            onToggleFocus={() => setPrefs({ distribucion: "enfoque" })}
+            userEmail={props.userEmail}
+            userName={profileName}
+            avatarUrl={avatarUrl}
+            avatarBusy={avatarBusy}
+            presence={presence}
+            {...(props.profile?.onChangePresence ? { onChangePresence: (status: EspacioPresence) => void changePresence(status) } : {})}
+            {...(props.profile ? { onEditProfile: () => setProfileOpen(true), onPickAvatar: pickAvatar } : {})}
+          />
+          <BackgroundPicker imagen={imagenControls} prefs={prefs} onChange={setPrefs} isOpen={pickerOpen === "arriba"} placement="bottom end"
+            onOpenChange={(open) => setPickerOpen(open ? "arriba" : null)} triggerClassName="pointer-events-none invisible absolute right-24 top-full size-0 min-w-0 p-0" />
+        </div>
+      )}
 
-      <div className="relative z-20 hidden min-h-0 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:flex lg:items-center">
+      <div className={modoLienzo
+        ? "relative z-20 hidden min-h-0 lg:col-start-1 lg:row-span-2 lg:row-start-2 lg:flex lg:items-center"
+        : "relative z-20 hidden lg:flex lg:h-dvh lg:shrink-0"}
+      >
         <Carril
           expandido={carrilExpandido}
           onToggleExpandido={toggleCarril}
@@ -675,6 +826,9 @@ export function EspacioHoy(props: EspacioHoyProps) {
           cargando={switching}
           habilitadas={habilitadas}
           hoyPendientes={overdueCount + todayCount}
+          brandSlot={brandOrbTrigger}
+          onOpenSearch={() => setPaletteOpenWithNotify(true)}
+          optionsSlot={renderOpcionesMenu("desktop")}
           onOpenApariencia={() => setPickerOpen("carril")}
         />
         <BackgroundPicker
@@ -684,16 +838,22 @@ export function EspacioHoy(props: EspacioHoyProps) {
           isOpen={pickerOpen === "carril"}
           placement="right bottom"
           onOpenChange={(open) => setPickerOpen(open ? "carril" : null)}
-          triggerClassName="pointer-events-none invisible absolute bottom-3 left-full size-0 min-w-0 p-0"
+          triggerClassName="pointer-events-none invisible absolute bottom-4 left-full size-0 min-w-0 p-0"
         />
       </div>
 
-      <main id="contenido" tabIndex={-1} className={`relative flex flex-col gap-3 px-3 outline-none lg:col-start-2 lg:row-start-2 lg:min-h-0 lg:p-0 ${chat?.active ? "min-h-0 grow overflow-hidden pb-20" : "pb-44 lg:overflow-y-auto"}`} aria-busy={switching}>
+      <main
+        id="contenido"
+        tabIndex={-1}
+        className={modoLienzo
+          ? `relative flex flex-col gap-3 px-3 outline-none lg:col-start-2 lg:row-start-2 lg:min-h-0 lg:p-0 ${chat?.active ? "min-h-0 grow overflow-hidden pb-20" : "pb-44 lg:overflow-y-auto"}`
+          : `relative flex min-w-0 grow flex-col outline-none lg:h-dvh ${chat?.active ? "min-h-0 overflow-hidden p-3 pb-24 lg:p-4 lg:pl-2" : herramienta === "hoy" ? "pb-24 lg:overflow-hidden lg:pb-0" : "p-4 pb-28 lg:overflow-y-auto lg:p-6 lg:pl-3"}`}
+        aria-busy={switching}
+      >
       <div key={activeWorkspace.id} className={`hubly-espacio-escena flex min-h-0 grow flex-col gap-3 ${switched ? "hubly-espacio-entra" : ""}`} {...hide}>
       {actionError && (
         <div role="alert" className="hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs text-(--status-danger-text)">
           <span className="size-1.5 shrink-0 rounded-full bg-(--status-danger-text)" aria-hidden="true" />
-          {/* El mensaje se lee completo aunque falte ancho; el botón conserva su tamaño visual con una zona de 44 px. */}
           <span className="min-w-0 py-1 break-words">{actionError.message}</span>
           <Button size="sm" variant="danger-soft" className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs" onPress={actionError.onRetry}>Reintentar</Button>
         </div>
@@ -702,12 +862,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
         const mentions = props.chatUnreadMentions ?? chat.unreadMentions ?? 0;
         const mentionText = mentions === 1 ? "1 mención sin leer" : `${mentions} menciones sin leer`;
         return <a href={chat.unread || mentions > 0 ? chat.unreadHref : chat.href}
-          className="hubly-glass relative z-10 flex min-h-11 shrink-0 items-center gap-3 rounded-xl px-3 text-sm font-semibold hover:bg-(--hover-acento)">
-          <Icon name="chat" className="size-5" />
+          className={`${modoLienzo ? "hubly-glass" : "mx-4 mt-3 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) lg:mx-5 lg:ml-2"} relative z-10 flex min-h-11 shrink-0 items-center gap-3 rounded-(--radius-card) px-4 text-sm font-medium hover:bg-(--surface-subtle)`}>
+          <Icon name="chat" className="size-4.5" />
           <span className="grow">{chat.unread === null ? "Abrir chat" : chat.unread === 0 ? "Chat al día" : chat.unread === 1 ? "1 conversación sin leer" : `${chat.unread} conversaciones sin leer`}</span>
           {mentions > 0 && (
             <span data-hoy-mentions={mentions} aria-label={mentionText}
-              className="rounded-full border border-(--accent-primary) bg-(--accent-primary-subtle) px-2.5 py-0.5 text-xs font-semibold text-(--accent-primary)">
+              className="rounded-(--radius-pill) bg-(--action-primary) px-2.5 py-0.5 text-xs font-medium text-(--on-action-primary)">
               {mentionText}
             </span>
           )}
@@ -720,94 +880,149 @@ export function EspacioHoy(props: EspacioHoyProps) {
           widgets: WIDGETS.map((widget) => ({ id: widget.id, nombre: widget.nombre, puesto: widgets.puestos.includes(widget.id) })),
           onWidget: (id) => { const widget = WIDGETS.find((entry) => entry.id === id); if (widget) toggleWidget(widget.id); },
         }} />
-      ) : layout === "lado" && panels.hoy && sideCount > 0 ? (
-      <div data-hub-vista="estructurada" className="flex flex-col gap-3 lg:grid lg:min-h-144 lg:grow lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:gap-4">
-        <div className="order-2 flex min-h-0 flex-col gap-3 lg:order-1">
-          {panels.nota && notaPanel(panels.notas ? "min-h-72 lg:grow-[1.25]" : "min-h-72 lg:grow")}
-          {panels.notas && notasPanel(panels.nota ? "lg:grow-[0.85]" : "lg:grow")}
+      ) : !modoLienzo ? (
+        <div
+          data-hub-vista="estructurada"
+          className="flex min-h-0 grow flex-col gap-5 p-4 lg:h-full lg:flex-row lg:items-stretch lg:gap-6 lg:overflow-hidden lg:p-5 lg:pl-2"
+        >
+          {layout !== "enfoque" && (
+            <div className="order-2 flex min-h-0 flex-col lg:order-1 lg:h-full lg:min-w-0 lg:flex-[1.15]">
+              {notaPanel("min-h-72 grow lg:h-full")}
+            </div>
+          )}
+          <div className={`order-1 flex min-h-0 flex-col lg:order-2 lg:h-full lg:min-w-0 ${layout === "enfoque" ? "mx-auto w-full max-w-2xl" : "lg:max-w-xl lg:flex-1"}`}>
+            {hoyPanel("grow lg:h-full")}
+          </div>
         </div>
-        {hoyPanel("order-1 max-h-160 lg:order-2 lg:max-h-none")}
-      </div>
       ) : (
-      <div className={`flex flex-col gap-3 lg:min-h-144 lg:grow ${gridClass}`}>
-        {panels.hoy && hoyPanel(`max-h-160 lg:max-h-none ${hoyClass}`)}
-        {panels.nota && notaPanel(`min-h-72 ${sideClass}`)}
-        {panels.notas && notasPanel(sideClass)}
-      </div>
+        <div className={`flex flex-col gap-3 lg:min-h-144 lg:grow ${gridClass}`}>
+          {panels.hoy && hoyPanel(`max-h-160 lg:max-h-none ${hoyClass}`)}
+          {panels.nota && notaPanel(`min-h-72 ${sideClass}`)}
+          {panels.notas && notasPanel(sideClass)}
+        </div>
       )}
       </div>
       </div>
-      {switching && <div role="status" className="hubly-espacio-carga hubly-glass pointer-events-none absolute inset-x-3 top-0 flex items-center gap-3 rounded-2xl p-4 text-sm font-semibold lg:inset-x-0">Abriendo {targetName}…</div>}
+      {switching && <div role="status" className="hubly-espacio-carga hubly-card-squircle pointer-events-none absolute inset-x-4 top-4 flex items-center gap-3 border border-(--border-pane) p-4 text-sm font-medium">Abriendo {targetName}…</div>}
       </main>
 
-      {/* Bandeja (abajo a la izquierda): avance de la semana y widgets anclados, siempre a mano. */}
-      {dock && <div className="hubly-espacio-escena fixed bottom-3 left-3 z-20 hidden lg:block" {...hide}><Bandeja datos={widgetDatos} anclados={widgets.bandeja} /></div>}
-      {/* Fila de abajo: el dock al centro y la barra del lienzo (zoom y mapa) a la derecha, en cápsulas separadas. */}
-      {dock && <div className="hubly-espacio-escena z-20 hidden min-w-0 gap-3 lg:col-start-2 lg:row-start-3 lg:flex lg:items-end 2xl:grid 2xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" {...hide}>
-        {/* Centrado exacto solo donde cabe (2xl); antes, el dock se centra en el espacio que deja la barra del lienzo. */}
+      {/* Dock clásico y bandeja: solo presentes en modo Lienzo libre opcional. */}
+      {modoLienzo && dock && <div className="hubly-espacio-escena fixed bottom-3 left-3 z-20 hidden lg:block" {...hide}><Bandeja datos={widgetDatos} anclados={widgets.bandeja} /></div>}
+      {modoLienzo && dock && <div className="hubly-espacio-escena z-20 hidden min-w-0 gap-3 lg:col-start-2 lg:row-start-3 lg:flex lg:items-end 2xl:grid 2xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]" {...hide}>
         <span aria-hidden="true" className="hidden 2xl:block" />
         <div className="flex min-w-0 grow justify-center"><Dock ref={desktopCapture} config={dock} sinVista /></div>
-        {/* Barra propia del lienzo (issue 147): en el lienzo libre la llena el propio lienzo; si no, solo el modo y el fondo. */}
         <div ref={setBarraSlot} className="flex shrink-0 justify-end">
           {!enLienzo && <LienzoBarra {...barraProps} />}
         </div>
       </div>}
 
-      <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--radius-pane) p-2 shadow-(--shadow-pill) lg:hidden">
-        {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
-        <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
-          <Button
-            variant="ghost"
-            className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
-            {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})}
-            onPress={() => {
-              selectHerramienta("hoy");
-              document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
-            }}
-          >
-            <HerramientaIcono id="hoy" className="size-4" />
-            <span>{herramientaPorId("hoy").nombre}</span>
-          </Button>
-          {chat && (
-            <a
-              href={chat.href}
-              aria-current={chat.active ? "page" : undefined}
-              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) hover:bg-(--hover-acento) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+      {/* Dock inferior móvil estilo Planealo: píldora flotante centrada + orbe sólido de Opciones (< 1024px). */}
+      {!modoLienzo ? (
+        <div className="pointer-events-none fixed inset-x-0 bottom-3 z-30 flex items-center justify-center gap-2 px-3 lg:hidden">
+          <nav aria-label="Navegación del espacio" className="hubly-mobile-pill-dock pointer-events-auto" {...hide}>
+            <button
+              type="button"
+              aria-label="Hub"
+              aria-current={!chat?.active && herramienta === "hoy" ? "page" : undefined}
+              onClick={() => selectHerramienta("hoy")}
+              className="hubly-mobile-dock-link hubly-pressable"
             >
-              <Icon name="chat" className="size-4" />
-              <span>Chat</span>
-            </a>
-          )}
-          <Dropdown>
-            <Dropdown.Trigger
-              data-activo={!chat?.active && herramienta !== "hoy" ? "true" : undefined}
-              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) data-[activo=true]:border-(--accent-primary) data-[activo=true]:bg-(--accent-primary-subtle) data-[activo=true]:font-semibold data-[activo=true]:text-(--accent-primary)"
-            >
-              <Icon name="paneles" className="size-4" />
-              <span>{!chat?.active && herramienta !== "hoy" ? herramientaPorId(herramienta).nombre : "Herramientas"}</span>
-            </Dropdown.Trigger>
-            <Dropdown.Popover placement="top" className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1">
-              <Dropdown.Menu aria-label="Herramientas" onAction={(id) => { if (typeof id === "string" && isHerramientaId(id)) selectHerramienta(id); }}>
-                {herramientasMenu.map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.disponible ? tool.nombre : `${tool.nombre} · Pronto`}</Dropdown.Item>)}
-              </Dropdown.Menu>
-            </Dropdown.Popover>
-          </Dropdown>
-          {dock && <>
+              <HerramientaIcono id="hoy" activo={!chat?.active && herramienta === "hoy"} className="size-5" />
+            </button>
+            {mobileTools.map((tool) => (
+              <button
+                key={tool.id}
+                type="button"
+                aria-label={tool.nombre}
+                aria-current={!chat?.active && herramienta === tool.id ? "page" : undefined}
+                onClick={() => selectHerramienta(tool.id)}
+                className="hubly-mobile-dock-link hubly-pressable"
+              >
+                <HerramientaIcono id={tool.id} activo={!chat?.active && herramienta === tool.id} className="size-5" />
+              </button>
+            ))}
+            {chat && (
+              <a
+                href={chat.href}
+                aria-label="Chat"
+                aria-current={chat.active ? "page" : undefined}
+                className="hubly-mobile-dock-link hubly-pressable"
+              >
+                <Icon name="chat" active={chat.active} className="size-5" />
+              </a>
+            )}
+          </nav>
+
+          <div className="relative pointer-events-auto">
+            {renderOpcionesMenu("mobile")}
             <BackgroundPicker
               imagen={imagenControls}
               prefs={prefs}
               onChange={setPrefs}
               isOpen={pickerOpen === "mobile"}
+              placement="top"
               onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)}
-              triggerLabel="Apariencia"
-              triggerClassName="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"
+              triggerClassName="pointer-events-none invisible absolute right-0 bottom-full size-0 min-w-0 p-0"
             />
-            <DockMore config={dock} extra={<Button variant="ghost" className="min-h-11" onPress={() => document.getElementById("panel-notas")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Notas</Button>} />
-          </>}
-        </nav>
-      </div>
+          </div>
+        </div>
+      ) : (
+        <div {...(dock ? { role: "toolbar", "aria-label": dock.label } : {})} className="hubly-glass hubly-barra-movil fixed z-30 flex flex-col gap-2 rounded-(--radius-pane) p-2 shadow-(--shadow-pill) lg:hidden">
+          {dock && <div className="hubly-espacio-escena flex flex-col gap-2" {...hide}><DockStatus suggestion={dock.suggestion ?? null} /><CaptureField ref={mobileCapture} {...dock.entry} /></div>}
+          <nav aria-label="Navegación del espacio" className={`grid gap-1 ${mobileNavGridClass(Boolean(chat), Boolean(dock))}`}>
+            <Button
+              variant="ghost"
+              className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+              {...(!chat?.active && herramienta === "hoy" ? { "aria-current": "page" } : {})}
+              onPress={() => {
+                selectHerramienta("hoy");
+                document.getElementById("panel-hoy")?.scrollIntoView({ behavior: "smooth", block: "start" });
+              }}
+            >
+              <HerramientaIcono id="hoy" className="size-4" />
+              <span>{herramientaPorId("hoy").nombre}</span>
+            </Button>
+            {chat && (
+              <a
+                href={chat.href}
+                aria-current={chat.active ? "page" : undefined}
+                className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) hover:bg-(--hover-acento) aria-[current=page]:border-(--accent-primary) aria-[current=page]:bg-(--accent-primary-subtle) aria-[current=page]:font-semibold aria-[current=page]:text-(--accent-primary)"
+              >
+                <Icon name="chat" className="size-4" />
+                <span>Chat</span>
+              </a>
+            )}
+            <Dropdown>
+              <Dropdown.Trigger
+                data-activo={!chat?.active && herramienta !== "hoy" ? "true" : undefined}
+                className="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary) data-[activo=true]:border-(--accent-primary) data-[activo=true]:bg-(--accent-primary-subtle) data-[activo=true]:font-semibold data-[activo=true]:text-(--accent-primary)"
+              >
+                <Icon name="paneles" className="size-4" />
+                <span>{!chat?.active && herramienta !== "hoy" ? herramientaPorId(herramienta).nombre : "Herramientas"}</span>
+              </Dropdown.Trigger>
+              <Dropdown.Popover placement="top" className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1">
+                <Dropdown.Menu aria-label="Herramientas" onAction={(id) => { if (typeof id === "string" && isHerramientaId(id)) selectHerramienta(id); }}>
+                  {herramientasMenu.map((tool) => <Dropdown.Item key={tool.id} id={tool.id} className="min-h-11">{tool.disponible ? tool.nombre : `${tool.nombre} · Pronto`}</Dropdown.Item>)}
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+            {dock && <>
+              <BackgroundPicker
+                imagen={imagenControls}
+                prefs={prefs}
+                onChange={setPrefs}
+                isOpen={pickerOpen === "mobile"}
+                onOpenChange={(open) => setPickerOpen(open ? "mobile" : null)}
+                triggerLabel="Apariencia"
+                triggerClassName="hubly-press flex min-h-11 w-full flex-col items-center justify-center gap-0.5 rounded-xl border border-transparent px-1 text-xs font-medium text-(--text-secondary)"
+              />
+              <DockMore config={dock} extra={<Button variant="ghost" className="min-h-11" onPress={() => document.getElementById("panel-notas")?.scrollIntoView({ behavior: "smooth", block: "start" })}>Notas</Button>} />
+            </>}
+          </nav>
+        </div>
+      )}
 
-      {herramienta !== "hoy" && toast && (
+      {((!modoLienzo && toast) || (modoLienzo && herramienta !== "hoy" && toast)) && (
         <div
           role="status"
           key={toast.id}
@@ -815,13 +1030,13 @@ export function EspacioHoy(props: EspacioHoyProps) {
           onMouseLeave={() => setToastPaused(false)}
           onFocus={() => setToastPaused(true)}
           onBlur={() => setToastPaused(false)}
-          className="hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs text-(--text-primary)"
+          className="hubly-aviso hubly-pop hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"
         >
-          <span className="min-w-0 py-1 break-words">{toast.message}</span>
+          <span className="min-w-0 py-0.5 break-words">{toast.message}</span>
           {toast.undo && (
-            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs text-(--accent-primary)">Deshacer</Button>
+            <Button size="sm" variant="ghost" onPress={() => { toast.undo?.(); setToast(null); }} className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs text-(--glass-inverted-text)">Deshacer</Button>
           )}
-          <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar aviso" onPress={() => setToast(null)} className="hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-full">
+          <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar aviso" onPress={() => setToast(null)} className="hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-full text-(--glass-inverted-text)">
             <Icon name="cerrar" className="size-3.5" />
           </Button>
         </div>

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { Carril, EspacioHoy, Proximamente, herramientaPorId, resumenSemana, type CarrilProps, type EspacioHoyProps } from "../index";
+import { Carril, DEFAULT_PREFERENCIAS, EspacioHoy, Proximamente, herramientaPorId, resumenSemana, type CarrilProps, type EspacioHoyProps } from "../index";
 import * as commandPalette from "./CommandPalette";
 import { mobileNavGridClass } from "./EspacioHoy";
 
@@ -11,54 +11,77 @@ const base: EspacioHoyProps = {
   todayDate: "2026-11-05", todos: [], notes: [], noteSaveStates: {}, analyzeCapture: (text: string) => ({ title: text, dueDate: null, dueKeyword: null, priority: null, noteQuery: null }),
   onCapture: async () => true, onToggleTodo: noop, onCreateNote: async () => null, onSaveNote: noop, onTogglePin: noop, onToggleArchive: noop, onExport: noop, onSignOut: noop,
 };
+const librePrefs = { ...DEFAULT_PREFERENCIAS, distribucion: "libre" as const };
 const render = (props: Partial<EspacioHoyProps> = {}) => renderToStaticMarkup(createElement(EspacioHoy, { ...base, ...props }));
 
-describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fijos; solo el contenido se desliza", () => {
-  it("en escritorio es una cuadrícula a pantalla completa y solo el contenido tiene desplazamiento propio", () => {
-    const html = render();
-    expect(html).toMatch(/class="[^"]*lg:grid lg:h-dvh[^"]*lg:overflow-hidden/);
-    expect(html).toMatch(/<main id="contenido" tabindex="-1" class="[^"]*lg:overflow-y-auto/);
-    // Nada del marco se posiciona con position: fixed encadenado en escritorio.
-    expect(html).not.toMatch(/lg:absolute/);
+describe("Marco de Tu espacio: HUD minimalista por defecto y marco clásico en Lienzo libre", () => {
+  it("en escritorio ocupa la altura completa sin barras fijas encadenadas y con desplazamiento acotado", () => {
+    const minimalista = render();
+    expect(minimalista).toContain('data-shell-modo="minimalista"');
+    expect(minimalista).toMatch(/class="[^"]*lg:h-dvh lg:flex-row lg:overflow-hidden/);
+    expect(minimalista).not.toMatch(/lg:absolute/);
+
+    // Modo Lienzo libre conserva la cuadrícula clásica con barra superior y dock.
+    const libre = render({ initialPreferences: librePrefs });
+    expect(libre).toContain('data-shell-modo="lienzo"');
+    expect(libre).toMatch(/class="[^"]*lg:grid lg:h-dvh[^"]*lg:overflow-hidden/);
+    expect(libre).toMatch(/<main id="contenido" tabindex="-1" class="[^"]*lg:overflow-y-auto/);
+    expect(libre).not.toMatch(/lg:absolute/);
   });
 
   it("empieza con un enlace para saltar al contenido", () => {
     const html = render();
     expect(html.indexOf('href="#contenido"')).toBeGreaterThan(-1);
-    expect(html.indexOf('href="#contenido"')).toBeLessThan(html.indexOf('role="toolbar"'));
+    expect(html.indexOf('href="#contenido"')).toBeLessThan(html.indexOf("<aside"));
     expect(html).toContain("Saltar al contenido");
+
+    const libre = render({ initialPreferences: librePrefs });
+    expect(libre.indexOf('href="#contenido"')).toBeGreaterThan(-1);
+    expect(libre.indexOf('href="#contenido"')).toBeLessThan(libre.indexOf('role="toolbar"'));
   });
 
-  it("la barra superior tiene el grupo de controles en orden y el avatar con la inicial del correo", () => {
-    const html = render({ userEmail: "ana@agencia.es" });
-    const toolbar = html.slice(html.indexOf('role="toolbar" aria-label="Controles del espacio"'));
+  it("en modo minimalista sustituye la barra superior por riel flotante + Opciones, y en Lienzo libre conserva los controles ordenados", () => {
+    const minimalista = render({ userEmail: "ana@agencia.es" });
+    expect(minimalista).not.toContain('aria-label="Controles del espacio"');
+    expect(minimalista).toContain('aria-label="Opciones"');
+    expect(minimalista).toContain('aria-label="Buscar o ejecutar (Ctrl K)"');
+
+    const libre = render({ userEmail: "ana@agencia.es", initialPreferences: librePrefs });
+    const toolbar = libre.slice(libre.indexOf('role="toolbar" aria-label="Controles del espacio"'));
     // Sin repetidos: el tema vive en Apariencia; Enfoque abre el grupo, a la izquierda.
     const order = ["Enfoque", "Buscar o ejecutar (Ctrl K)", "Avisos", "Ayuda y atajos", "Vista y aspecto"].map((label) => toolbar.indexOf(label));
     expect(toolbar).not.toContain("Cambiar a tema");
     expect(order.every((index) => index > -1)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(html).toContain('aria-label="Menú de tu cuenta"');
-    expect(html).toMatch(/>A<\/span>/);
+    expect(libre).toContain('aria-label="Menú de tu cuenta"');
+    expect(libre).toMatch(/>A<\/span>/);
   });
 
   it("el botón Enfoque refleja el modo enfoque guardado", () => {
     const enfoque = render({ initialPreferences: { fondo: "contornos", opacidad: 78, distribucion: "enfoque", paneles: { hoy: true, nota: true, notas: true } } });
-    expect(enfoque).toMatch(/aria-pressed="true"[^>]*>(?:(?!<\/button>).)*Enfoque/);
-    expect(render()).toMatch(/aria-pressed="false"[^>]*>(?:(?!<\/button>).)*Enfoque/);
+    expect(enfoque).toMatch(/aria-label="Salir del modo enfoque"[^>]*aria-pressed="true"/);
+    expect(render()).toMatch(/aria-label="Modo enfoque"[^>]*aria-pressed="false"/);
   });
 
-  it("llama Hub a la página activa en la navegación móvil y ajusta columnas exactas sin huecos", () => {
-    const mobileNav = render().match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+  it("en móvil muestra píldora flotante + orbe de Opciones en minimalista y conserva columnas exactas en Lienzo libre", () => {
+    const minimalNav = render({
+      herramientas: { calendario: createElement("div", null, "Cal"), contenido: createElement("div", null, "Cont") },
+    }).match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
+    expect(minimalNav).toContain("hubly-mobile-pill-dock");
+    expect(minimalNav).toMatch(/<button[^>]*aria-label="Hub"[^>]*aria-current="page"/);
+    expect(minimalNav).toContain('aria-label="Calendario"');
+    expect(minimalNav).toContain('aria-label="Contenido"');
+    expect(render()).toContain("hubly-mobile-options-orb");
+
+    // En modo Lienzo libre sigue usando la cuadrícula móvil sin huecos.
+    const mobileNav = render({ initialPreferences: librePrefs }).match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
     expect(mobileNav).toContain("grid-cols-4");
     expect(mobileNav).toMatch(/<button[^>]*aria-current="page"[^>]*>[\s\S]*<span>Hub<\/span><\/button>/);
-    expect(mobileNav).toContain("aria-[current=page]:border-(--accent-primary)");
-    // Todos los botones de la barra móvil ocupan todo el ancho de su columna (w-full) para respetar 44 px táctiles.
     const mobileButtons = mobileNav.match(/<button\b[^>]*>/g) ?? [];
     expect(mobileButtons.length).toBe(4);
     for (const btn of mobileButtons) expect(btn).toContain("w-full");
 
-    // En herramientas fuera del Hub (sin dock y sin chat), la barra móvil usa 2 columnas en vez de dejar 2 vacías.
-    const calNav = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } })
+    const calNav = render({ initialPreferences: librePrefs, initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } })
       .match(/<nav aria-label="Navegación del espacio"[^>]*>(.*?)<\/nav>/s)?.[0] ?? "";
     expect(calNav).toContain("grid-cols-2");
     expect(calNav).toContain('data-activo="true"');
@@ -128,10 +151,11 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
     expect(cero).toContain("Sin piezas esta semana");
   });
 
-  it("muestra los atajos del calendario en Ayuda cuando la herramienta calendario está abierta", () => {
+  it("muestra los atajos del calendario cuando la herramienta calendario está abierta", () => {
     const enCalendario = render({ initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } });
-    // TopBar usa Popover (contenido lazy en cliente); validamos la configuración en EspacioHoy.tsx y que el render no rompa.
-    expect(enCalendario).toContain('aria-label="Ayuda y atajos"');
+    expect(enCalendario).toContain('aria-label="Opciones"');
+    const enCalendarioLibre = render({ initialPreferences: librePrefs, initialHerramienta: "calendario", herramientas: { calendario: createElement("div", null, "Cal") } });
+    expect(enCalendarioLibre).toContain('aria-label="Ayuda y atajos"');
     const source = readFileSync(new URL("./EspacioHoy.tsx", import.meta.url), "utf8");
     expect(source).toContain("calendarHelpShortcuts");
   });
@@ -149,25 +173,28 @@ describe("Marco fijo de Tu espacio (issue 105): barra superior, carril y dock fi
 
 describe("Carril de herramientas", () => {
   const renderRail = (props: Partial<CarrilProps> = {}) => renderToStaticMarkup(createElement(Carril, {
-    expandido: false, activa: "hoy", onToggleExpandido: noop, onSelect: noop, hoyPendientes: 3,
+    activa: "hoy", onSelect: noop, hoyPendientes: 3,
     ...props,
   }));
 
-  it("en compacto marca Hub como página activa y permite expandir el carril", () => {
+  it("en modo orbes marca Hub como página activa y muestra contador de pendientes sin caja envolvente", () => {
     const html = renderRail();
+    expect(html).toContain('data-nav-style="riel"');
+    expect(html).toContain("bg-transparent");
+    expect(html).toContain("hubly-orb-btn");
     expect(html).toMatch(/<button[^>]*(?=[^>]*aria-label="Hub")(?=[^>]*aria-current="page")/);
-    expect(html).toMatch(/<button[^>]*(?=[^>]*aria-label="Expandir el carril")(?=[^>]*aria-expanded="false")/);
+    expect(html).toContain(">3<");
     expect(html).not.toContain("Tu semana");
+    expect(html).not.toContain("<progress");
   });
 
-  it("en completo muestra las fichas y la acción de agregar desactivada", () => {
-    const html = renderRail({ expandido: true, activa: "calendario" });
+  it("marca solo una página activa y permite seleccionar herramientas próximas", () => {
+    const html = renderRail({ activa: "calendario", onOpenSearch: noop, onOpenApariencia: noop });
     expect(html).toMatch(/<button[^>]*(?=[^>]*aria-label="Calendario, próximamente")(?=[^>]*aria-current="page")/);
     expect(html.match(/aria-current="page"/g)).toHaveLength(1);
-    expect(html).toMatch(/<button[^>]*(?=[^>]*aria-label="Contraer el carril")(?=[^>]*aria-expanded="true")/);
-    expect(html).toMatch(/<button[^>]*(?=[^>]*aria-label="Agregar una herramienta, muy pronto")(?=[^>]* disabled="")/);
-    expect(html).toContain(">Pronto<");
-    expect(html).not.toContain(">Tu semana<"); // ahora vive en la bandeja, abajo a la izquierda
+    expect(html).toContain('aria-label="Buscar o ejecutar (Ctrl K)"');
+    expect(html).toContain('data-carril-final="true"');
+    expect(html).not.toContain(">Tu semana<");
     expect(html).not.toContain("<progress");
   });
 
@@ -203,24 +230,28 @@ describe("Marco compacto: medidas por tokens y objetivos táctiles de 44 px", ()
   const css = readFileSync(new URL("../tokens.css", import.meta.url), "utf8");
   const px = (name: string) => Number(new RegExp(`${name}:\\s*([\\d.]+)rem`).exec(css)![1]) * 16;
 
-  it("define el ancho del carril y la altura de la barra y del dock como tokens, y el marco los usa", () => {
-    expect(px("--frame-rail-w")).toBe(56);
-    expect(px("--frame-rail-w-open")).toBeLessThan(240);
+  it("define las medidas del riel minimalista y del marco clásico como tokens y los aplica", () => {
+    expect(px("--orb-nav-size")).toBe(56);
+    expect(px("--orb-nav-compact")).toBe(44);
+    expect(px("--rail-w-orb")).toBe(80);
+    expect(px("--rail-w-editorial")).toBeLessThan(240);
     expect(px("--frame-topbar-h")).toBeLessThan(56);
     expect(px("--frame-dock-h")).toBeLessThan(64);
-    const html = render();
-    expect(html).toContain("lg:grid-rows-[var(--frame-topbar-h)_minmax(0,1fr)_auto]");
-    expect(html).toContain("h-(--frame-topbar-h)");
-    expect(html).toContain("h-(--frame-dock-h)");
+
+    const minimalista = render();
+    expect(minimalista).toContain("w-(--rail-w-orb)");
+
+    const libre = render({ initialPreferences: librePrefs });
+    expect(libre).toContain("lg:grid-rows-[var(--frame-topbar-h)_minmax(0,1fr)_auto]");
+    expect(libre).toContain("h-(--frame-topbar-h)");
+    expect(libre).toContain("h-(--frame-dock-h)");
   });
 
-  it("el carril retraído deja 44 px útiles por botón (ancho menos el relleno) y el desplegado usa su token", () => {
-    expect(px("--frame-rail-w") - 2 * px("--frame-rail-pad")).toBeGreaterThanOrEqual(44);
-    const rail = (expandido: boolean) => renderToStaticMarkup(createElement(Carril, { expandido, activa: "hoy", onToggleExpandido: noop, onSelect: noop, hoyPendientes: 0 }));
-    expect(rail(false)).toContain("w-(--frame-rail-w) ");
-    expect(rail(true)).toContain("w-(--frame-rail-w-open)");
-    // Cada herramienta usa --rail-item: 44 px en táctil (valor base); con ratón el token baja a 36 px.
-    expect(px("--rail-item")).toBeGreaterThanOrEqual(44);
-    expect(/<button[^>]*aria-label="Hub"[^>]*>/.exec(rail(false))![0]).toContain(" h-(--rail-item) ");
+  it("los orbes del carril garantizan al menos 44 px táctiles y usan tokens de ancho", () => {
+    expect(px("--orb-nav-size")).toBeGreaterThanOrEqual(44);
+    expect(px("--orb-nav-compact")).toBeGreaterThanOrEqual(44);
+    const rail = renderToStaticMarkup(createElement(Carril, { activa: "hoy", onSelect: noop, hoyPendientes: 0 }));
+    expect(rail).toContain("w-(--rail-w-orb)");
+    expect(/<button[^>]*aria-label="Hub"[^>]*>/.exec(rail)![0]).toContain("hubly-orb-btn");
   });
 });
