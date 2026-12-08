@@ -2,6 +2,7 @@ import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import { ContentAccessError, ContentRequestError, type ContentPieceFilter, type ContentRepository } from "@hubly/application";
 import {
+  canIssueApprovalLink,
   canManageBrands,
   canTransitionContentStatus,
   canWriteContentPiece,
@@ -275,6 +276,14 @@ const V1_TRANSITION_GUARD = `(
   OR (status = 'borrador' AND ? IN ('idea', 'revision'))
   OR (status = 'revision' AND ? IN ('borrador', 'aprobada'))
   OR (status = 'aprobada' AND ? IN ('revision', 'publicada'))
+  OR (
+    status = 'aprobacion_cliente'
+    AND ? = 'revision'
+    AND EXISTS (
+      SELECT 1 FROM workspace_members m
+      WHERE m.workspace_id = content_pieces.workspace_id AND m.user_id = ? AND m.role IN ('owner', 'admin')
+    )
+  )
 )`;
 
 export class D1ContentRepository implements ContentRepository {
@@ -750,15 +759,21 @@ export class D1ContentRepository implements ContentRepository {
       if (!canWriteContentPiece(scope.role)) throw new TenantAccessError("Sin permisos para cambiar el estado de la pieza");
       const existing = await binding
         .prepare(
-          `SELECT ${PIECE_COLS} FROM content_pieces
+          `SELECT ${PIECE_COLS},
+                  (SELECT max(e.at) FROM content_piece_events e WHERE e.workspace_id = content_pieces.workspace_id AND e.piece_id = content_pieces.id) AS maxEventAt
+           FROM content_pieces
            WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?)
            LIMIT 1`,
         )
         .bind(scope.workspaceId, input.pieceId, scope.userId)
-        .first<RawPieceRow>();
+        .first<RawPieceRow & { maxEventAt: string | null }>();
       if (!existing) return null;
+      if (existing.status === "aprobacion_cliente" && !canIssueApprovalLink(scope.role)) {
+        throw new TenantAccessError("Solo propietarios y administradores pueden retirar piezas de aprobación del cliente");
+      }
 
-      const ts = nextTimestamp(existing.updatedAt);
+      const maxPrev = existing.maxEventAt && existing.maxEventAt > existing.updatedAt ? existing.maxEventAt : existing.updatedAt;
+      const ts = nextTimestamp(maxPrev);
       const batchRes = await binding.batch([
         binding
           .prepare(
@@ -781,7 +796,7 @@ export class D1ContentRepository implements ContentRepository {
             input.status, input.publishedDate, ts,
             scope.workspaceId, input.pieceId, existing.status,
             scope.userId, scope.userId, scope.userId,
-            input.status, input.status, input.status, input.status,
+            input.status, input.status, input.status, input.status, input.status, scope.userId,
             input.status,
           ),
         binding
@@ -819,6 +834,9 @@ export class D1ContentRepository implements ContentRepository {
           throw new TenantAccessError("Sin permisos para cambiar el estado de la pieza");
         }
         if (!check) return null;
+        if (check.status === "aprobacion_cliente" && !canIssueApprovalLink(liveRole)) {
+          throw new TenantAccessError("Solo propietarios y administradores pueden retirar piezas de aprobación del cliente");
+        }
         if (
           canTransitionContentStatus(check.status, input.status) &&
           (input.status === "aprobada" || input.status === "publicada") &&

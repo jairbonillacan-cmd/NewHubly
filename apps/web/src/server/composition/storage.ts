@@ -6,7 +6,7 @@ import {
   type R2BucketBinding,
   type R2PresignConfig,
 } from "@hubly/integrations";
-import { mergeRuntimeEnv, type RuntimeEnv } from "./better-auth";
+import { mergeRuntimeEnv, type RuntimeEnv } from "./runtime-env";
 import { resolveCloudflareEnv } from "./d1-runtime";
 
 export interface ResolvedStorageRuntime {

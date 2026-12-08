@@ -3,6 +3,12 @@ import { buildContentSecurityPolicy, createNonce, staticSecurityHeaders } from "
 import { enforceHttpOnlyCookieOptions, HUBLY_WORKSPACE_COOKIE, verifyMiddlewareSession } from "./server/composition/auth";
 import { cleanLegacyUrl, isAuthPath, isWorkspacePath } from "./server/composition/clean-urls";
 
+const isPublicApprovalPath = (path: string): boolean =>
+  path === "/aprobar"
+  || path.startsWith("/aprobar/")
+  || path === "/api/aprobacion"
+  || path.startsWith("/api/aprobacion/");
+
 /** Añade la CSP con nonce y las cabeceras estrictas a cualquier respuesta, incluidas las redirecciones (#91). */
 function withSecurityHeaders(response: NextResponse, csp: string, request: NextRequest): NextResponse {
   const path = request.nextUrl.pathname;
@@ -19,6 +25,12 @@ function withSecurityHeaders(response: NextResponse, csp: string, request: NextR
   // El enlace de invitación lleva el token en el fragmento: en esa página no se envía Referer a nadie (#64).
   if (path.startsWith("/invitacion")) {
     response.headers.set("Referrer-Policy", "no-referrer");
+  }
+  // Portal público de aprobación sin sesión (ADR 0018 §4): sin Referer, sin indexación, sin caché y cero Set-Cookie.
+  if (isPublicApprovalPath(path)) {
+    response.headers.set("Referrer-Policy", "no-referrer");
+    response.headers.set("X-Robots-Tag", "noindex, nofollow");
+    response.headers.set("Cache-Control", "private, no-store");
   }
   return response;
 }

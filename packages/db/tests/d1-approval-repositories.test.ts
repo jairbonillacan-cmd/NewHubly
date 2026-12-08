@@ -910,5 +910,56 @@ describe("ADR 0018 PR 3b: D1ApprovalLinkRepository y D1ApprovalPublicRepository 
         }),
       ).rejects.toMatchObject({ name: "ApprovalRequestError", code: "VALIDATION" });
     });
+
+    it("D1ContentRepository.transitionPieceStatus impide a editor retirar aprobacion_cliente -> revision y permite a owner/admin; listLinksForPieces filtra por piezas", async () => {
+      const p1 = await newPiece(agencyA, { brandId: brandA1, title: "Pieza retiro marca 1" });
+      const p2 = await newPiece(agencyA, { brandId: brandA2, title: "Pieza marca 2" });
+      const link1 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: hashHex(),
+        label: "Lote marca 1",
+        createdAt: iso(),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [p1],
+      });
+      const link2 = await teamRepo(U_OWNER).issueLink({
+        workspaceId: agencyA,
+        linkId: uuid(),
+        tokenHash: hashHex(),
+        label: "Lote marca 2",
+        createdAt: iso(1_000),
+        expiresAt: iso(7 * DAY_MS),
+        pieceIds: [p2],
+      });
+
+      // Editor jamás puede retirar aprobacion_cliente -> revision directamente en D1.
+      await expect(
+        contentRepo(U_EDITOR).transitionPieceStatus({
+          workspaceId: agencyA,
+          pieceId: p1,
+          status: "revision",
+          publishedDate: null,
+        }),
+      ).rejects.toThrow(TenantAccessError);
+      expect((await contentRepo(U_OWNER).findPieceById(agencyA, p1))?.status).toBe("aprobacion_cliente");
+
+      // Admin/owner sí puede retirar vía transitionPieceStatus y el trigger marca la fila pendiente como retirada.
+      const withdrawn = await contentRepo(U_ADMIN).transitionPieceStatus({
+        workspaceId: agencyA,
+        pieceId: p1,
+        status: "revision",
+        publishedDate: null,
+      });
+      expect(withdrawn?.status).toBe("revision");
+
+      // listLinksForPieces solo devuelve los enlaces que intersectan las piezas solicitadas (aislamiento por filtro/marca).
+      const linksForP1 = await teamRepo(U_VIEWER).listLinksForPieces(agencyA, [p1]);
+      expect(linksForP1.map((l) => l.id)).toEqual([link1.id]);
+      expect(linksForP1[0]?.pieces).toEqual([expect.objectContaining({ pieceId: p1, state: "retirada" })]);
+
+      const linksForP2 = await teamRepo(U_VIEWER).listLinksForPieces(agencyA, [p2]);
+      expect(linksForP2.map((l) => l.id)).toEqual([link2.id]);
+    });
   });
 });

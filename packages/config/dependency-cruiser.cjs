@@ -54,6 +54,15 @@ module.exports = {
       to: { path: "^packages/db/src/d1-client\\.ts$" },
     },
     {
+      name: "aprobacion-publica-sin-auth",
+      severity: "error",
+      comment: "El portal público de aprobación y sus APIs jamás importan auth, better-auth ni módulos con sesión (ADR 0018 §4).",
+      from: { path: "^apps/web/src/(app/(\\(aprobacion\\)|api/aprobacion)/|server/composition/approval-public\\.ts$)" },
+      to: {
+        path: "^(apps/web/src/server/composition/(auth|better-auth|index|approval-team|content|brand-media|chat|chat-attachments|invitations|profile|wallpaper-storage)\\.ts$|better-auth(/|$))",
+      },
+    },
+    {
       name: "heroui-solo-en-ui",
       severity: "error",
       comment: "@heroui/* solo puede importarse dentro de packages/ui (ADR 0006). apps/web consume exclusivamente @hubly/ui.",

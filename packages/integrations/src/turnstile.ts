@@ -7,7 +7,7 @@ const IPV4_OCTET_RE = /^(?:0|[1-9]\d{0,2})$/;
 const IPV6_GROUP_RE = /^[0-9a-fA-F]{1,4}$/;
 
 export const DEFAULT_TURNSTILE_SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
-export const TURNSTILE_ACTIONS = ["login", "signup", "invitation"] as const;
+export const TURNSTILE_ACTIONS = ["login", "signup", "invitation", "approval_decision"] as const;
 export type TurnstileAction = (typeof TURNSTILE_ACTIONS)[number];
 export const TURNSTILE_TOKEN_MAX_LENGTH = 2048;
 

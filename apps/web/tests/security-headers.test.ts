@@ -91,4 +91,32 @@ describe("CSP con nonce y cabeceras estrictas para Cloudflare Workers + Turnstil
     expect(inv.headers.get("referrer-policy")).toBe("no-referrer");
     expect(inv.headers.get("content-security-policy")).toMatch(/'nonce-/);
   });
+
+  it("aplica no-referrer, noindex/nofollow, private/no-store y cero sesión/Set-Cookie en /aprobar y /api/aprobacion/* (ADR 0018 §4)", async () => {
+    const getSession = vi.fn().mockResolvedValue({ session: { id: "s1" }, user: { id: "u1" } });
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    setBetterAuthForTests({ api: { getSession } } as any);
+
+    const paths = [
+      "https://hubly.mx/aprobar",
+      "https://hubly.mx/api/aprobacion/ver",
+      "https://hubly.mx/api/aprobacion/decision",
+      "https://hubly.mx/api/aprobacion/media/11111111-1111-4111-8111-111111111111/22222222-2222-4222-8222-222222222222",
+    ];
+    for (const url of paths) {
+      const req = new NextRequest(url, {
+        headers: { cookie: "better-auth.session_token=sesion-interna" },
+      });
+      const res = await middleware(req);
+      expect(res.headers.get("referrer-policy"), url).toBe("no-referrer");
+      expect(res.headers.get("x-robots-tag"), url).toBe("noindex, nofollow");
+      expect(res.headers.get("cache-control"), url).toBe("private, no-store");
+      expect(res.headers.get("set-cookie"), url).toBeNull();
+      expect(res.headers.get("x-frame-options"), url).toBe("DENY");
+      expect(res.headers.get("x-content-type-options"), url).toBe("nosniff");
+      expect(res.headers.get("content-security-policy"), url).toMatch(/'nonce-/);
+    }
+    // Ninguna ruta del portal público consulta sesión ni refresca cookies.
+    expect(getSession).not.toHaveBeenCalled();
+  });
 });

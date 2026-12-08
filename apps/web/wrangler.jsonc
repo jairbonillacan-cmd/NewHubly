@@ -36,6 +36,14 @@
       "bucket_name": "hubly-media-dev"
     }
   ],
+  "ratelimits": [
+    {
+      // Portal público de aprobación del cliente (ADR 0018 §4): protege /api/aprobacion/ver y /decision por IP y por enlace.
+      "name": "APPROVAL_LIMITER",
+      "namespace_id": "1004",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
   "observability": {
     "enabled": true,
     "redact_query_string": true,
@@ -78,6 +86,14 @@
         {
           "binding": "MEDIA_BUCKET",
           "bucket_name": "hubly-media-prod"
+        }
+      ],
+      "ratelimits": [
+        {
+          // Portal público de aprobación del cliente (ADR 0018 §4): protege /api/aprobacion/ver y /decision por IP y por enlace.
+          "name": "APPROVAL_LIMITER",
+          "namespace_id": "1004",
+          "simple": { "limit": 30, "period": 60 }
         }
       ],
       "observability": {
