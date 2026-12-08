@@ -193,12 +193,12 @@ export function HoyPanel({
             Respuestas de clientes · {avisosAprobacion.length}
           </h3>
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {avisosAprobacion.map((aviso) => (
-              <li key={aviso.id}>
+            {avisosAprobacion.map((aviso, idx) => (
+              <li key={aviso.id} data-stagger={idx > 0 ? String(Math.min(idx, 5)) : undefined} className="hubly-card-enter">
                 <button
                   type="button"
                   onClick={() => onAbrirPieza?.(aviso.pieceId)}
-                  className="hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-1 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) px-4 py-3 text-left text-sm transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:border-(--border-default) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                  className="hubly-card-raised hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-1 px-4 py-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                 >
                   <span className="flex w-full min-w-0 items-center gap-2">
                     {aviso.marcaColor && (
@@ -224,12 +224,12 @@ export function HoyPanel({
             Piezas para hoy y en revisión
           </h3>
           <ul className="m-0 flex list-none flex-col gap-1.5 p-0">
-            {[...contenidoResumen.paraHoyOAtrasadas, ...contenidoResumen.enRevision].map((pieza) => (
-              <li key={pieza.id}>
+            {[...contenidoResumen.paraHoyOAtrasadas, ...contenidoResumen.enRevision].map((pieza, idx) => (
+              <li key={pieza.id} data-stagger={idx > 0 ? String(Math.min(idx, 5)) : undefined} className="hubly-card-enter">
                 <button
                   type="button"
                   onClick={() => onAbrirPieza?.(pieza.id)}
-                  className="hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--radius-card) border border-(--border-pane) bg-(--surface-raised) px-4 py-3 text-left text-sm transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:border-(--border-default) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                  className="hubly-card-raised hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 px-4 py-3 text-left text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                 >
                   {pieza.marcaColor && (
                     <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />

@@ -90,19 +90,19 @@ export function CalendarioMes({
                       const id = e.dataTransfer?.getData("text/plain");
                       if (id) onDropPieceOnDate(id, cell.date);
                     }}
-                    className={`flex min-h-28 flex-col gap-1.5 rounded-xl border p-2 transition-colors ${
+                    className={`flex min-h-28 flex-col gap-1.5 rounded-(--radius-card) border p-2.5 transition-colors ${
                       dragOverDate === cell.date
-                        ? "border-(--accent-primary) bg-(--accent-primary-subtle)"
+                        ? "border-(--action-primary) bg-(--surface-interactive)"
                         : cell.inCurrentMonth
-                          ? "border-(--border-subtle) bg-(--surface-raised)"
-                          : "border-(--border-subtle) bg-(--surface-subtle) opacity-75"
+                          ? "border-(--border-pane) bg-(--surface-raised)"
+                          : "border-transparent bg-(--surface-subtle) opacity-70"
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span
-                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                        className={`inline-flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-medium tabular-nums ${
                           cell.isToday
-                            ? "bg-(--accent-primary) text-(--text-on-accent)"
+                            ? "bg-(--action-primary) font-semibold text-(--on-action-primary)"
                             : cell.inCurrentMonth
                               ? "text-(--text-primary)"
                               : "text-(--text-muted)"

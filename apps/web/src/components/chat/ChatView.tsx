@@ -131,7 +131,7 @@ function ConversationView({ props, conversation, people }: {
 
   return (
     <div className="flex min-h-0 min-w-0 grow gap-3">
-      <section className="hubly-glass flex min-h-0 min-w-0 grow flex-col overflow-hidden rounded-2xl" aria-labelledby="chat-conversation">
+      <section className="hubly-card-squircle flex min-h-0 min-w-0 grow flex-col overflow-hidden rounded-(--radius-surface) border border-(--border-pane)" aria-labelledby="chat-conversation">
         <ConversationHeader conversation={conversation} people={people} canManage={props.canManage}
           headingRef={heading} notificationPermission={props.notificationPermission}
           onRequestNotificationPermission={props.onRequestNotificationPermission}
@@ -194,23 +194,23 @@ export function ChatView(props: ChatViewProps) {
 
   return <div className="flex min-h-0 min-w-0 grow flex-col gap-3">
     {conversation && <h1 className="sr-only lg:hidden">Chat</h1>}
-    <header className={`hubly-glass hubly-corto-sr shrink-0 flex-wrap items-center justify-between gap-2 rounded-2xl p-3 ${conversation ? "hidden lg:flex" : "flex"}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <div>
-          <p className={sectionLabel}>{props.workspaceName}</p>
-          <h1 className="text-2xl font-semibold">Chat</h1>
+    <header className={`hubly-corto-sr shrink-0 flex-wrap items-center justify-between gap-2 px-1 py-1 ${conversation ? "hidden lg:flex" : "flex"}`}>
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="flex items-baseline gap-2.5">
+          <h1 className="m-0 text-xl font-medium tracking-(--tracking-tight) text-(--text-primary)">Chat</h1>
+          <p className="m-0 text-xs font-medium text-(--text-muted)">{props.workspaceName}</p>
         </div>
         {unreadMentions > 0 && (
           <span
             data-chat-unread-mentions={unreadMentions}
             aria-label={unreadMentions === 1 ? "1 mención sin leer" : `${unreadMentions} menciones sin leer`}
-            className="inline-flex min-h-5 items-center rounded-full bg-(--accent-primary) px-2 py-0.5 text-xs font-semibold text-(--text-on-accent) tabular-nums"
+            className="inline-flex min-h-5 items-center rounded-(--radius-pill) bg-(--action-primary) px-2.5 py-0.5 text-xs font-medium text-(--on-action-primary) tabular-nums"
           >
             {unreadMentions === 1 ? "1 mención sin leer" : `${unreadMentions} menciones sin leer`}
           </span>
         )}
       </div>
-      <p className="text-xs text-(--text-secondary)">
+      <p className="m-0 text-xs text-(--text-muted)">
         El propietario de la agencia puede exportar los canales desde los ajustes de equipo.
       </p>
     </header>
@@ -222,7 +222,7 @@ export function ChatView(props: ChatViewProps) {
     </Alert>}
     <span role="status" className="sr-only">{props.notice}</span>
     <div className="grid min-h-0 grow grid-rows-[minmax(0,1fr)] gap-3 lg:grid-cols-[minmax(var(--chat-list-min),var(--chat-list-max))_minmax(0,1fr)]">
-      <aside className={`hubly-glass hubly-corto-compacto min-h-0 min-w-0 overflow-y-auto rounded-2xl p-3 ${conversation ? "hidden lg:block" : ""}`} aria-labelledby="chat-list-title">
+      <aside className={`hubly-surface-matte hubly-corto-compacto min-h-0 min-w-0 overflow-y-auto p-3.5 ${conversation ? "hidden lg:block" : ""}`} aria-labelledby="chat-list-title">
         <div className="flex flex-wrap items-center justify-between gap-2 pb-1">
           <h2 ref={listHeading} id="chat-list-title" tabIndex={-1} className="text-base font-semibold">Conversaciones</h2>
           <div className="flex flex-wrap gap-1">
@@ -259,7 +259,7 @@ export function ChatView(props: ChatViewProps) {
       </aside>
       {conversation ? <ConversationView key={conversation.id} conversation={conversation} people={people} props={{
         ...props, onSelect: (id) => { props.onSelect(id); if (!id) requestAnimationFrame(() => { window.scrollTo(0, 0); listHeading.current?.focus({ preventScroll: true }); }); },
-      }} /> : <div className="hubly-glass hidden items-center justify-center rounded-2xl p-6 text-sm text-(--text-secondary) lg:flex">
+      }} /> : <div className="hubly-surface-matte hidden items-center justify-center p-6 text-sm text-(--text-secondary) lg:flex">
         Elige una conversación para leer sus mensajes.
       </div>}
     </div>
