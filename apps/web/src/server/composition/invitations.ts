@@ -73,9 +73,21 @@ export async function acceptWorkspaceInvitationByToken(rawInputToken: string, bi
   try {
     await wsRepo.ensurePersonalWorkspace();
   } catch (err) {
-    console.error("No se pudo aprovisionar el espacio personal tras aceptar invitación", err);
+    console.error("No se pudo aprovisionar el espacio personal tras aceptar invitación", logSafeError(err));
   }
   return { workspaceId };
+}
+
+/**
+ * Datos de un error aptos para registros: solo `name` y `code`. El `message`, el `stack` o la `cause` de un error de
+ * D1 o Better Auth pueden arrastrar el correo de la sesión o fragmentos del token (regla 6 de `boundaries-report.mjs`).
+ */
+export function logSafeError(err: unknown): { name?: string; code?: string | number } {
+  const e = err as { name?: unknown; code?: unknown } | null;
+  return {
+    ...(typeof e?.name === "string" ? { name: e.name } : {}),
+    ...(typeof e?.code === "string" || typeof e?.code === "number" ? { code: e.code } : {}),
+  };
 }
 
 export type AcceptInvitationErrorCode = "SIN_SESION" | "CORREO_NO_COINCIDE" | "YA_MIEMBRO" | "INVALIDA" | "ERROR";
@@ -113,7 +125,7 @@ export async function acceptWorkspaceInvitationSafely(rawInputToken: string, bin
     return { ok: true, ...(await acceptWorkspaceInvitationByToken(rawInputToken, bindingOverride)) };
   } catch (err) {
     const code = classifyInvitationError(err);
-    if (code === "ERROR") console.error("Fallo inesperado al aceptar una invitación", err);
+    if (code === "ERROR") console.error("Fallo inesperado al aceptar una invitación", logSafeError(err));
     return { ok: false, code, message: ACCEPT_MESSAGES[code] };
   }
 }

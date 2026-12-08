@@ -177,3 +177,4 @@ export type UserPreferences = z.infer<typeof userPreferencesSchema>; export type
 
 export * from "./chat";
 export * from "./content";
+export * from "./approval";

@@ -20,9 +20,9 @@ En Cloudflare conviene distinguir dos suscripciones independientes para saber qu
 
 La defensa en profundidad de `hubly.mx` combina **cuatro capas**:
 1. **Borde Cloudflare:** SSL/TLS Full (Strict), HSTS, WAF Managed + Custom Rules, Rate Limiting, Access en previews y Turnstile.
-2. **Aplicación (`apps/web`):** verificación de sesión en servidor con Better Auth (`HttpOnly`), `isSameOriginRequest()` en `/api/chat` y `/api/chat/attachments`, validación Zod en cada frontera, verificación server-side `/siteverify` de Turnstile y `observability.redact_query_string: true` para impedir que tokens de enlaces de correo o parámetros sensibles aparezcan en registros de invocación.
+2. **Aplicación (`apps/web`):** verificación de sesión en servidor con Better Auth (`HttpOnly`), `isSameOriginRequest()` en `/api/chat`, `/api/chat/attachments`, `/api/media/brands` y `/api/aprobacion/*`, validación Zod en cada frontera, verificación server-side `/siteverify` de Turnstile (incluyendo `approval_decision`), firmas HMAC-SHA256 derivadas por HKDF para medios de aprobación y `observability.redact_query_string: true` para impedir que tokens o parámetros sensibles aparezcan en registros de invocación.
 3. **Casos de uso (`@hubly/application`):** autorización explícita por rol y membresía en cada operación.
-4. **Persistencia (`@hubly/db`):** frontera cerrada `TenantDb` sobre D1 con `TenantContext` verificado, migraciones versionadas (`0001_initial_d1.sql`, `0002_chat_d1.sql` y `0003_user_avatar_updated_at.sql`), cuotas atómicas en D1 (`30 mensajes/min`, `60 reacciones/min`, `60 menciones/min`, enfriamiento de `3 s` en «escribiendo») y objetos privados en R2 saneados binariamente sin dependencias externas.
+4. **Persistencia (`@hubly/db`):** frontera cerrada `TenantDb` (y `PublicApprovalDb` para tokens públicos hasheados) sobre D1 con `TenantContext` verificado, migraciones versionadas (`0001_initial_d1.sql` a `0009_client_approval.sql`), cuotas atómicas en D1 (`30 mensajes/min`, `60 reacciones/min`, `60 menciones/min`, enfriamiento de `3 s` en «escribiendo», tope de `50` enlaces de aprobación vivos) y objetos privados en R2 saneados binariamente sin dependencias externas.
 
 Aislamiento estricto de recursos por entorno en `apps/web/wrangler.jsonc`:
 
@@ -30,8 +30,9 @@ Aislamiento estricto de recursos por entorno en `apps/web/wrangler.jsonc`:
 |---|---|---|
 | **Worker** | `hubly-web` | `hubly-web-prod` |
 | **Base de datos D1 (`binding: DB`)** | `hubly-dev` | `hubly-prod` |
-| **Migraciones D1 (`packages/db/migrations`)** | `0001_initial_d1.sql`, `0002_chat_d1.sql`, `0003_user_avatar_updated_at.sql` | `0001_initial_d1.sql`, `0002_chat_d1.sql`, `0003_user_avatar_updated_at.sql` |
+| **Migraciones D1 (`packages/db/migrations`)** | `0001` a `0009` | `0001` a `0009` (con aprobación humana en `d1-produccion.yml`) |
 | **Bucket R2 privado (`binding: MEDIA_BUCKET`)** | `hubly-media-dev` | `hubly-media-prod` |
+| **Rate Limiting (`binding: APPROVAL_LIMITER`)** | `namespace_id: "1004"`, `30 req / 60 s` | `namespace_id: "1004"`, `30 req / 60 s` |
 | **Observabilidad** | `enabled: true`, `redact_query_string: true`, `logs.enabled: true`, `traces.enabled: true` | `enabled: true`, `redact_query_string: true`, `logs.enabled: true`, `traces.enabled: true` |
 
 ---
@@ -149,9 +150,9 @@ Bloquea sondas automatizadas hacia tecnologías, archivos ocultos y paneles que 
   )
   ```
 
-#### Regla CR-3 — Bloqueo de mutaciones cross-origin en `/api/auth/*` y `/api/chat/*` (`Block`)
+#### Regla CR-3 — Bloqueo de mutaciones cross-origin en `/api/auth/*`, `/api/chat/*` y `/api/aprobacion/*` (`Block`)
 
-Replica en el borde la defensa `isSameOriginRequest()` (`apps/web/src/server/composition/http.ts`) para frenar intentos CSRF y envíos automatizados sin origen legítimo antes de consumir invocaciones del Worker o lecturas D1, cubriendo tanto `POST` en `/api/auth/*` y `/api/chat/*` como `PUT` en `/api/chat/attachments`:
+Replica en el borde la defensa `isSameOriginRequest()` (`apps/web/src/server/composition/http.ts`) para frenar intentos CSRF y envíos automatizados sin origen legítimo antes de consumir invocaciones del Worker o lecturas D1, cubriendo tanto `POST` en `/api/auth/*`, `/api/chat/*` y `/api/aprobacion/*` como `PUT` en `/api/chat/attachments`:
 
 - **Nombre:** `hubly-cr3-mismo-origen-mutaciones`
 - **Acción:** `Block`
@@ -161,7 +162,8 @@ Replica en el borde la defensa `isSameOriginRequest()` (`apps/web/src/server/com
     (
       (http.request.method eq "POST") and (
         starts_with(http.request.uri.path, "/api/chat") or
-        starts_with(http.request.uri.path, "/api/auth")
+        starts_with(http.request.uri.path, "/api/auth") or
+        starts_with(http.request.uri.path, "/api/aprobacion")
       )
     ) or (
       (http.request.method eq "PUT") and
@@ -206,7 +208,7 @@ Mantener el quinto slot libre para bloqueos tácticos inmediatos (IP, ASN o ruta
 
 En la zona Free, Cloudflare concede **exactamente 1 Rate Limiting Rule** con parámetros fijos: característica **`IP`**, periodo **`10 segundos`**, acción **`Block`** y duración **`10 segundos`**.
 
-Esa única regla se dedica íntegramente a las mutaciones pre-autenticación (`/api/auth/*`, `/login`, `/registro`, `/invitacion`), cerrando fuerza bruta, *credential stuffing* y el riesgo de fan-out de correos transaccionales:
+Esa única regla se dedica íntegramente a las mutaciones pre-autenticación y públicas (`/api/auth/*`, `/api/aprobacion/*`, `/login`, `/registro`, `/invitacion`), cerrando fuerza bruta, *credential stuffing*, abuso sobre enlaces de aprobación ([ADR 0018](../adr/0018-portal-aprobacion-cliente.md)) y el riesgo de fan-out de correos transaccionales:
 
 - **Ruta en Dashboard:** **Security → Security rules → Create rule → Rate limiting rules**
 - **Nombre:** `hubly-rl1-auth-y-formularios`
@@ -216,6 +218,7 @@ Esa única regla se dedica íntegramente a las mutaciones pre-autenticación (`/
   (http.request.method eq "POST") and
   (
     starts_with(http.request.uri.path, "/api/auth") or
+    starts_with(http.request.uri.path, "/api/aprobacion") or
     http.request.uri.path in {"/login" "/registro" "/invitacion"}
   )
   ```
@@ -255,6 +258,12 @@ Al pasar a **Workers Paid (`$5/mes`)** —sin necesidad de pagar Zone Pro (`$20/
       "name": "AUTH_EMAIL_LIMITER",
       "namespace_id": "1003",
       "simple": { "limit": 5, "period": 60 }
+    },
+    {
+      // Ya declarado en apps/web/wrangler.jsonc (ADR 0018 §4): protege POST /api/aprobacion/ver y /decision
+      "name": "APPROVAL_LIMITER",
+      "namespace_id": "1004",
+      "simple": { "limit": 30, "period": 60 }
     }
   ]
 }
@@ -264,6 +273,7 @@ Al pasar a **Workers Paid (`$5/mes`)** —sin necesidad de pagar Zone Pro (`$20/
   - `CHAT_READ_LIMITER`: `chat:r:${userId}` (permite hasta 3 pestañas activas por persona; responde `429` antes de consultar D1).
   - `CHAT_WRITE_LIMITER`: `chat:w:${userId}:${workspaceId}` (complementa las cuotas atómicas de D1 y frena ráfagas de `reserve`/`PUT`/`commit` en `/api/chat/attachments`).
   - `AUTH_EMAIL_LIMITER`: doble comprobación sobre `ip:${cfConnectingIp}` y `mail:${sha256(emailLower)}` (protege reputación de `hubly.mx` y cuota de correo).
+  - `APPROVAL_LIMITER` *(ya en código y `wrangler.jsonc`)*: doble comprobación sobre `ip:${cfConnectingIp}` y `link:${linkId}` antes de firmar medios o escribir decisiones en D1, con fallo cerrado (`503`) en producción si falta el binding.
 - **Nota de precisión:** el binding `ratelimits` de Workers es aproximado por PoP (periodos estrictos de `10` o `60` segundos); la verdad estricta por agencia/persona sigue siendo la cuota atómica en D1.
 - **Si en el futuro se contrata Zone Pro (`$20/mes`):** además de los bindings anteriores, pueden añadirse WAF Rate Limiting Rules dedicadas en borde previo al Worker:
   - `POST`/`PUT /api/chat*`: `40 req / 1 min` por IP → `Managed Challenge`.
@@ -320,6 +330,7 @@ Turnstile protege las superficies públicas de acceso, creación de cuenta e inv
 | `/login` (enlace mágico) | `signInWithMagicLinkAction` | `login` |
 | `/registro` | `signUpWithPasswordAction` | `signup` |
 | `/invitacion` | `acceptWorkspaceInvitationAction` | `invitation` |
+| `/aprobar` (decisión del cliente) | `POST /api/aprobacion/decision` | `approval_decision` |
 
 ### 6.2 Configuración de widgets y secretos
 
@@ -345,7 +356,7 @@ Reglas aplicadas por `TurnstileVerifier` y `verifyTurnstileForAction`:
 4. **Triple comprobación de la respuesta JSON:**
    - `result.success === true`
    - **Hostname allowlist estricto:** `allowedHostnames.has(result.hostname.toLowerCase())`
-   - **Acción esperada (`action`):** `result.action === expectedAction` (`login`, `signup` o `invitation`), impidiendo reutilizar un token emitido en `/login` para `/registro` o `/invitacion`.
+   - **Acción esperada (`action`):** `result.action === expectedAction` (`login`, `signup`, `invitation` o `approval_decision`), impidiendo reutilizar un token emitido en `/login` para `/registro`, `/invitacion` o `/aprobar`.
 5. **Un solo uso y reinicio del widget:** cada token de Turnstile se canjea una única vez (caduca a los 300 s). Cuando la pantalla permanece montada tras un intento fallido o al mostrar «Revisa tu correo» con opción de reenvío, `TurnstileWidget` invoca `window.turnstile.reset(widgetId)` y limpia el token antes de permitir un nuevo envío.
 
 ### 6.4 Compatibilidad con CSP estricta con nonce

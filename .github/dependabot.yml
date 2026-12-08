@@ -11,6 +11,16 @@ updates:
       interval: weekly
     open-pull-requests-limit: 5
     groups:
+      storybook:
+        patterns:
+          - "storybook"
+          - "@storybook/*"
+        update-types: [major, minor, patch]
+      heroui:
+        patterns:
+          - "@heroui/*"
+          - "tailwind-variants"
+        update-types: [minor, patch]
       produccion-menor:
         dependency-type: production
         update-types: [minor, patch]

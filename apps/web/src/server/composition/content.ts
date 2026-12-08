@@ -1,27 +1,42 @@
 import "server-only";
-import { ContentAccessError, createContentService, type BrandMediaAsset, type ContentPieceComment } from "@hubly/application";
+import {
+  ContentAccessError,
+  createContentService,
+  type ApprovalDecisionRecord,
+  type ApprovalLinkSummary,
+  type BrandMediaAsset,
+  type ContentPieceComment,
+} from "@hubly/application";
 import { safeIdentifierSchema } from "@hubly/contracts";
-import { D1BrandMediaRepository, D1ContentRepository, D1WorkspaceRepository, TenantDb, type UserWorkspaceSummary } from "@hubly/db";
+import {
+  D1ApprovalLinkRepository,
+  D1BrandMediaRepository,
+  D1ContentRepository,
+  D1WorkspaceRepository,
+  TenantDb,
+  type UserWorkspaceSummary,
+} from "@hubly/db";
 import { getVerifiedServerClaims, getVerifiedServerSession, resolveRuntimeEnv } from "./auth";
 import { getD1Database } from "./d1-runtime";
+import { isWorkspaceInPilot } from "./pilot";
 
 /**
- * Comprueba si el piloto de calendario editorial está habilitado para el espacio indicado (ADR 0011).
- * Falla cerrado si la variable está vacía, ausente o no incluye el identificador normalizado.
+ * Comprueba si el módulo de contenido (calendario, marcas y compositor) está activo para el espacio (ADR 0011,
+ * PRD 2.5). Falla cerrado si la lista está vacía o ausente y no hay lanzamiento general (`pilot.ts`).
+ * Con argumentos explícitos no lee `process.env`: `allowlist` y `rollout` ausentes cuentan como vacíos.
  */
 export function isContentEnabled(
   workspaceId: string,
-  ...rest: [allowlist?: string | undefined]
+  ...rest: [allowlist?: string | undefined, rollout?: string | undefined]
 ): boolean {
-  const allowlist = rest.length > 0 ? rest[0] : process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS;
-  const id = workspaceId.trim().toLowerCase();
-  return Boolean(id) && (allowlist ?? "").split(",").some((entry) => entry.trim().toLowerCase() === id);
+  if (rest.length > 0) return isWorkspaceInPilot(workspaceId, rest[0], rest[1]);
+  return isWorkspaceInPilot(workspaceId, process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS, process.env.HUBLY_CONTENT_ROLLOUT);
 }
 
-/** Resuelve la bandera del piloto leyendo el entorno fusionado (`process.env` + bindings de Cloudflare Workers). */
+/** Resuelve la bandera leyendo el entorno fusionado (`process.env` + bindings de Cloudflare Workers). */
 export async function isContentEnabledInRuntime(workspaceId: string): Promise<boolean> {
   const env = await resolveRuntimeEnv();
-  return isContentEnabled(workspaceId, env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS);
+  return isContentEnabled(workspaceId, env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS, env.HUBLY_CONTENT_ROLLOUT);
 }
 
 export function composeContentService(
@@ -47,7 +62,7 @@ export interface GetContentServiceOptions {
   requestHeaders?: Headers | undefined;
 }
 
-async function resolveAuthorizedContentContext(
+export async function resolveAuthorizedContentContext(
   workspaceId: string,
   { readOnly = false, requestHeaders }: GetContentServiceOptions = {},
 ): Promise<{ workspace: UserWorkspaceSummary; tenant: TenantDb }> {
@@ -91,11 +106,14 @@ export async function getContentService(
 export interface ContentExportExtras {
   mediaByPiece: Record<string, BrandMediaAsset[]>;
   commentsByPiece: Record<string, ContentPieceComment[]>;
+  approvalDecisionsByPiece?: Record<string, ApprovalDecisionRecord[]>;
+  approvalLinks?: ApprovalLinkSummary[];
 }
 
 /**
  * Compone una única sesión verificada para `/api/contenido`, reutilizando `TenantDb` tanto para el snapshot
- * como para metadatos públicos de medios (sin `objectPath`) y comentarios visibles (ADR 0017 §3).
+ * como para metadatos públicos de medios (sin `objectPath`), comentarios visibles e historial/enlaces de aprobación
+ * del cliente sin `token_hash` ni URLs firmadas (ADR 0017 §3, ADR 0018 §4).
  */
 export async function getContentExportContext(
   workspaceId: string,
@@ -107,18 +125,23 @@ export async function getContentExportContext(
   const { workspace, tenant } = await resolveAuthorizedContentContext(workspaceId, { readOnly: false, requestHeaders });
   const service = composeContentService(workspace, tenant, true);
   const loadExtras = async (pieceIds: readonly string[]): Promise<ContentExportExtras> => {
-    if (pieceIds.length === 0) return { mediaByPiece: {}, commentsByPiece: {} };
+    if (pieceIds.length === 0) {
+      return { mediaByPiece: {}, commentsByPiece: {}, approvalDecisionsByPiece: {}, approvalLinks: [] };
+    }
     const contentRepo = new D1ContentRepository(tenant);
     const mediaRepo = new D1BrandMediaRepository(tenant);
-    const [rawLinksByPiece, commentsByPiece] = await Promise.all([
+    const approvalRepo = new D1ApprovalLinkRepository(tenant);
+    const [rawLinksByPiece, commentsByPiece, approvalDecisionsByPiece, approvalLinks] = await Promise.all([
       mediaRepo.listMediaForPieces(workspace.id, pieceIds),
       contentRepo.listCommentsForPieces(workspace.id, pieceIds),
+      approvalRepo.listDecisionsForPieces(workspace.id, pieceIds),
+      approvalRepo.listLinksForPieces(workspace.id, pieceIds),
     ]);
     const mediaByPiece: Record<string, BrandMediaAsset[]> = {};
     for (const [pieceId, links] of Object.entries(rawLinksByPiece)) {
       mediaByPiece[pieceId] = links.map((link) => link.asset);
     }
-    return { mediaByPiece, commentsByPiece };
+    return { mediaByPiece, commentsByPiece, approvalDecisionsByPiece, approvalLinks };
   };
   return { service, loadExtras };
 }

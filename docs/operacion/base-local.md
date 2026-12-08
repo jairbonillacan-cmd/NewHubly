@@ -6,7 +6,19 @@ Desde el [ADR 0015](../adr/0015-arquitectura-cloudflare.md), Hubly corre localme
 
 ```sh
 pnpm install --frozen-lockfile
+pnpm dev:seed   # migraciones locales + cuenta de prueba + pilotos activos en .dev.vars
+pnpm dev        # http://127.0.0.1:3100
 ```
+
+`pnpm dev:seed` ([`apps/web/scripts/dev-seed.ts`](../../apps/web/scripts/dev-seed.ts)) deja listo el entorno en un paso:
+
+- Aplica las migraciones en la D1 **local** (el script solo usa `--local`; no tiene forma de tocar `hubly-dev` ni `hubly-prod`).
+- Crea o reutiliza `piloto@hubly.test` con contraseña `hubly-local-1234`, correo ya confirmado, su espacio personal y una «Agencia de prueba» (ambos como `owner`). Repetirlo no duplica nada y restablece la contraseña.
+- Añade esos UUID a `HUBLY_CONTENT_PILOT_WORKSPACE_IDS` y el de la agencia a `HUBLY_CHAT_PILOT_WORKSPACE_IDS` en `apps/web/.dev.vars`, sin borrar lo que ya tuviera; si falta `BETTER_AUTH_SECRET`, genera uno aleatorio solo local.
+
+Otra cuenta: `pnpm dev:seed --email otra@hubly.test --password otra-clave-local`. Solo acepta correos `@hubly.test`. Si el servidor ya estaba corriendo, reinícialo: Wrangler lee `.dev.vars` solo al arrancar.
+
+Los pasos manuales de abajo siguen sirviendo si prefieres registrarte desde `/registro`.
 
 ### 1. Variables locales (`.dev.vars`)
 
@@ -29,7 +41,8 @@ Si levantas el servidor en otro puerto (por ejemplo, en un worktree aparte), pon
 # Aplicar migraciones SQL de packages/db/migrations en la base D1 local de Miniflare:
 pnpm --filter @hubly/web exec wrangler d1 migrations apply DB --local --config wrangler.jsonc
 
-# Levantar Hubly en http://127.0.0.1:3100 (Vite + vinext + Miniflare; nunca puerto 3000):
+# Levantar Hubly en http://127.0.0.1:3100 (Vite + vinext + Miniflare; nunca puerto 3000).
+# El script fija `--host 127.0.0.1`: sin él, Vite escucha solo en `::1` y `127.0.0.1:3100` no responde.
 pnpm dev
 ```
 

@@ -37,8 +37,11 @@ Cada decisión relevante de arquitectura o seguridad tiene un ADR breve en esta 
 | [0015](0015-arquitectura-cloudflare.md) | Arquitectura 100 % Cloudflare: Workers, vinext, D1 con TenantDb, Better Auth, R2 y Turnstile | Aceptado | Vigente en producción (`hubly.mx`); reemplaza [0004](0004-rls.md) |
 | [0016](0016-reglas-agiles-corrections-as-code.md) | Reglas ágiles («Corrections as Code»), anti-prompt injection y revisión proporcional al riesgo | Aceptado | Vigente; reemplaza [0005](0005-modelo-unico-gemini-argon.md) |
 | [0017](0017-compositor-contenido-medios-r2-y-hub.md) | Compositor `/contenido`, biblioteca de medios privada en R2 por marca e integración con `/hub` | Aceptado | Enmienda [0011](0011-marcas-piezas-y-calendario-editorial.md); habilita implementación de Módulos 2.1–2.3 (Issue #379) |
+| [0018](0018-portal-aprobacion-cliente.md) | Portal de aprobación del cliente sin cuenta | Aceptado | Enmienda [0011](0011-marcas-piezas-y-calendario-editorial.md) y [0017](0017-compositor-contenido-medios-r2-y-hub.md); implementado en `main` (Módulo 3.1, Issue #390) |
+| [0019](0019-programacion-publicacion-durable-meta.md) | Programación y publicación durable con Cloudflare Workflows y Queues — conector Meta | Aceptado | Enmienda [0011](0011-marcas-piezas-y-calendario-editorial.md), [0017](0017-compositor-contenido-medios-r2-y-hub.md) y [0018](0018-portal-aprobacion-cliente.md); aprobado por el dueño, habilita la implementación en fases del Módulo 3.2 (Issue #415) |
+| [0020](0020-envio-correo-aprobacion-cliente.md) | Envío opcional del enlace de aprobación del cliente por correo vía `EmailPort` | Aceptado | Enmienda [0018](0018-portal-aprobacion-cliente.md); cuotas móviles D1 + `ratelimits` sin persistir correo (Módulo 3.1 v1.1, Issue #416) |
 
-> **Próxima numeración disponible:** `0018` (ver cola priorizada en [docs/producto/PRD.md](../producto/PRD.md#pr%C3%B3ximos-adrs-priorizados)).
+> **Próxima numeración disponible:** `0021` (ver cola priorizada en [docs/producto/PRD.md](../producto/PRD.md#pr%C3%B3ximos-adrs-priorizados)).
 
 ---
 

@@ -1,7 +1,7 @@
 "use client";
 import React, { useEffect, useRef } from "react";
 
-export type TurnstileWidgetAction = "login" | "signup" | "invitation";
+export type TurnstileWidgetAction = "login" | "signup" | "invitation" | "approval_decision";
 
 export interface TurnstileWidgetProps {
   siteKey: string | null;

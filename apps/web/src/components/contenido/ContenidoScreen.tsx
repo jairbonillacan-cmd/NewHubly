@@ -1,14 +1,21 @@
 "use client";
 
 import {
+  APPROVAL_LINK_LABEL_MAX,
+  APPROVAL_LINK_MAX_PIECES,
+  APPROVAL_LINK_TTL_DEFAULT_DAYS,
+  APPROVAL_LINK_TTL_MAX_DAYS,
   BRAND_MEDIA_WORKSPACE_MAX_BYTES,
   BRAND_MEDIA_WORKSPACE_MAX_COUNT,
   canDeleteBrandMediaAsset,
+  canIssueApprovalLink,
   canDeleteContentComment,
   canRoleWrite,
   contentPiecePermissions,
   getNextContentStatuses,
   type Brand,
+  type ApprovalDecisionRecord,
+  type ApprovalLinkSummary,
   type BrandMediaWorkspaceUsage,
   type ContentPiece,
   type ContentPieceComment,
@@ -17,7 +24,9 @@ import {
   type ContentWorkspaceSnapshot,
 } from "@hubly/application";
 import {
+  AprobacionPiezaSeccion,
   ContenidoPanel,
+  EnviarAprobacionDialog,
   PiezaFormDialog,
   ROLE_LABEL,
   type CalendarioEstadoPieza,
@@ -27,6 +36,8 @@ import {
   type ContenidoPiezaItem,
   type ContenidoSubidaMedioInput,
   type ContenidoUsoFiltro,
+  type EnlaceAprobacionEmitido,
+  type EnviarAprobacionValores,
   type PiezaFormValores,
 } from "@hubly/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -47,11 +58,19 @@ import {
   updateContentPieceAction,
   type ContentActionResult,
 } from "../../actions/content";
+import {
+  issueApprovalLinkAction,
+  listApprovalLinksAction,
+  listPieceApprovalDecisionsAction,
+  revokeApprovalLinkAction,
+  withdrawPieceFromApprovalAction,
+} from "../../actions/approval";
 import { buildContentExportUrl } from "../../lib/content-export";
 import type { BrandMediaAssetWithUrls } from "../../server/composition/brand-media";
 import { crearPiezaInput, describirEvento, valoresNuevaPieza } from "../calendario/pieza-edicion";
 import { createIndicadorCarga } from "../indicador-carga";
 import { createLatestWins } from "../latest-wins";
+import { decisionesDePieza, enlacesDePieza, piezasParaEnviar } from "./aprobacion-equipo";
 import { uploadBrandMediaFile } from "./brand-media-upload";
 
 export interface ContenidoScreenProps {
@@ -60,6 +79,8 @@ export interface ContenidoScreenProps {
   currentUserId: string;
   workspaceKind: "personal" | "agency";
   initialPieceId?: string | null | undefined;
+  /** Secuencia que permite re-seleccionar la misma pieza desde `Ctrl+K` o Hoy aunque el usuario hubiera abierto otra. */
+  initialPieceSeq?: number | undefined;
   onContenidoCambio?: (() => void) | undefined;
 }
 
@@ -76,6 +97,27 @@ const FALLO_RED = "No se pudo completar la acción. Revisa tu conexión e intén
 
 const intentar = <T,>(accion: Promise<ContentActionResult<T>>): Promise<ContentActionResult<T>> =>
   accion.catch(() => ({ ok: false, code: "INTERNAL", message: FALLO_RED }));
+
+type ResultadoAprobacion<T> = { ok: true; data: T } | { ok: false; code: string; message: string };
+const intentarAprobacion = <T,>(accion: Promise<ResultadoAprobacion<T>>): Promise<ResultadoAprobacion<T>> =>
+  accion.catch(() => ({ ok: false, code: "INTERNAL", message: FALLO_RED }));
+
+interface AprobacionPiezaEstado {
+  pieceId: string;
+  links: ApprovalLinkSummary[];
+  decisiones: ApprovalDecisionRecord[];
+  cargadoEl: Date;
+}
+
+interface EnvioAprobacionEstado {
+  abierto: boolean;
+  enviando: boolean;
+  error: string | null;
+  /** URL con el token: solo vive en memoria mientras el diálogo está abierto. */
+  enlace: EnlaceAprobacionEmitido | null;
+}
+
+const ENVIO_CERRADO: EnvioAprobacionEstado = { abierto: false, enviando: false, error: null, enlace: null };
 
 function buildMemberNames(members: ContentWorkspaceSnapshot["members"], currentUserId: string): Map<string, string> {
   const sinNombre = new Map<string, number>();
@@ -109,7 +151,7 @@ function writePieceIdInUrl(pieceId: string | null) {
 }
 
 export function ContenidoScreen({
-  workspaceId, todayDate, currentUserId, workspaceKind, initialPieceId, onContenidoCambio,
+  workspaceId, todayDate, currentUserId, workspaceKind, initialPieceId, initialPieceSeq, onContenidoCambio,
 }: ContenidoScreenProps) {
   const [snapshot, setSnapshot] = useState<ContentWorkspaceSnapshot | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -134,6 +176,12 @@ export function ContenidoScreen({
   const [creandoGuardando, setCreandoGuardando] = useState(false);
   const [creandoError, setCreandoError] = useState<string | null>(null);
 
+  const [aprobacion, setAprobacion] = useState<AprobacionPiezaEstado | null>(null);
+  const [aprobacionError, setAprobacionError] = useState<string | null>(null);
+  const [aprobacionDisponible, setAprobacionDisponible] = useState(true);
+  const [envio, setEnvio] = useState<EnvioAprobacionEstado>(ENVIO_CERRADO);
+  const aprobacionLatest = useRef(createLatestWins());
+
   const snapshotLatest = useRef(createLatestWins());
   const detalleLatest = useRef(createLatestWins());
   const mediosLatest = useRef(createLatestWins());
@@ -151,7 +199,7 @@ export function ContenidoScreen({
 
   useEffect(() => {
     if (initialPieceId) setSelectedId(initialPieceId);
-  }, [initialPieceId]);
+  }, [initialPieceId, initialPieceSeq]);
 
   useEffect(() => {
     setCargando(true);
@@ -208,6 +256,31 @@ export function ContenidoScreen({
       }
     }, () => undefined);
   }, [workspaceId, mediosFiltroMarca, mediosFiltroUso, mediosArchivados, mediosTick]);
+
+  useEffect(() => {
+    if (!selectedId || !aprobacionDisponible) {
+      setAprobacion(null);
+      return;
+    }
+    void aprobacionLatest.current(async (isCurrent) => {
+      const [links, decisiones] = await Promise.all([
+        intentarAprobacion(listApprovalLinksAction(workspaceId, { pieceId: selectedId })),
+        intentarAprobacion(listPieceApprovalDecisionsAction(workspaceId, selectedId)),
+      ]);
+      if (!isCurrent()) return;
+      // Piloto apagado en este espacio: la sección desaparece en lugar de mostrar un error permanente.
+      if ((!links.ok && links.code === "NOT_FOUND") || (!decisiones.ok && decisiones.code === "NOT_FOUND")) {
+        setAprobacionDisponible(false);
+        return;
+      }
+      if (links.ok && decisiones.ok) {
+        setAprobacion({ pieceId: selectedId, links: links.data, decisiones: decisiones.data, cargadoEl: new Date() });
+        setAprobacionError(null);
+      } else {
+        setAprobacionError(!links.ok ? links.message : !decisiones.ok ? decisiones.message : null);
+      }
+    }, () => undefined);
+  }, [workspaceId, selectedId, detalleTick, aprobacionDisponible]);
 
   const seleccionarPieza = useCallback((pieceId: string) => {
     setSelectedId(pieceId);
@@ -512,6 +585,85 @@ export function ContenidoScreen({
     return null;
   };
 
+  const puedeGestionarAprobacion = canIssueApprovalLink(role);
+  const aprobacionActual = aprobacion && aprobacion.pieceId === selectedId ? aprobacion : null;
+
+  const piezasEnvio = useMemo(() => {
+    if (!snapshot || !piezaActivaRaw) return [];
+    const mediaCountById = new Map<string, number>();
+    if (detalle && detalle.piece.id === piezaActivaRaw.id) mediaCountById.set(detalle.piece.id, detalle.media.length);
+    const marca = piezaActivaRaw.brandId ? brandsById.get(piezaActivaRaw.brandId)?.name ?? null : null;
+    return piezasParaEnviar(snapshot.pieces, {
+      workspaceKind,
+      currentUserId,
+      brandId: piezaActivaRaw.brandId,
+      mediaCountById,
+    }).map((p) => ({ ...p, marcaNombre: marca }));
+  }, [snapshot, piezaActivaRaw, detalle, brandsById, workspaceKind, currentUserId]);
+
+  const handleEnviarAprobacion = async (valores: EnviarAprobacionValores) => {
+    setEnvio((prev) => ({ ...prev, enviando: true, error: null }));
+    const result = await intentarAprobacion(issueApprovalLinkAction(workspaceId, {
+      pieceIds: valores.pieceIds,
+      ttlDays: valores.dias,
+      ...(valores.etiqueta ? { label: valores.etiqueta } : {}),
+      ...(valores.correoCliente ? { recipientEmail: valores.correoCliente } : {}),
+    }));
+    if (!result.ok) {
+      setEnvio((prev) => ({ ...prev, enviando: false, error: result.message }));
+      return;
+    }
+    const { emailDelivery } = result.data;
+    const correoEnvio = emailDelivery.status === "sent"
+      ? { estado: "enviado" as const, correo: emailDelivery.recipientEmail }
+      : emailDelivery.status === "rate_limited"
+        ? { estado: "limitado" as const, correo: emailDelivery.recipientEmail }
+        : emailDelivery.status === "failed"
+          ? { estado: "fallo" as const, correo: emailDelivery.recipientEmail }
+          : null;
+    setEnvio({
+      abierto: true,
+      enviando: false,
+      error: null,
+      enlace: {
+        url: result.data.approvalUrl,
+        caducaEl: result.data.link.expiresAt,
+        totalPiezas: result.data.link.pieces.length,
+        correoEnvio,
+      },
+    });
+    recargarTodo();
+  };
+
+  const handleRevocarEnlace = async (linkId: string): Promise<string | null> => {
+    const result = await intentarAprobacion(revokeApprovalLinkAction(workspaceId, { linkId }));
+    if (!result.ok) return result.message;
+    recargarTodo();
+    return null;
+  };
+
+  const handleRetirarDeAprobacion = async (): Promise<string | null> => {
+    if (!selectedId) return "No se encontró la pieza.";
+    const result = await intentarAprobacion(withdrawPieceFromApprovalAction(workspaceId, { pieceId: selectedId }));
+    if (!result.ok) return result.message;
+    recargarTodo();
+    return null;
+  };
+
+  const seccionAprobacion = aprobacionDisponible && piezaActivaRaw ? (
+    <AprobacionPiezaSeccion
+      enlaces={aprobacionActual ? enlacesDePieza(aprobacionActual.links, piezaActivaRaw.id, aprobacionActual.cargadoEl) : null}
+      decisiones={aprobacionActual ? decisionesDePieza(aprobacionActual.decisiones) : null}
+      enAprobacion={piezaActivaRaw.status === "aprobacion_cliente"}
+      puedeGestionar={puedeGestionarAprobacion}
+      puedeEnviar={puedeGestionarAprobacion && piezaActivaRaw.status === "revision"}
+      error={aprobacionError}
+      onEnviar={() => setEnvio({ ...ENVIO_CERRADO, abierto: true })}
+      onRevocar={handleRevocarEnlace}
+      onRetirar={handleRetirarDeAprobacion}
+    />
+  ) : undefined;
+
   const valoresNueva = useMemo(() => valoresNuevaPieza(todayDate, currentUserId), [todayDate, currentUserId]);
 
   return (
@@ -566,6 +718,22 @@ export function ContenidoScreen({
         onArchivarMedio={handleArchivarMedio}
         onVisibilidadMedio={handleVisibilidadMedio}
         onEliminarMedio={handleEliminarMedio}
+        seccionDetalle={seccionAprobacion}
+      />
+
+      <EnviarAprobacionDialog
+        isOpen={envio.abierto}
+        piezas={piezasEnvio}
+        preseleccionIds={selectedId ? [selectedId] : []}
+        maxPiezas={APPROVAL_LINK_MAX_PIECES}
+        diasPorDefecto={APPROVAL_LINK_TTL_DEFAULT_DAYS}
+        diasMax={APPROVAL_LINK_TTL_MAX_DAYS}
+        etiquetaMax={APPROVAL_LINK_LABEL_MAX}
+        enviando={envio.enviando}
+        error={envio.error}
+        enlace={envio.enlace}
+        onEnviar={(valores) => void handleEnviarAprobacion(valores)}
+        onCerrar={() => setEnvio(ENVIO_CERRADO)}
       />
 
       <PiezaFormDialog

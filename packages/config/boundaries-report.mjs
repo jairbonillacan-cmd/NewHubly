@@ -40,6 +40,9 @@ export const ALLOWED_UI_EMAIL_DOMAINS = new Set([
   "example.com",
   "example.org",
   "ejemplo.com",
+  // TLD reservado `.test` (RFC 2606): nunca enrutable, así que jamás es un cliente real. Solo cuentas sintéticas de
+  // `pnpm dev:seed` (apps/web/scripts/dev-seed.ts), que además rechaza cualquier otro dominio.
+  "hubly.test",
 ]);
 
 const IGNORED_DIRS = new Set(["node_modules", ".next", ".turbo", ".git", "dist", ".wrangler", ".vinext", ".cloudflare"]);
@@ -123,6 +126,22 @@ export function routePathFromAppFile(relPath) {
   return segments.length === 0 ? "/" : `/${segments.join("/")}`;
 }
 
+/**
+ * Quita los segmentos dinámicos finales (`/[id]`, `/[...all]`) de una ruta. Sin regex: CodeQL marcó dos versiones
+ * con retroceso exponencial (#406), así que se recorre por segmentos en tiempo lineal.
+ */
+export function stripTrailingDynamicSegments(route) {
+  const segments = route.split("/");
+  while (segments.length > 1) {
+    const last = segments[segments.length - 1] ?? "";
+    const inner = last.slice(1, -1);
+    const isDynamic = last.length > 2 && last.startsWith("[") && last.endsWith("]") && !inner.includes("[") && !inner.includes("]");
+    if (!isDynamic) break;
+    segments.pop();
+  }
+  return segments.join("/");
+}
+
 // Regla 1 (#69, ADR 0016): Sin rutas huérfanas ni rutas retiradas en apps/web/src/app.
 export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], options = {}) {
   const retiredRoutes = options.retiredRoutes ?? RETIRED_APP_ROUTES;
@@ -138,7 +157,7 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
       );
     }
     if (route !== "/") {
-      const referencePath = route.replace(/\/\[(?:\.\.\.)?[^\]]+\]$/, "");
+      const referencePath = stripTrailingDynamicSegments(route);
       let isReferenced = false;
       if (referencePath.length > 0) {
         const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -175,7 +194,9 @@ export function findClientDatabaseViolations(files, options = {}) {
 // Regla 3 (#69, ADR 0016): Nada de sesión ni tokens en el navegador ni exposición de tokens desde Server Actions.
 const SENSITIVE_STORAGE_KEY_RE =
   /(token|session|auth|jwt|secret|credential|password|passwd|cookie|csrf|oauth|api[-_]?key|supabase|access_token|refresh_token)/i;
-const SERVER_ACTION_TOKEN_LEAK_RE = /\b(access_token|refresh_token|provider_token|provider_refresh_token|token_hash|client_secret)\b/;
+const SERVER_ACTION_TOKEN_LEAK_RE =
+  /\b(access_token|refresh_token|provider_token|provider_refresh_token|token_hash|tokenHash|client_secret)\b/;
+const PUBLIC_APPROVAL_ROUTE_PATH_RE = /^apps\/web\/src\/app\/(?:\(aprobacion\)|api\/aprobacion)\//;
 const STORAGE_CALL_RE = /\b(?:localStorage|sessionStorage|storage)\s*\??\.\s*(?:getItem|setItem|removeItem)\s*\(\s*([^,)\s]+)/g;
 const STORAGE_BRACKET_RE = /\b(?:localStorage|sessionStorage)\s*\[\s*([^\]]+)\s*\]/g;
 const STORAGE_PROP_RE = /\b(?:localStorage|sessionStorage)\s*\.\s*(?!getItem\b|setItem\b|removeItem\b|clear\b|key\b|length\b)([a-zA-Z_$][\w$]*)/g;
@@ -215,6 +236,12 @@ export function findBrowserStorageAndTokenViolations(files, options = {}) {
       const leakMatch = SERVER_ACTION_TOKEN_LEAK_RE.exec(stripped);
       if (leakMatch) {
         violations.push(`${rel}: Server Action ("use server") no puede exponer ni manipular el campo de token "${leakMatch[1]}" hacia el cliente (#69)`);
+      }
+    }
+    if (PUBLIC_APPROVAL_ROUTE_PATH_RE.test(rel)) {
+      const leakMatch = SERVER_ACTION_TOKEN_LEAK_RE.exec(stripped);
+      if (leakMatch) {
+        violations.push(`${rel}: la ruta pública de aprobación no puede exponer ni manipular el campo de token "${leakMatch[1]}" (ADR 0018 §4)`);
       }
     }
   }
@@ -298,6 +325,184 @@ export function findHardcodedTenantViolations(files, options = {}) {
   return violations;
 }
 
+// Regla 6 (ADR 0016, «cero secretos en logs»): el código que corre en el Worker no registra errores completos.
+// Un error de D1, Better Auth o un adaptador puede arrastrar correos, tokens o SQL en `message`/`stack`/`cause`;
+// se registra solo `{ name, code }` (patrón de `api/chat/route.ts`). Detectado en `invitations.ts` (auditoría NV-12).
+const CONSOLE_CALL_RE = /\bconsole\s*\.\s*(?:error|warn|log|info|debug)\s*\(/g;
+const RAW_ERROR_ARG_RE = /^(?:err|error|e|ex|exception|cause|failure|reason)(?:\s*\.\s*(?:message|stack|cause))?$/;
+const isRuntimeSourcePath = (rel) => /^(?:apps|packages)\/[^/]+\/src\//.test(rel);
+
+/** Argumentos de nivel superior de una llamada que empieza en `openIndex` (el paréntesis de apertura). */
+function topLevelCallArgs(text, openIndex) {
+  const args = [];
+  let depth = 0;
+  let quote = null;
+  let start = openIndex + 1;
+  for (let i = openIndex; i < text.length; i++) {
+    const ch = text[i];
+    if (quote) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") quote = ch;
+    else if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) {
+        args.push(text.slice(start, i).trim());
+        return args;
+      }
+    } else if (ch === "," && depth === 1) {
+      args.push(text.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return args;
+}
+
+export function findRawErrorLogViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    if (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel)) continue;
+    // Como `stripComments`, pero conservando los saltos de línea para reportar la línea real.
+    const stripped = content
+      .replace(/\/\*[\s\S]*?\*\//g, (block) => block.replace(/[^\n]/g, " "))
+      .replace(/^[ \t]*\/\/.*$/gm, "");
+    for (const match of stripped.matchAll(CONSOLE_CALL_RE)) {
+      const openIndex = (match.index ?? 0) + match[0].length - 1;
+      const raw = topLevelCallArgs(stripped, openIndex).find((arg) => RAW_ERROR_ARG_RE.test(arg));
+      if (raw) {
+        const line = stripped.slice(0, openIndex).split("\n").length;
+        violations.push(`${rel}:${line}: no registres el error completo («${raw}»); registra solo { name, code } (ADR 0016, cero secretos en logs)`);
+      }
+    }
+  }
+  return violations;
+}
+
+// Regla 7 (ADR 0018, revisión de #400): sin `OR REPLACE` / `REPLACE INTO` en SQL de producción ni migraciones. D1 corre con
+// `recursive_triggers` apagado, así que el borrado implícito de REPLACE no dispara los triggers de inmutabilidad
+// (`*_no_delete`) y permite sobrescribir historial. Usa `INSERT ... ON CONFLICT DO UPDATE` explícito o falla.
+const SQL_REPLACE_RE =
+  /\b(?:(?:INSERT|UPDATE)\s+OR\s+REPLACE|REPLACE\s+INTO(?=\s+[`"\[]?[a-z_][a-z0-9_]*[`"\]]?(?:\s*\.\s*[`"\[]?[a-z_][a-z0-9_]*[`"\]]?)?\s*(?:\(|VALUES\b|SELECT\b|DEFAULT\s+VALUES\b)))/gi;
+const SQL_MIGRATION_PATH_RE = /^packages\/db\/migrations\/[^/]+\.sql$/i;
+
+function stripJsCommentsPreservingLines(source) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === "\\" && i + 1 < source.length) {
+        out += next;
+        i++;
+      } else if (ch === quote || (ch === "\n" && quote !== "`")) {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "/" && next === "/") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      if (i < source.length) out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < source.length) {
+        out += "  ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+function stripSqlCommentsPreservingLines(source) {
+  let out = "";
+  let quote = null;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (quote) {
+      out += ch;
+      if (ch === quote) {
+        if (next === quote) {
+          out += next;
+          i++;
+        } else {
+          quote = null;
+        }
+      }
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      out += ch;
+      continue;
+    }
+    if (ch === "-" && next === "-") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      if (i < source.length) out += "\n";
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      i += 2;
+      out += "  ";
+      while (i < source.length && !(source[i] === "*" && source[i + 1] === "/")) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i + 1 < source.length) {
+        out += "  ";
+        i++;
+      }
+      continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function findSqlReplaceViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    const isMigration = SQL_MIGRATION_PATH_RE.test(rel);
+    if (!isMigration && (!isProductionCodePath(rel) || !isRuntimeSourcePath(rel))) continue;
+    const stripped = isMigration ? stripSqlCommentsPreservingLines(content) : stripJsCommentsPreservingLines(content);
+    for (const match of stripped.matchAll(SQL_REPLACE_RE)) {
+      const before = stripped.slice(0, match.index ?? 0);
+      const line = before.split("\n").length;
+      violations.push(`${rel}:${line}: «${match[0]}» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)`);
+    }
+  }
+  return violations;
+}
+
 // Regla 5 (#69): Sin HTML sin sanitizar (dangerouslySetInnerHTML o asignación a innerHTML/outerHTML).
 const JUSTIFIED_DANGER_COMMENT_RE = /hubly-allow-dangerously-set-inner-html:\s*\S+/;
 
@@ -318,6 +523,73 @@ export function findUnsanitizedHtmlViolations(files, options = {}) {
       if (/\.\s*(?:innerHTML|outerHTML)\s*=/.test(line)) {
         violations.push(`${rel}:${i + 1}: asignación directa a innerHTML/outerHTML prohibida (#69)`);
       }
+    }
+  }
+  return violations;
+}
+
+// Regla 8 (ADR 0018 §4): aislamiento de sesión en el portal público de aprobación (`/aprobar` y `/api/aprobacion/*`).
+// Estos archivos no pueden importar `server/composition/auth`, `server/composition/better-auth`, el barril
+// `server/composition` (que reexporta `auth`), `better-auth` ni `cookies` de `next/headers`.
+const PUBLIC_APPROVAL_ISOLATED_PATH_RE =
+  /^apps\/web\/src\/(?:app\/(?:\(aprobacion\)|api\/aprobacion)\/|server\/composition\/approval-public\.ts$)/;
+const FORBIDDEN_PUBLIC_APPROVAL_AUTH_IMPORT_RE =
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']((?:\.\.?\/)+server\/composition(?:\/(?:index|auth|better-auth))?(?:\.[jt]sx?)?|\.?\/(?:auth|better-auth|index)(?:\.[jt]sx?)?|better-auth(?:\/[^"']*)?)["']/g;
+const NEXT_HEADERS_COOKIES_IMPORT_RE =
+  /import\s+(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\bcookies\b[^}]*\})\s+from\s+["']next\/headers["']|(?:import|require)\s*\(\s*["']next\/headers["']\s*\)/g;
+const DIRECT_COOKIES_CALL_RE = /\bcookies\s*\(/g;
+
+export function findPublicApprovalSessionIsolationViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    if (!isProductionCodePath(rel) || !PUBLIC_APPROVAL_ISOLATED_PATH_RE.test(rel)) continue;
+    const stripped = stripJsCommentsPreservingLines(content);
+
+    for (const match of stripped.matchAll(FORBIDDEN_PUBLIC_APPROVAL_AUTH_IMPORT_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede importar "${match[1]}" (ADR 0018 §4, sin sesión)`,
+      );
+    }
+    for (const match of stripped.matchAll(NEXT_HEADERS_COOKIES_IMPORT_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede importar cookies de "next/headers" (ADR 0018 §4, sin sesión)`,
+      );
+    }
+    for (const match of stripped.matchAll(DIRECT_COOKIES_CALL_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede invocar cookies() (ADR 0018 §4, sin sesión)`,
+      );
+    }
+  }
+  return violations;
+}
+
+// Regla 9 (Constitución, sistema de diseño): cada token `(--x)` o `var(--x)` usado en código debe estar definido en algún
+// CSS del repo (o fijado con `setProperty`). Un token inexistente pinta transparente sin error: pasó con
+// `--status-info-*` en la insignia «Activo» del PR 5b de ADR 0018.
+const CSS_CUSTOM_PROPERTY_DECL_RE = /(--[\w-]+)\s*:/g;
+const SET_PROPERTY_DECL_RE = /setProperty\(\s*["'](--[\w-]+)["']/g;
+const CSS_TOKEN_USE_RE = /(?:-\(|var\()(--[\w-]+)/g;
+
+export function findUndefinedCssTokenViolations(codeFiles, cssFiles, options = {}) {
+  const defined = new Set();
+  for (const { content } of normalizeItems(cssFiles, options)) {
+    for (const match of content.matchAll(CSS_CUSTOM_PROPERTY_DECL_RE)) defined.add(match[1]);
+  }
+  const code = normalizeItems(codeFiles, options);
+  for (const { content } of code) {
+    for (const match of content.matchAll(SET_PROPERTY_DECL_RE)) defined.add(match[1]);
+  }
+  const violations = [];
+  for (const { rel, content } of code) {
+    if (!isProductionCodePath(rel)) continue;
+    for (const match of content.matchAll(CSS_TOKEN_USE_RE)) {
+      if (defined.has(match[1])) continue;
+      const line = content.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(`${rel}:${line}: el token ${match[1]} no está definido en ningún CSS (sistema de diseño, tokens semánticos)`);
     }
   }
   return violations;

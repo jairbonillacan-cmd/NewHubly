@@ -10,6 +10,8 @@ export interface ClientesScreenProps {
   currentUserId: string;
   /** En un espacio personal no hay equipo: no se ofrece cambiar la visibilidad (igual que en el calendario). */
   workspaceKind: "personal" | "agency";
+  /** Avisa al contenedor cuando cambian las marcas para mantener al día `Ctrl+K` y los distintivos de Hoy. */
+  onMarcasCambio?: ((brands: Brand[]) => void) | undefined;
 }
 
 /** Ningún indicador de carga antes de ~300 ms (docs/diseno/movimiento.md, regla 4). */
@@ -34,8 +36,9 @@ export const calendarioDeMarca = (id: string) => `/calendario?marca=${encodeURIC
  * Clientes (Fase 2): las marcas del espacio del piloto (ADR 0011). Si el espacio cambia, el componente se monta de
  * nuevo (key) y nunca muestra marcas del anterior.
  */
-export function ClientesScreen({ workspaceId, currentUserId, workspaceKind }: ClientesScreenProps) {
+export function ClientesScreen({ workspaceId, currentUserId, workspaceKind, onMarcasCambio }: ClientesScreenProps) {
   const [marcas, setMarcas] = useState<MarcaItem[] | null>(null);
+  const rawBrandsRef = useRef<Map<string, Brand>>(new Map());
   const [puedeGestionar, setPuedeGestionar] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
@@ -50,6 +53,7 @@ export function ClientesScreen({ workspaceId, currentUserId, workspaceKind }: Cl
       const result = await loadBrandsOverviewAction(workspaceId).catch(() => null);
       if (!isCurrent()) return;
       if (result?.ok) {
+        rawBrandsRef.current = new Map(result.data.brands.map((brand) => [brand.id, brand]));
         setMarcas(result.data.brands.map((brand) => toMarcaItem(brand, currentUserId)));
         setPuedeGestionar(result.data.canManage);
         setError(null);
@@ -66,9 +70,11 @@ export function ClientesScreen({ workspaceId, currentUserId, workspaceKind }: Cl
   }, [cargando]);
 
   const reemplazar = useCallback((brand: Brand) => {
+    rawBrandsRef.current.set(brand.id, brand);
+    onMarcasCambio?.([...rawBrandsRef.current.values()]);
     const item = toMarcaItem(brand, currentUserId);
     setMarcas((prev) => ordenarMarcas([...(prev ?? []).filter((m) => m.id !== item.id), item]));
-  }, [currentUserId]);
+  }, [currentUserId, onMarcasCambio]);
 
   const onCrear = useCallback(async (valores: MarcaFormValores) => {
     const result = await createBrandAction(workspaceId, { name: valores.nombre, color: valores.color, visibility: valores.visibilidad });

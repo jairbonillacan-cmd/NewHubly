@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_EMAIL_FROM, assertSafeEmailActionUrl, buildMagicLinkEmail, buildPasswordResetEmail,
+  DEFAULT_EMAIL_FROM, assertSafeEmailActionUrl, buildClientApprovalEmail, buildMagicLinkEmail, buildPasswordResetEmail,
   buildVerificationEmail, buildWorkspaceInvitationEmail, escapeHtml, isValidEmailAddress,
 } from "./index.js";
 
@@ -99,5 +99,102 @@ describe("Application: EmailPort y plantillas en español para hubly.mx", () => 
 
     expect(() => buildWorkspaceInvitationEmail({ to: "equipo@agencia.mx", actionUrl: "javascript:alert(1)", workspaceName: "Agencia", role: "viewer" })).toThrow();
     expect(() => buildMagicLinkEmail({ to: "victima@agencia.mx\r\nBcc:otro@agencia.mx", actionUrl: "https://hubly.mx/entrar" })).toThrow();
+  });
+
+  it("construye correo de aprobación del cliente escapado y exige ruta /aprobar con token base64url de 43 caracteres", () => {
+    const validToken = "A".repeat(42) + "_";
+    const actionUrl = `https://hubly.mx/aprobar#${validToken}`;
+
+    const onePiece = buildClientApprovalEmail({
+      to: "cliente@ejemplo.com",
+      actionUrl,
+      workspaceName: "Estudio Norte",
+      brandName: "Café Aurora",
+      label: "Entrega de diciembre",
+      pieceCount: 1,
+      expiresAt: "2026-12-20T18:00:00.000Z",
+    });
+    expect(onePiece.to).toBe("cliente@ejemplo.com");
+    expect(onePiece.subject).toBe("Estudio Norte: contenido de Café Aurora listo para tu aprobación");
+    expect(onePiece.html).toContain("Entrega de diciembre");
+    expect(onePiece.html).toContain("1 pieza de «Café Aurora»");
+    expect(onePiece.html).toContain("sin crear una cuenta");
+    expect(onePiece.html).toContain("20 de diciembre de 2026");
+    expect(onePiece.html).toContain(`href="${actionUrl}"`);
+    expect(onePiece.text).toContain(`Revisar contenido: ${actionUrl}`);
+
+    const multiNoBrand = buildClientApprovalEmail({
+      to: "cliente@ejemplo.com",
+      actionUrl: `http://localhost:3100/aprobar#${validToken}`,
+      workspaceName: `<script>alert(1)</script>\r\nBcc:x@ejemplo.com`,
+      brandName: `<b>Marca</b>\u0007`,
+      label: `<img src=x onerror="x">`,
+      pieceCount: 3,
+      expiresAt: "2026-12-25T12:00:00.000Z",
+    });
+    expect(multiNoBrand.subject).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(multiNoBrand.html).not.toMatch(/[\u0000-\u001f\u007f-\u009f]/);
+    expect(multiNoBrand.html).not.toContain("<script>");
+    expect(multiNoBrand.html).not.toContain("<img");
+    expect(multiNoBrand.html).toContain("3 piezas");
+
+    for (const badUrl of [
+      "https://hubly.mx/hub",
+      `https://hubly.mx/aprobar#${"A".repeat(42)}`,
+      `https://hubly.mx/aprobar?token=${validToken}`,
+      `https://hubly.mx?x=/aprobar#${validToken}`,
+      `https://hubly.mx/?x=/aprobar#${validToken}`,
+      `https://hubly.mx/aprobar?x=1#${validToken}`,
+      `https://hubly.mx/otro/aprobar#${validToken}`,
+      `https://hubly.mx/aprobar#${validToken}&extra=1`,
+      "javascript:alert(1)",
+    ]) {
+      expect(() =>
+        buildClientApprovalEmail({
+          to: "cliente@ejemplo.com",
+          actionUrl: badUrl,
+          workspaceName: "Estudio Norte",
+          pieceCount: 1,
+          expiresAt: "2026-12-20T18:00:00.000Z",
+        }),
+      ).toThrow();
+    }
+
+    expect(() =>
+      buildClientApprovalEmail({
+        to: "cliente@ejemplo.com",
+        actionUrl,
+        workspaceName: "   ",
+        pieceCount: 1,
+        expiresAt: "2026-12-20T18:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      buildClientApprovalEmail({
+        to: "cliente@ejemplo.com",
+        actionUrl,
+        workspaceName: "Estudio Norte",
+        pieceCount: 0,
+        expiresAt: "2026-12-20T18:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      buildClientApprovalEmail({
+        to: "cliente@ejemplo.com",
+        actionUrl,
+        workspaceName: "Estudio Norte",
+        pieceCount: 21,
+        expiresAt: "2026-12-20T18:00:00.000Z",
+      }),
+    ).toThrow();
+    expect(() =>
+      buildClientApprovalEmail({
+        to: "cliente@ejemplo.com",
+        actionUrl,
+        workspaceName: "Estudio Norte",
+        pieceCount: 1,
+        expiresAt: "fecha-invalida",
+      }),
+    ).toThrow();
   });
 });

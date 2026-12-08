@@ -15,6 +15,11 @@ import {
   findHeroUiCssViolations,
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
+  findPublicApprovalSessionIsolationViolations,
+  findRawErrorLogViolations,
+  findSqlReplaceViolations,
+  stripTrailingDynamicSegments,
+  findUndefinedCssTokenViolations,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -233,17 +238,34 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
           { path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/avatars/[userId]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/wallpaper/route.ts", content: "export const GET = () => {};" },
+          { path: "apps/web/src/app/api/aprobacion/media/[linkId]/[assetId]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/(workspace)/nueva-pantalla/page.tsx", content: "export default function Nueva() {}" },
         ],
         [
           { path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' },
           { path: "apps/web/src/server/composition/profile.ts", content: 'export const AVATAR_MEDIA_BASE_PATH = "/api/media/avatars";' },
           { path: "apps/web/src/server/composition/wallpaper-storage.ts", content: 'export const WALLPAPER_MEDIA_PATH = "/api/media/wallpaper";' },
+          { path: "apps/web/src/server/composition/approval-public.ts", content: 'export const APPROVAL_PUBLIC_MEDIA_BASE_PATH = "/api/aprobacion/media";' },
           { path: "apps/web/src/components/Nav.tsx", content: '<a href="/nueva-pantalla">Nueva</a>' },
         ],
         { repoRoot: "" },
       ),
     ).toEqual([]);
+
+    expect(stripTrailingDynamicSegments("/api/aprobacion/media/[linkId]/[assetId]")).toBe("/api/aprobacion/media");
+    expect(stripTrailingDynamicSegments("/api/auth/[...all]")).toBe("/api/auth");
+    expect(stripTrailingDynamicSegments("/[slug]")).toBe("");
+    expect(stripTrailingDynamicSegments("/hub")).toBe("/hub");
+    expect(stripTrailingDynamicSegments("/a/[id]/b")).toBe("/a/[id]/b");
+    const dotsStarted = Date.now();
+    stripTrailingDynamicSegments(`/x/[${"...".repeat(50_000)}]/[${"a]/[".repeat(20_000)}`);
+    expect(Date.now() - dotsStarted).toBeLessThan(500);
+
+    // CodeQL (retroceso exponencial): un segmento dinámico malicioso con muchos `]/[` debe resolverse rápido.
+    const hostileRoute = `apps/web/src/app/x/[${"a]/[".repeat(5_000)}b/page.tsx`;
+    const started = performance.now();
+    findOrphanRouteViolations([{ path: hostileRoute, content: "" }], [], { repoRoot: "" });
+    expect(performance.now() - started).toBeLessThan(500);
 
     const violations = findOrphanRouteViolations(
       [
@@ -326,10 +348,18 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
           path: "apps/web/src/actions/leak.ts",
           content: '"use server";\nexport async function bad() { return { access_token: "secreto" }; }',
         },
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: 'export async function POST() { return Response.json({ token_hash: "abc" }); }',
+        },
+        {
+          path: "apps/web/src/app/(aprobacion)/aprobar/page.tsx",
+          content: 'export default function P() { return String({ tokenHash: "abc" }); }',
+        },
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(7);
+    expect(violations).toHaveLength(9);
     expect(violations[0]).toContain('clave "sb-access-token" no permitida');
     expect(violations[1]).toContain('clave "hubly-session-id" no permitida');
     expect(violations[2]).toContain('clave "hubly-espacio" no permitida');
@@ -337,13 +367,18 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[4]).toContain('clave "dynamicVar" no permitida');
     expect(violations[5]).toContain('clave "auth_jwt" no permitida');
     expect(violations[6]).toContain('Server Action ("use server") no puede exponer ni manipular el campo de token "access_token"');
+    expect(violations[7]).toContain('la ruta pública de aprobación no puede exponer ni manipular el campo de token "token_hash"');
+    expect(violations[8]).toContain('la ruta pública de aprobación no puede exponer ni manipular el campo de token "tokenHash"');
   });
 
   it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos externos y condicionales por cliente permitiendo dominios oficiales/placeholder (ADR 0016)", () => {
     expect(findHardcodedTenantViolations(allCodeFiles, { repoRoot })).toEqual([]);
-    for (const domain of ["hubly.mx", "hubly.es", "agencia.es", "example.com"]) {
+    for (const domain of ["hubly.mx", "hubly.es", "agencia.es", "example.com", "hubly.test"]) {
       expect(ALLOWED_UI_EMAIL_DOMAINS.has(domain)).toBe(true);
     }
+    // Solo el TLD reservado exacto: un dominio real que lo imite sigue prohibido.
+    expect(ALLOWED_UI_EMAIL_DOMAINS.has("hubly.test.com")).toBe(false);
+    expect(ALLOWED_UI_EMAIL_DOMAINS.has("test.com")).toBe(false);
 
     const violations = findHardcodedTenantViolations(
       [
@@ -416,6 +451,108 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[1]).toContain("asignación directa a innerHTML/outerHTML prohibida");
   });
 
+  it("Regla 6 (Cero secretos en logs): el código del Worker no registra errores completos, solo { name, code } (NV-12)", () => {
+    expect(findRawErrorLogViolations(allCodeFiles, { repoRoot })).toEqual([]);
+
+    const violations = findRawErrorLogViolations(
+      [
+        { path: "apps/web/src/server/a.ts", content: 'console.error("fallo", err);' },
+        { path: "apps/web/src/server/b.ts", content: '\n/* bloque\nde\ncomentario */\n\nconsole.warn("x", { id }, error.message);' },
+        { path: "packages/db/src/c.ts", content: 'console.log(`ctx`, e.stack)' },
+        // Permitidos: solo campos saneados, texto fijo, comentarios y código fuera del Worker.
+        { path: "apps/web/src/server/ok.ts", content: 'console.error("fallo", { name: (error as Error | null)?.name, code });' },
+        { path: "apps/web/src/server/ok2.ts", content: 'console.error("fallo", logSafeError(err)); console.error("a, b", errors);' },
+        { path: "apps/web/src/server/ok3.ts", content: '// console.error("fallo", err);' },
+        { path: "apps/web/scripts/cli.ts", content: 'console.error(error);' },
+        { path: "apps/web/tests/x.test.ts", content: 'console.error(err);' },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      "apps/web/src/server/a.ts:1: no registres el error completo («err»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+      "apps/web/src/server/b.ts:6: no registres el error completo («error.message»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+      "packages/db/src/c.ts:1: no registres el error completo («e.stack»); registra solo { name, code } (ADR 0016, cero secretos en logs)",
+    ]);
+  });
+
+  it("Regla 7 (ADR 0018): sin OR REPLACE ni REPLACE INTO en SQL de producción ni migraciones (saltan los triggers de inmutabilidad)", () => {
+    const migrationSqlFiles = listProjectFiles(resolve(repoRoot, "packages/db/migrations"), { extensions: [".sql"] });
+    expect(migrationSqlFiles.length).toBeGreaterThan(0);
+    expect(findSqlReplaceViolations([...allCodeFiles, ...migrationSqlFiles], { repoRoot })).toEqual([]);
+
+    const violations = findSqlReplaceViolations(
+      [
+        { path: "packages/db/src/a.ts", content: 'db.prepare("INSERT OR REPLACE INTO approval_decisions (id) VALUES (?)");' },
+        { path: "packages/db/src/b.ts", content: "\n\nconst sql = `replace into approval_links (id) values (?)`;" },
+        { path: "apps/web/src/c.ts", content: 'run("UPDATE  OR  REPLACE approval_link_pieces SET state = ?")' },
+        { path: "apps/web/src/d.ts", content: 'fetch("https://x.test"); run("REPLACE INTO t VALUES (1)")' },
+        { path: "packages/db/src/e.ts", content: 'const u = "a // b"; db.prepare("INSERT OR REPLACE INTO t VALUES (1)");' },
+        { path: "packages/db/src/f.ts", content: 'const c = "/* x */"; db.prepare("REPLACE INTO t (id) SELECT id FROM s");' },
+        { path: "packages/db/migrations/0099_bad.sql", content: "-- INSERT OR REPLACE en comentario\nINSERT OR REPLACE INTO t VALUES (1);\n/* REPLACE INTO t VALUES (2); */\nUPDATE OR REPLACE t SET a = 1;" },
+        // Permitidos: conflicto explícito, comentarios JS/SQL, prosa libre, pruebas y scripts.
+        { path: "packages/db/src/ok.ts", content: 'db.prepare("INSERT INTO x (id) VALUES (?) ON CONFLICT (id) DO UPDATE SET v = excluded.v");' },
+        { path: "packages/db/src/ok2.ts", content: "// INSERT OR REPLACE está prohibido" },
+        { path: "packages/db/src/ok3.ts", content: 'run(sql); // nunca INSERT OR REPLACE aquí' },
+        { path: "packages/db/src/ok4.ts", content: 'const msg = "Do not replace into this directory";' },
+        { path: "packages/db/migrations/0099_ok.sql", content: "-- Sin INSERT OR REPLACE\n/* tampoco REPLACE INTO x VALUES (1) */\nSELECT 1;" },
+        { path: "packages/db/tests/x.test.ts", content: 'db.prepare("INSERT OR REPLACE INTO t VALUES (1)")' },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      "packages/db/src/a.ts:1: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/b.ts:3: «replace into» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "apps/web/src/c.ts:1: «UPDATE  OR  REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "apps/web/src/d.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/e.ts:1: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/src/f.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/migrations/0099_bad.sql:2: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+      "packages/db/migrations/0099_bad.sql:4: «UPDATE OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+    ]);
+  });
+
+  it("Regla 8 (ADR 0018 §4): /aprobar, /api/aprobacion/* y approval-public.ts jamás importan auth, better-auth ni cookies()", () => {
+    expect(findPublicApprovalSessionIsolationViolations(allCodeFiles, { repoRoot })).toEqual([]);
+
+    const violations = findPublicApprovalSessionIsolationViolations(
+      [
+        {
+          path: "apps/web/src/app/(aprobacion)/aprobar/page.tsx",
+          content: 'import { getVerifiedServerSession } from "../../../server/composition/auth";\nexport default function Page() { return null; }',
+        },
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: 'import { cookies } from "next/headers";\nexport async function POST() { const c = await cookies(); return Response.json({ ok: Boolean(c) }); }',
+        },
+        {
+          path: "apps/web/src/app/api/aprobacion/decision/route.ts",
+          content: 'import { getBetterAuth } from "../../../../server/composition";\nexport async function POST() { return Response.json({ ok: Boolean(getBetterAuth) }); }',
+        },
+        {
+          path: "apps/web/src/server/composition/approval-public.ts",
+          content: 'import { getVerifiedServerClaims } from "./auth";\nexport const x = getVerifiedServerClaims;',
+        },
+        // Permitidos: composición pública aislada, comentarios y rutas fuera de la superficie pública de aprobación.
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: '// Sin ./auth ni cookies()\nimport { viewPublicApprovalPortal } from "../../../../server/composition/approval-public";\nexport const x = viewPublicApprovalPortal;',
+        },
+        {
+          path: "apps/web/src/app/api/contenido/route.ts",
+          content: 'import { SessionExpiredError } from "../../../server/composition/auth";\nexport const x = SessionExpiredError;',
+        },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      'apps/web/src/app/(aprobacion)/aprobar/page.tsx:1: la superficie pública de aprobación no puede importar "../../../server/composition/auth" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/ver/route.ts:1: la superficie pública de aprobación no puede importar cookies de "next/headers" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/ver/route.ts:2: la superficie pública de aprobación no puede invocar cookies() (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/decision/route.ts:1: la superficie pública de aprobación no puede importar "../../../../server/composition" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/server/composition/approval-public.ts:1: la superficie pública de aprobación no puede importar "./auth" (ADR 0018 §4, sin sesión)',
+    ]);
+  });
+
   it("registra packages/integrations, d1-client-cerrado, cloudflare:* y directorios de build Cloudflare (ADR 0015)", () => {
     const depCruiser = readFileSync(resolve(repoRoot, "packages/config/dependency-cruiser.cjs"), "utf8");
     const eslintSource = readFileSync(resolve(repoRoot, "packages/config/eslint.config.mjs"), "utf8");
@@ -432,5 +569,24 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(eslintSource).toContain('{ type: "integrations", pattern: "packages/integrations" }');
     expect(eslintSource).toContain('allowTo("integrations", "integrations", "application", "domain", "contracts")');
     expect(eslintSource).toContain('allowTo("web-composition", "web-composition", "application", "contracts", "db", "integrations")');
+  });
+
+  it("Regla 9 (tokens definidos): el repo no usa tokens CSS inexistentes y la regla detecta uno nuevo (ADR 0018 PR 5b)", () => {
+    const cssFiles = [
+      ...listProjectFiles(resolve(repoRoot, "apps"), { extensions: [".css"] }),
+      ...listProjectFiles(resolve(repoRoot, "packages"), { extensions: [".css"] }),
+    ];
+    expect(findUndefinedCssTokenViolations(allCodeFiles, cssFiles, { repoRoot })).toEqual([]);
+
+    const css = [{ path: "packages/ui/src/tokens.css", content: ":root { --status-warning-bg: #fff; --accent-primary: #00f; }" }];
+    const code = [
+      { path: "packages/ui/src/a/Insignia.tsx", content: 'const a = "bg-(--status-info-bg) text-(--accent-primary)";\nconst b = { color: "var(--no-existe)" };' },
+      { path: "apps/web/src/b.ts", content: 'el.style.setProperty("--accent-custom", c); const c = "bg-(--accent-custom)";' },
+      { path: "packages/ui/src/a/Insignia.test.tsx", content: 'const t = "bg-(--solo-en-pruebas)";' },
+    ];
+    expect(findUndefinedCssTokenViolations(code, css, { repoRoot: "" })).toEqual([
+      "packages/ui/src/a/Insignia.tsx:1: el token --status-info-bg no está definido en ningún CSS (sistema de diseño, tokens semánticos)",
+      "packages/ui/src/a/Insignia.tsx:2: el token --no-existe no está definido en ningún CSS (sistema de diseño, tokens semánticos)",
+    ]);
   });
 });

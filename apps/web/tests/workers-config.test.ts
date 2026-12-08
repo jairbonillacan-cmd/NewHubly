@@ -51,6 +51,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       assets: { binding: string; directory: string };
       d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
       r2_buckets: Array<{ binding: string; bucket_name: string }>;
+      ratelimits: Array<{ name: string; namespace_id: string; simple: { limit: number; period: number } }>;
       observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
       vars: Record<string, string>;
       env: {
@@ -58,6 +59,7 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
           name: string;
           d1_databases: Array<{ binding: string; database_name: string; migrations_dir: string }>;
           r2_buckets: Array<{ binding: string; bucket_name: string }>;
+          ratelimits: Array<{ name: string; namespace_id: string; simple: { limit: number; period: number } }>;
           observability: { enabled: boolean; redact_query_string: boolean; logs: { enabled: boolean; invocation_logs: boolean }; traces: { enabled: boolean } };
           vars: Record<string, string>;
         };
@@ -78,6 +80,9 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
       expect.objectContaining({ binding: "DB", database_name: "hubly-dev", migrations_dir: "../../packages/db/migrations" }),
     ]);
     expect(parsed.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-dev" }]);
+    expect(parsed.ratelimits).toEqual([
+      { name: "APPROVAL_LIMITER", namespace_id: "1005", simple: { limit: 30, period: 60 } },
+    ]);
     expect(parsed.observability).toEqual({
       enabled: true,
       redact_query_string: true,
@@ -98,10 +103,21 @@ describe("configuración Cloudflare Workers + vinext en apps/web (ADR 0015, issu
     expect(prodRouting.workers_dev).toBe(false);
     expect(prodRouting.preview_urls).toBe(false);
     expect(prodRouting.routes).toEqual([{ pattern: "hubly.mx", custom_domain: true }]);
+    // En Wrangler, `keep_vars` es estrictamente de nivel raíz: dentro de `env.production` Wrangler emite advertencia,
+    // lo ignora y `@cloudflare/vite-plugin` lo omite de `dist/server/wrangler.json`, borrando variables del panel al desplegar.
+    expect((parsed as unknown as { keep_vars?: boolean }).keep_vars).toBe(true);
+    expect((prod as unknown as { keep_vars?: boolean }).keep_vars).toBeUndefined();
+    // Los UUID de espacios de clientes nunca se escriben en el repo público.
+    for (const key of Object.keys(prod.vars)) expect(key).not.toMatch(/^HUBLY_(CHAT|CONTENT)_PILOT_WORKSPACE_IDS$/);
     expect(prod.d1_databases).toEqual([
       expect.objectContaining({ binding: "DB", database_name: "hubly-prod", migrations_dir: "../../packages/db/migrations" }),
     ]);
     expect(prod.r2_buckets).toEqual([{ binding: "MEDIA_BUCKET", bucket_name: "hubly-media-prod" }]);
+    expect(prod.ratelimits).toEqual([
+      { name: "APPROVAL_LIMITER", namespace_id: "1004", simple: { limit: 30, period: 60 } },
+    ]);
+    // El namespace es por cuenta: previews y producción nunca comparten contadores (NB3 de #406).
+    expect(parsed.ratelimits[0]?.namespace_id).not.toBe(prod.ratelimits[0]?.namespace_id);
     expect(prod.vars).toEqual({
       SITE_URL: "https://hubly.mx",
       NEXT_PUBLIC_SITE_URL: "https://hubly.mx",

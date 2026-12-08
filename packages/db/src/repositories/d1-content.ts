@@ -2,6 +2,7 @@ import "server-only";
 import type { D1PreparedStatement } from "@cloudflare/workers-types";
 import { ContentAccessError, ContentRequestError, type ContentPieceFilter, type ContentRepository } from "@hubly/application";
 import {
+  canIssueApprovalLink,
   canManageBrands,
   canTransitionContentStatus,
   canWriteContentPiece,
@@ -94,6 +95,7 @@ type RawPieceRow = {
   plannedTime: string | null;
   assigneeId: string | null;
   status: ContentPieceStatus;
+  clientApproved: number;
   publishedDate: string | null;
   version: number;
   visibility: ItemVisibility;
@@ -145,7 +147,7 @@ type RawPieceMediaRow = {
 
 const BRAND_COLS = `id, workspace_id AS workspaceId, created_by AS createdBy, name, color, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
-const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
+const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, client_approved AS clientApproved, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
 const EVENT_COLS = `e.id, e.workspace_id AS workspaceId, e.piece_id AS pieceId, e.kind, e.from_value AS "from", e.to_value AS "to", e.actor_id AS actorId, e.at`;
 
@@ -189,6 +191,7 @@ const mapPiece = (r: RawPieceRow): ContentPiece => ({
   plannedTime: r.plannedTime ?? null,
   assigneeId: r.assigneeId ?? null,
   status: r.status,
+  clientApproved: Boolean(r.clientApproved),
   publishedDate: r.publishedDate ?? null,
   version: Number(r.version ?? 1),
   visibility: r.visibility,
@@ -273,6 +276,14 @@ const V1_TRANSITION_GUARD = `(
   OR (status = 'borrador' AND ? IN ('idea', 'revision'))
   OR (status = 'revision' AND ? IN ('borrador', 'aprobada'))
   OR (status = 'aprobada' AND ? IN ('revision', 'publicada'))
+  OR (
+    status = 'aprobacion_cliente'
+    AND ? = 'revision'
+    AND EXISTS (
+      SELECT 1 FROM workspace_members m
+      WHERE m.workspace_id = content_pieces.workspace_id AND m.user_id = ? AND m.role IN ('owner', 'admin')
+    )
+  )
 )`;
 
 export class D1ContentRepository implements ContentRepository {
@@ -665,9 +676,20 @@ export class D1ContentRepository implements ContentRepository {
           );
         }
 
-        const [updateRes] = await binding.batch(stmts);
-        const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
-        if (row) return mapPiece(row);
+        // Releer tras posibles triggers AFTER UPDATE (p. ej. ruptura de aprobación del cliente en 0009),
+        // porque SQLite RETURNING devuelve la fila previa al trigger (status/version desfasados).
+        stmts.push(
+          binding
+            .prepare(`SELECT ${PIECE_COLS} FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1`)
+            .bind(scope.workspaceId, input.pieceId),
+        );
+
+        const batchRes = await binding.batch(stmts);
+        const updatedRow = (batchRes[0]?.results?.[0] ?? null) as RawPieceRow | null;
+        if (updatedRow) {
+          const committedRow = (batchRes[batchRes.length - 1]?.results?.[0] ?? updatedRow) as RawPieceRow;
+          return mapPiece(committedRow);
+        }
 
         const liveRole = await binding
           .prepare("SELECT role FROM workspace_members WHERE workspace_id = ? AND user_id = ? LIMIT 1")
@@ -737,16 +759,22 @@ export class D1ContentRepository implements ContentRepository {
       if (!canWriteContentPiece(scope.role)) throw new TenantAccessError("Sin permisos para cambiar el estado de la pieza");
       const existing = await binding
         .prepare(
-          `SELECT ${PIECE_COLS} FROM content_pieces
+          `SELECT ${PIECE_COLS},
+                  (SELECT max(e.at) FROM content_piece_events e WHERE e.workspace_id = content_pieces.workspace_id AND e.piece_id = content_pieces.id) AS maxEventAt
+           FROM content_pieces
            WHERE workspace_id = ? AND id = ? AND (visibility = 'workspace' OR created_by = ?)
            LIMIT 1`,
         )
         .bind(scope.workspaceId, input.pieceId, scope.userId)
-        .first<RawPieceRow>();
+        .first<RawPieceRow & { maxEventAt: string | null }>();
       if (!existing) return null;
+      if (existing.status === "aprobacion_cliente" && !canIssueApprovalLink(scope.role)) {
+        throw new TenantAccessError("Solo propietarios y administradores pueden retirar piezas de aprobación del cliente");
+      }
 
-      const ts = nextTimestamp(existing.updatedAt);
-      const [updateRes] = await binding.batch([
+      const maxPrev = existing.maxEventAt && existing.maxEventAt > existing.updatedAt ? existing.maxEventAt : existing.updatedAt;
+      const ts = nextTimestamp(maxPrev);
+      const batchRes = await binding.batch([
         binding
           .prepare(
             `UPDATE content_pieces
@@ -768,7 +796,7 @@ export class D1ContentRepository implements ContentRepository {
             input.status, input.publishedDate, ts,
             scope.workspaceId, input.pieceId, existing.status,
             scope.userId, scope.userId, scope.userId,
-            input.status, input.status, input.status, input.status,
+            input.status, input.status, input.status, input.status, input.status, scope.userId,
             input.status,
           ),
         binding
@@ -779,9 +807,13 @@ export class D1ContentRepository implements ContentRepository {
              WHERE changes() > 0 AND p.workspace_id = ? AND p.id = ? AND p.status = ? AND p.updated_at = ?`,
           )
           .bind(crypto.randomUUID(), existing.status, scope.userId, ts, scope.workspaceId, input.pieceId, input.status, ts),
+        // Releer tras triggers AFTER UPDATE (p. ej. apagado de client_approved al salir de aprobada en 0009).
+        binding
+          .prepare(`SELECT ${PIECE_COLS} FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1`)
+          .bind(scope.workspaceId, input.pieceId),
       ]);
-      const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
-      if (!row) {
+      const updatedRow = (batchRes[0]?.results?.[0] ?? null) as RawPieceRow | null;
+      if (!updatedRow) {
         const check = await binding
           .prepare(
             `SELECT
@@ -802,6 +834,9 @@ export class D1ContentRepository implements ContentRepository {
           throw new TenantAccessError("Sin permisos para cambiar el estado de la pieza");
         }
         if (!check) return null;
+        if (check.status === "aprobacion_cliente" && !canIssueApprovalLink(liveRole)) {
+          throw new TenantAccessError("Solo propietarios y administradores pueden retirar piezas de aprobación del cliente");
+        }
         if (
           canTransitionContentStatus(check.status, input.status) &&
           (input.status === "aprobada" || input.status === "publicada") &&
@@ -812,7 +847,8 @@ export class D1ContentRepository implements ContentRepository {
         }
         throw new Error("invalid_content_status_transition");
       }
-      return mapPiece(row);
+      const committedRow = (batchRes[2]?.results?.[0] ?? updatedRow) as RawPieceRow;
+      return mapPiece(committedRow);
     });
   }
 

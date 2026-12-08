@@ -195,7 +195,7 @@ describe("Integrations: TurnstileVerifier server-side (/siteverify)", () => {
   });
 
   it("valida configuración estricta: rechaza localhost y *.workers.dev por defecto, wildcards, URLs inseguras y timeouts fuera de rango", () => {
-    expect(TURNSTILE_ACTIONS).toEqual(["login", "signup", "invitation"]);
+    expect(TURNSTILE_ACTIONS).toEqual(["login", "signup", "invitation", "approval_decision"]);
     expect(parseAllowedHostnamesList(" hubly.mx , app.hubly.mx , ")).toEqual(["hubly.mx", "app.hubly.mx"]);
     expect(parseAllowedHostnamesList(undefined)).toEqual([]);
     expect(isWorkersDevHostname("workers.dev")).toBe(true);
@@ -400,6 +400,12 @@ describe("Integrations: TurnstileVerifier server-side (/siteverify)", () => {
       ok: true,
       hostname: "localhost",
       action: "signup",
+    });
+    expect(TURNSTILE_ACTIONS).toContain("approval_decision");
+    expect(await allowAll.verify({ token: "cualquiera", expectedAction: "approval_decision" })).toEqual({
+      ok: true,
+      hostname: "localhost",
+      action: "approval_decision",
     });
   });
 });

@@ -4,6 +4,7 @@ export type { ItemVisibility, WorkspaceKind, WorkspaceRole } from "@hubly/domain
 export {
   betterAuthD1Schema,
   createBetterAuthD1Database,
+  PublicApprovalDb,
   TenantAccessError,
   TenantDb,
   type BetterAuthD1Database,
@@ -40,3 +41,4 @@ export {
 } from "./repositories/d1-chat";
 export { D1BrandMediaRepository } from "./repositories/d1-brand-media";
 export { D1ContentRepository } from "./repositories/d1-content";
+export { D1ApprovalLinkRepository, D1ApprovalPublicRepository } from "./repositories/d1-approval";

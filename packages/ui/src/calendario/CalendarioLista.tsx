@@ -3,7 +3,7 @@
 import { Hubi } from "../components/brand/Hubi";
 import { Button } from "../heroui-primitives";
 import { PiezaChip } from "./PiezaChip";
-import { esPiezaAtrasada, formatCalendarioDateLong, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
+import { esPiezaAtrasada, etiquetaCrearPieza, formatCalendarioDateLong, sortPiezasByHora, type CalendarioPiezaItem } from "./types";
 
 export interface CalendarioListaProps {
   piezas: readonly CalendarioPiezaItem[];
@@ -85,7 +85,7 @@ export function CalendarioLista({
                 {canEdit && onCreatePieza && (
                   <button
                     type="button"
-                    aria-label={`Crear pieza el ${fecha}`}
+                    aria-label={etiquetaCrearPieza(fecha)}
                     onClick={() => onCreatePieza(fecha)}
                     className="inline-flex min-h-8 min-w-8 pointer-coarse:min-h-11 pointer-coarse:min-w-11 cursor-pointer items-center justify-center rounded-md text-xs font-bold text-(--text-secondary) hover:bg-(--surface-interactive) hover:text-(--text-primary) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                   >

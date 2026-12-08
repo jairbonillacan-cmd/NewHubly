@@ -2,7 +2,7 @@ import "server-only";
 import { sql } from "drizzle-orm";
 import { foreignKey, index, integer, primaryKey, sqliteTable, text, unique, uniqueIndex, type AnySQLiteColumn } from "drizzle-orm/sqlite-core";
 
-// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015, ADR 0017). 27 tablas: 4 Better Auth + 7 Core + 9 Chat + 7 Contenido y Medios.
+// Fuente de verdad: migraciones SQL en packages/db/migrations (ADR 0015, ADR 0017, ADR 0018). 30 tablas: 4 Better Auth + 7 Core + 9 Chat + 7 Contenido y Medios + 3 Aprobación del Cliente.
 export const user = sqliteTable("user", {
   id: text("id").primaryKey(),
   name: text("name").notNull().default(""),
@@ -313,6 +313,8 @@ export const contentPieces = sqliteTable("content_pieces", {
   status: text("status", { enum: ["idea", "borrador", "revision", "aprobacion_cliente", "programada", "aprobada", "publicada", "medida"] }).notNull().default("idea"),
   publishedDate: text("published_date"),
   version: integer("version").notNull().default(1),
+  // ADR 0018: solo la base lo enciende (decisión del cliente) y lo apaga (cambio de lo que vio). Nunca se escribe desde la app.
+  clientApproved: integer("client_approved").notNull().default(0),
   archivedAt: text("archived_at"),
   createdAt: text("created_at").notNull(),
   updatedAt: text("updated_at").notNull(),
@@ -406,10 +408,59 @@ export const contentPieceMedia = sqliteTable("content_piece_media", {
   index("content_piece_media_workspace_asset_idx").on(t.workspaceId, t.assetId),
 ]);
 
+// Portal de aprobación del cliente (ADR 0018, migración 0009). Los triggers viven en SQL.
+export const approvalLinks = sqliteTable("approval_links", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  brandId: text("brand_id"),
+  tokenHash: text("token_hash").notNull().unique(),
+  label: text("label"),
+  createdBy: text("created_by").notNull(),
+  createdAt: text("created_at").notNull(),
+  expiresAt: text("expires_at").notNull(),
+  revokedAt: text("revoked_at"),
+  revokedBy: text("revoked_by"),
+}, (t) => [
+  unique("approval_links_workspace_id_id_unique").on(t.workspaceId, t.id),
+  foreignKey({ columns: [t.workspaceId, t.brandId], foreignColumns: [brands.workspaceId, brands.id], name: "approval_links_workspace_brand_fk" }).onUpdate("cascade"),
+  index("approval_links_workspace_live_idx").on(t.workspaceId, t.revokedAt, t.expiresAt),
+]);
+
+export const approvalLinkPieces = sqliteTable("approval_link_pieces", {
+  workspaceId: text("workspace_id").notNull(),
+  linkId: text("link_id").notNull(),
+  pieceId: text("piece_id").notNull(),
+  state: text("state", { enum: ["pendiente", "aprobada", "cambios", "retirada"] }).notNull().default("pendiente"),
+  decidedAt: text("decided_at"),
+}, (t) => [
+  primaryKey({ columns: [t.workspaceId, t.linkId, t.pieceId] }),
+  foreignKey({ columns: [t.workspaceId, t.linkId], foreignColumns: [approvalLinks.workspaceId, approvalLinks.id], name: "approval_link_pieces_workspace_link_fk" }).onUpdate("cascade").onDelete("cascade"),
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "approval_link_pieces_workspace_piece_fk" }).onUpdate("cascade").onDelete("cascade"),
+  uniqueIndex("approval_link_pieces_one_pending_idx").on(t.workspaceId, t.pieceId).where(sql`state = 'pendiente'`),
+  index("approval_link_pieces_workspace_piece_idx").on(t.workspaceId, t.pieceId),
+]);
+
+export const approvalDecisions = sqliteTable("approval_decisions", {
+  id: text("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  linkId: text("link_id").notNull(),
+  pieceId: text("piece_id").notNull(),
+  decision: text("decision", { enum: ["aprobada", "cambios"] }).notNull(),
+  reviewerName: text("reviewer_name").notNull(),
+  comment: text("comment"),
+  createdAt: text("created_at").notNull(),
+}, (t) => [
+  unique("approval_decisions_workspace_link_piece_unique").on(t.workspaceId, t.linkId, t.pieceId),
+  foreignKey({ columns: [t.workspaceId, t.linkId], foreignColumns: [approvalLinks.workspaceId, approvalLinks.id], name: "approval_decisions_workspace_link_fk" }).onUpdate("cascade").onDelete("cascade"),
+  foreignKey({ columns: [t.workspaceId, t.pieceId], foreignColumns: [contentPieces.workspaceId, contentPieces.id], name: "approval_decisions_workspace_piece_fk" }).onUpdate("cascade").onDelete("cascade"),
+  index("approval_decisions_workspace_piece_created_idx").on(t.workspaceId, t.pieceId, t.createdAt),
+]);
+
 export const d1Schema = {
   user, session, account, verification,
   workspaces, workspaceMembers, workspaceInvitations, notes, todos, userPreferences, userPresence,
   chatConversations, chatMessages, chatReads, chatReactions, chatMentions, chatTyping, chatQuotas, chatAttachments, chatAttachmentReservations,
   brands, contentPieces, contentPieceEvents, contentPieceComments, brandMediaAssets, brandMediaReservations, contentPieceMedia,
+  approvalLinks, approvalLinkPieces, approvalDecisions,
 };
 export type D1Schema = typeof d1Schema;
