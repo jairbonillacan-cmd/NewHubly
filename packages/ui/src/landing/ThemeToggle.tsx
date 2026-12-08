@@ -91,6 +91,8 @@ function ensureInitialized(): void {
       accentListeners.forEach((listener) => listener());
     } else if (event.key === HUD_KEY && isHud(value)) {
       mostrarHud(value);
+    } else if (event.key === NAV_STYLE_KEY && isNavStyle(value)) {
+      mostrarNavStyle(value);
     }
   });
 }
@@ -192,6 +194,9 @@ export function ThemeToggle({ variante = "pastilla" }: ThemeToggleProps = {}) {
 /** Color de acento (apariencia): se guarda en este navegador y se aplica con data-accent en <html>. */
 export const HUBLY_ACCENTS = [
   { id: "azul", nombre: "Azul tinta" },
+  { id: "oled", nombre: "OLED violeta" },
+  { id: "grafito", nombre: "Grafito" },
+  { id: "coral", nombre: "Coral" },
   { id: "violeta", nombre: "Violeta" },
   { id: "turquesa", nombre: "Turquesa" },
   { id: "verde", nombre: "Verde" },
@@ -500,6 +505,64 @@ export function useHublyHud() {
     () => "normal" as HublyHud,
   );
   return [current, setHud] as const;
+}
+
+/** Estilo de navegación del espacio: riel flotante (por defecto), barra clásica con etiquetas o barra compacta. */
+export const HUBLY_NAV_STYLES = [
+  { id: "riel", nombre: "Riel" },
+  { id: "clasica", nombre: "Clásica" },
+  { id: "compacta", nombre: "Compacta" },
+] as const;
+export type HublyNavStyle = (typeof HUBLY_NAV_STYLES)[number]["id"];
+const NAV_STYLE_KEY = "hubly-nav-style";
+const isNavStyle = (value: unknown): value is HublyNavStyle => HUBLY_NAV_STYLES.some((style) => style.id === value);
+let navStyleActual: HublyNavStyle | null = null;
+const navStyleListeners = new Set<() => void>();
+
+function readNavStyle(): HublyNavStyle {
+  if (navStyleActual) return navStyleActual;
+  let stored: string | null = null;
+  try { stored = typeof window === "undefined" ? null : window.localStorage.getItem(NAV_STYLE_KEY); } catch { /* sin almacenamiento */ }
+  navStyleActual = isNavStyle(stored) ? stored : "riel";
+  return navStyleActual;
+}
+
+export function setNavStyle(next: HublyNavStyle): void {
+  if (typeof window !== "undefined") {
+    try { window.localStorage.setItem(NAV_STYLE_KEY, next); } catch { /* sin almacenamiento: solo esta visita */ }
+  }
+  mostrarNavStyle(next);
+}
+
+/** Muestra el estilo de navegación sin volver a guardarlo (sincronización entre pestañas). */
+function mostrarNavStyle(next: HublyNavStyle): void {
+  navStyleActual = next;
+  if (typeof document !== "undefined") {
+    if (next === "riel") document.documentElement.removeAttribute("data-nav-style");
+    else document.documentElement.setAttribute("data-nav-style", next);
+  }
+  navStyleListeners.forEach((listener) => listener());
+}
+
+/** Avisa cuando cambia el estilo de navegación en esta u otra pestaña. */
+export function subscribeToNavStyle(listener: () => void): () => void {
+  ensureInitialized();
+  navStyleListeners.add(listener);
+  return () => { navStyleListeners.delete(listener); };
+}
+
+export function getHublyNavStyle(): HublyNavStyle {
+  ensureInitialized();
+  return readNavStyle();
+}
+
+export function useHublyNavStyle() {
+  const current = useSyncExternalStore(
+    subscribeToNavStyle,
+    readNavStyle,
+    () => "riel" as HublyNavStyle,
+  );
+  return [current, setNavStyle] as const;
 }
 
 // Al cargar en el navegador, el acento libre y la barra de estado móvil (theme-color) se ajustan al tema y estilo reales (issue 239).
