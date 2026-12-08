@@ -24,7 +24,7 @@ Alineado a [docs/producto/vision.md](vision.md):
 1. **La complejidad sigue a la necesidad:** nadie elige un «tipo de cuenta» irreversible al registrarse; quien lleva una marca no ve roles, clientes ni permisos hasta que abre o se une a una agencia.
 2. **La pieza es la columna vertebral:** ciclo auditable `idea → borrador → revisión interna → aprobación del cliente → programada → publicada → medida`.
 3. **Nada se simula:** si una capacidad no funciona de verdad con datos reales, aparece claramente como «Próximamente» o no aparece. Sin modo demo con datos falsos ni métricas inventadas.
-4. **Identidad propia y portabilidad real:** interfaz original sobre `@hubly/ui` y exportación real (JSON, Markdown e ICS según módulo) para que los datos pertenezcan siempre al cliente.
+4. **Código propio, referencias UX/UI y portabilidad real:** código y marca propios sobre `@hubly/ui` (pudiendo basarse en referencias de UX/UI autorizadas por el dueño, [Constitución #4](../CONSTITUCION.md)) y exportación real (JSON, Markdown e ICS según módulo) para que los datos pertenezcan siempre al cliente.
 
 ### Estrategia de empaquetado y `/precios`
 
