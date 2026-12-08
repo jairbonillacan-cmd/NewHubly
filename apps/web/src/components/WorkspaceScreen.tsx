@@ -33,12 +33,12 @@ const CalendarioScreen = dynamic(() => import("./calendario/CalendarioScreen").t
 // Clientes (marcas del piloto, ADR 0011): también se descarga solo al abrirla.
 const ClientesScreen = dynamic(() => import("./clientes/ClientesScreen").then((mod) => mod.ClientesScreen), {
   ssr: false,
-  loading: () => <section aria-label="Cargando clientes" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+  loading: () => <section aria-label="Cargando clientes" className="hubly-surface-matte flex min-h-96 grow rounded-(--radius-pane) border border-(--border-pane)" />,
 });
 // Contenido (compositor y biblioteca de medios, ADR 0017): solo se descarga al abrirla en espacios del piloto.
 const ContenidoScreen = dynamic(() => import("./contenido/ContenidoScreen").then((mod) => mod.ContenidoScreen), {
   ssr: false,
-  loading: () => <section aria-label="Cargando contenido" className="hubly-glass flex min-h-96 grow rounded-2xl" />,
+  loading: () => <section aria-label="Cargando contenido" className="hubly-surface-matte flex min-h-96 grow rounded-(--radius-pane) border border-(--border-pane)" />,
 });
 
 export type ScreenStatus = "loading" | "unauthenticated" | "error" | "ready";
