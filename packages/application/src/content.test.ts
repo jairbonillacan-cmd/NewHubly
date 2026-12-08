@@ -266,4 +266,85 @@ describe('Resumen de marcas para Clientes', () => {
     const snap = await svc.getSnapshot({ from: '2026-11-01', to: '2026-11-30', brandId: filteredArchived.id });
     expect(snap.brands.map((b) => b.name)).toEqual(['Lumen', 'Vieja en uso', 'Filtrada archivada']);
   });
+
+  it('transitionPieceStatus reserva la retirada aprobacion_cliente -> revision a owner/admin (ADR 0018 §1)', async () => {
+    const waitingPiece: ContentPiece = { ...basePiece, status: 'aprobacion_cliente', body: 'Listo para cliente' };
+    const editorRepo = makeRepo({ findPieceById: vi.fn().mockResolvedValue(waitingPiece) });
+    const editorSvc = createContentService({ ...baseCtx, role: 'editor' }, editorRepo);
+    await expect(editorSvc.transitionPieceStatus({ pieceId: basePiece.id, status: 'revision' })).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+    });
+    expect(editorRepo.transitionPieceStatus).not.toHaveBeenCalled();
+
+    const adminRepo = makeRepo({
+      findPieceById: vi.fn().mockResolvedValue(waitingPiece),
+      transitionPieceStatus: vi.fn().mockResolvedValue({ ...waitingPiece, status: 'revision' }),
+    });
+    const adminSvc = createContentService({ ...baseCtx, role: 'admin' }, adminRepo);
+    const withdrawn = await adminSvc.transitionPieceStatus({ pieceId: basePiece.id, status: 'revision' });
+    expect(withdrawn.status).toBe('revision');
+  });
+
+  it('un editor puede reprogramar y reasignar una pieza en aprobacion_cliente (ADR 0018 §1, regresión B1 de #406)', async () => {
+    const waitingPiece: ContentPiece = { ...basePiece, status: 'aprobacion_cliente', body: 'Listo para cliente' };
+    const repo = makeRepo({
+      findPieceById: vi.fn().mockResolvedValue(waitingPiece),
+      reschedulePiece: vi.fn().mockResolvedValue({ ...waitingPiece, plannedDate: '2026-11-28' }),
+      updatePiece: vi.fn().mockResolvedValue({ ...waitingPiece, assigneeId: baseCtx.userId }),
+    });
+    const editorSvc = createContentService({ ...baseCtx, role: 'editor' }, repo);
+    await expect(editorSvc.reschedulePiece({ pieceId: basePiece.id, plannedDate: '2026-11-28' })).resolves.toMatchObject({
+      plannedDate: '2026-11-28',
+    });
+    await expect(editorSvc.updatePiece({ pieceId: basePiece.id, assigneeId: baseCtx.userId })).resolves.toMatchObject({
+      status: 'aprobacion_cliente',
+    });
+    expect(repo.reschedulePiece).toHaveBeenCalledTimes(1);
+    expect(repo.updatePiece).toHaveBeenCalledTimes(1);
+  });
+
+  it('formatContentMarkdown exporta decisiones del cliente y metadatos de enlaces sin token_hash ni URLs firmadas (ADR 0018 §4)', () => {
+    const linkId = '33333333-3333-4333-8333-333333333399';
+    const md = formatContentMarkdown({
+      brands: [baseBrand],
+      pieces: [{ ...basePiece, status: 'aprobada', clientApproved: true }],
+      exportedAt: '2026-12-07T12:00:00.000Z',
+      approvalDecisionsByPiece: {
+        [basePiece.id]: [
+          {
+            id: '66666666-6666-4666-8666-666666666699',
+            workspaceId: baseCtx.workspaceId,
+            linkId,
+            pieceId: basePiece.id,
+            decision: 'aprobada',
+            reviewerName: 'Lucía Cliente',
+            comment: 'Se ve genial',
+            createdAt: '2026-12-07T11:30:00.000Z',
+          },
+        ],
+      },
+      approvalLinks: [
+        {
+          id: linkId,
+          workspaceId: baseCtx.workspaceId,
+          brandId: baseBrand.id,
+          label: 'Entrega Semana 2',
+          createdBy: baseCtx.userId!,
+          createdAt: '2026-12-07T10:00:00.000Z',
+          expiresAt: '2026-12-14T10:00:00.000Z',
+          revokedAt: null,
+          revokedBy: null,
+          pieces: [{ linkId, pieceId: basePiece.id, state: 'aprobada', decidedAt: '2026-12-07T11:30:00.000Z' }],
+        },
+      ],
+    });
+    expect(md).toContain('Aprobada por cliente');
+    expect(md).toContain('#### Decisiones del cliente');
+    expect(md).toContain('Lucía Cliente — Aprobada: Se ve genial');
+    expect(md).toContain('## Enlaces de aprobación');
+    expect(md).toContain('**Entrega Semana 2**');
+    expect(md).toContain('Caduca: 2026-12-14T10:00:00.000Z');
+    expect(md).not.toContain('token_hash');
+    expect(md).not.toContain('/api/aprobacion/media');
+  });
 });

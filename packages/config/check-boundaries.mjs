@@ -11,6 +11,7 @@ import {
   findHeroUiCssViolations,
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
+  findPublicApprovalSessionIsolationViolations,
   findRawErrorLogViolations,
   findSqlReplaceViolations,
   findUnsanitizedHtmlViolations,
@@ -67,6 +68,7 @@ const problems = [
   ...findUnsanitizedHtmlViolations(codeFiles, { repoRoot }),
   ...findRawErrorLogViolations(codeFiles, { repoRoot }),
   ...findSqlReplaceViolations([...codeFiles, ...migrationSqlFiles], { repoRoot }),
+  ...findPublicApprovalSessionIsolationViolations(codeFiles, { repoRoot }),
 ];
 if (problems.length > 0) {
   console.error(`Fronteras: ${problems.length} problema(s)\n- ${problems.join("\n- ")}`);

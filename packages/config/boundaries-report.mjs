@@ -126,6 +126,22 @@ export function routePathFromAppFile(relPath) {
   return segments.length === 0 ? "/" : `/${segments.join("/")}`;
 }
 
+/**
+ * Quita los segmentos dinámicos finales (`/[id]`, `/[...all]`) de una ruta. Sin regex: CodeQL marcó dos versiones
+ * con retroceso exponencial (#406), así que se recorre por segmentos en tiempo lineal.
+ */
+export function stripTrailingDynamicSegments(route) {
+  const segments = route.split("/");
+  while (segments.length > 1) {
+    const last = segments[segments.length - 1] ?? "";
+    const inner = last.slice(1, -1);
+    const isDynamic = last.length > 2 && last.startsWith("[") && last.endsWith("]") && !inner.includes("[") && !inner.includes("]");
+    if (!isDynamic) break;
+    segments.pop();
+  }
+  return segments.join("/");
+}
+
 // Regla 1 (#69, ADR 0016): Sin rutas huérfanas ni rutas retiradas en apps/web/src/app.
 export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], options = {}) {
   const retiredRoutes = options.retiredRoutes ?? RETIRED_APP_ROUTES;
@@ -141,7 +157,7 @@ export function findOrphanRouteViolations(routeFiles, appSourceFiles = [], optio
       );
     }
     if (route !== "/") {
-      const referencePath = route.replace(/\/\[(?:\.\.\.)?[^\]]+\]$/, "");
+      const referencePath = stripTrailingDynamicSegments(route);
       let isReferenced = false;
       if (referencePath.length > 0) {
         const escaped = referencePath.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -178,7 +194,9 @@ export function findClientDatabaseViolations(files, options = {}) {
 // Regla 3 (#69, ADR 0016): Nada de sesión ni tokens en el navegador ni exposición de tokens desde Server Actions.
 const SENSITIVE_STORAGE_KEY_RE =
   /(token|session|auth|jwt|secret|credential|password|passwd|cookie|csrf|oauth|api[-_]?key|supabase|access_token|refresh_token)/i;
-const SERVER_ACTION_TOKEN_LEAK_RE = /\b(access_token|refresh_token|provider_token|provider_refresh_token|token_hash|client_secret)\b/;
+const SERVER_ACTION_TOKEN_LEAK_RE =
+  /\b(access_token|refresh_token|provider_token|provider_refresh_token|token_hash|tokenHash|client_secret)\b/;
+const PUBLIC_APPROVAL_ROUTE_PATH_RE = /^apps\/web\/src\/app\/(?:\(aprobacion\)|api\/aprobacion)\//;
 const STORAGE_CALL_RE = /\b(?:localStorage|sessionStorage|storage)\s*\??\.\s*(?:getItem|setItem|removeItem)\s*\(\s*([^,)\s]+)/g;
 const STORAGE_BRACKET_RE = /\b(?:localStorage|sessionStorage)\s*\[\s*([^\]]+)\s*\]/g;
 const STORAGE_PROP_RE = /\b(?:localStorage|sessionStorage)\s*\.\s*(?!getItem\b|setItem\b|removeItem\b|clear\b|key\b|length\b)([a-zA-Z_$][\w$]*)/g;
@@ -218,6 +236,12 @@ export function findBrowserStorageAndTokenViolations(files, options = {}) {
       const leakMatch = SERVER_ACTION_TOKEN_LEAK_RE.exec(stripped);
       if (leakMatch) {
         violations.push(`${rel}: Server Action ("use server") no puede exponer ni manipular el campo de token "${leakMatch[1]}" hacia el cliente (#69)`);
+      }
+    }
+    if (PUBLIC_APPROVAL_ROUTE_PATH_RE.test(rel)) {
+      const leakMatch = SERVER_ACTION_TOKEN_LEAK_RE.exec(stripped);
+      if (leakMatch) {
+        violations.push(`${rel}: la ruta pública de aprobación no puede exponer ni manipular el campo de token "${leakMatch[1]}" (ADR 0018 §4)`);
       }
     }
   }
@@ -499,6 +523,45 @@ export function findUnsanitizedHtmlViolations(files, options = {}) {
       if (/\.\s*(?:innerHTML|outerHTML)\s*=/.test(line)) {
         violations.push(`${rel}:${i + 1}: asignación directa a innerHTML/outerHTML prohibida (#69)`);
       }
+    }
+  }
+  return violations;
+}
+
+// Regla 8 (ADR 0018 §4): aislamiento de sesión en el portal público de aprobación (`/aprobar` y `/api/aprobacion/*`).
+// Estos archivos no pueden importar `server/composition/auth`, `server/composition/better-auth`, el barril
+// `server/composition` (que reexporta `auth`), `better-auth` ni `cookies` de `next/headers`.
+const PUBLIC_APPROVAL_ISOLATED_PATH_RE =
+  /^apps\/web\/src\/(?:app\/(?:\(aprobacion\)|api\/aprobacion)\/|server\/composition\/approval-public\.ts$)/;
+const FORBIDDEN_PUBLIC_APPROVAL_AUTH_IMPORT_RE =
+  /(?:from\s+|import\s*\(\s*|require\s*\(\s*)["']((?:\.\.?\/)+server\/composition(?:\/(?:index|auth|better-auth))?(?:\.[jt]sx?)?|\.?\/(?:auth|better-auth|index)(?:\.[jt]sx?)?|better-auth(?:\/[^"']*)?)["']/g;
+const NEXT_HEADERS_COOKIES_IMPORT_RE =
+  /import\s+(?:\*\s+as\s+[A-Za-z_$][\w$]*|\{[^}]*\bcookies\b[^}]*\})\s+from\s+["']next\/headers["']|(?:import|require)\s*\(\s*["']next\/headers["']\s*\)/g;
+const DIRECT_COOKIES_CALL_RE = /\bcookies\s*\(/g;
+
+export function findPublicApprovalSessionIsolationViolations(files, options = {}) {
+  const violations = [];
+  for (const { rel, content } of normalizeItems(files, options)) {
+    if (!isProductionCodePath(rel) || !PUBLIC_APPROVAL_ISOLATED_PATH_RE.test(rel)) continue;
+    const stripped = stripJsCommentsPreservingLines(content);
+
+    for (const match of stripped.matchAll(FORBIDDEN_PUBLIC_APPROVAL_AUTH_IMPORT_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede importar "${match[1]}" (ADR 0018 §4, sin sesión)`,
+      );
+    }
+    for (const match of stripped.matchAll(NEXT_HEADERS_COOKIES_IMPORT_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede importar cookies de "next/headers" (ADR 0018 §4, sin sesión)`,
+      );
+    }
+    for (const match of stripped.matchAll(DIRECT_COOKIES_CALL_RE)) {
+      const line = stripped.slice(0, match.index ?? 0).split("\n").length;
+      violations.push(
+        `${rel}:${line}: la superficie pública de aprobación no puede invocar cookies() (ADR 0018 §4, sin sesión)`,
+      );
     }
   }
   return violations;

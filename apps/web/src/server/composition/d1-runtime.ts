@@ -2,10 +2,15 @@ import "server-only";
 import type { D1Database } from "@cloudflare/workers-types";
 import type { R2BucketBinding } from "@hubly/integrations";
 
+export interface WorkersRateLimitBinding {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
 export interface CloudflareWorkersEnv {
   DB?: D1Database;
   MEDIA_BUCKET?: R2BucketBinding;
   EMAIL?: unknown;
+  APPROVAL_LIMITER?: WorkersRateLimitBinding;
   [key: string]: unknown;
 }
 

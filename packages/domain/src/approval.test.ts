@@ -70,7 +70,8 @@ describe('portal de aprobación del cliente: reglas puras (ADR 0018)', () => {
     for (const status of CONTENT_PIECE_STATUSES.filter((s) => s !== 'aprobacion_cliente')) {
       expect(canClientDecide(status)).toBe(false);
     }
-    // La tabla del equipo no sale de `aprobacion_cliente` hacia `aprobada` ni `borrador`.
+    // La tabla del equipo solo permite retirar (`aprobacion_cliente → revision`), nunca `aprobada` ni `borrador`.
+    expect(canTransitionContentStatus('aprobacion_cliente', 'revision')).toBe(true);
     expect(canTransitionContentStatus('aprobacion_cliente', 'aprobada')).toBe(false);
     expect(canTransitionContentStatus('aprobacion_cliente', 'borrador')).toBe(false);
     // Ni entra a `aprobacion_cliente` a mano: solo al emitir un enlace.

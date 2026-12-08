@@ -6,7 +6,7 @@ import {
   type TurnstileAction,
   type TurnstileVerifyInput,
 } from "@hubly/integrations";
-import { resolveRuntimeEnv, type RuntimeEnv } from "./better-auth";
+import { resolveRuntimeEnv, type RuntimeEnv } from "./runtime-env";
 
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
 const VISIBLE_ASCII_RE = /^[\u0021-\u007E]+$/;

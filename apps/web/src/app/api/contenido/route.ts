@@ -175,6 +175,8 @@ export async function GET(request: Request): Promise<Response> {
         exportedAt,
         mediaByPiece: extras.mediaByPiece,
         commentsByPiece: extras.commentsByPiece,
+        approvalDecisionsByPiece: extras.approvalDecisionsByPiece,
+        approvalLinks: extras.approvalLinks,
       });
       return new Response(body, {
         status: 200,
@@ -211,6 +213,8 @@ export async function GET(request: Request): Promise<Response> {
         campaigns: snapshot.campaigns,
         mediaByPiece: extras.mediaByPiece,
         commentsByPiece: extras.commentsByPiece,
+        approvalDecisionsByPiece: extras.approvalDecisionsByPiece ?? {},
+        approvalLinks: extras.approvalLinks ?? [],
         ...(truncated && nextOffset !== null ? { truncated: true, nextOffset } : {}),
       },
       null,

@@ -68,7 +68,8 @@ export const ALLOWED_CONTENT_V1_TRANSITIONS: Record<ContentPieceStatus, readonly
   revision: ['borrador', 'aprobada'],
   aprobada: ['revision', 'publicada'],
   publicada: [],
-  aprobacion_cliente: [],
+  // Retirar de aprobación del cliente solo vuelve a `revision` y exige `owner`/`admin` en servicio y D1 (ADR 0018 §1).
+  aprobacion_cliente: ['revision'],
   programada: [],
   medida: [],
 };

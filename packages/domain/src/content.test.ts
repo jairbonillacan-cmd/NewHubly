@@ -45,9 +45,13 @@ describe('Dominio de calendario editorial (ADR 0011, #192, #228)', () => {
     expect(canTransitionContentStatus('revision', 'aprobada')).toBe(true);
     expect(canTransitionContentStatus('aprobada', 'revision')).toBe(true);
     expect(canTransitionContentStatus('aprobada', 'publicada')).toBe(true);
+    expect(canTransitionContentStatus('aprobacion_cliente', 'revision')).toBe(true);
+    expect(canTransitionContentStatus('aprobacion_cliente', 'aprobada')).toBe(false);
+    expect(canTransitionContentStatus('aprobacion_cliente', 'borrador')).toBe(false);
     expect(canTransitionContentStatus('publicada', 'borrador')).toBe(false);
     expect(getNextContentStatuses('publicada')).toEqual([]);
     expect(getNextContentStatuses('revision')).toEqual(['borrador', 'aprobada']);
+    expect(getNextContentStatuses('aprobacion_cliente')).toEqual(['revision']);
   });
 
   it('aplica reglas puras de permisos por rol para marcas y piezas', () => {

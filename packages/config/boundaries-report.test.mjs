@@ -15,8 +15,10 @@ import {
   findHeroUiCssViolations,
   findHeroUiManifestViolations,
   findOrphanRouteViolations,
+  findPublicApprovalSessionIsolationViolations,
   findRawErrorLogViolations,
   findSqlReplaceViolations,
+  stripTrailingDynamicSegments,
   findUnsanitizedHtmlViolations,
   listProjectFiles,
   routePathFromAppFile,
@@ -235,17 +237,34 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
           { path: "apps/web/src/app/api/auth/[...all]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/avatars/[userId]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/api/media/wallpaper/route.ts", content: "export const GET = () => {};" },
+          { path: "apps/web/src/app/api/aprobacion/media/[linkId]/[assetId]/route.ts", content: "export const GET = () => {};" },
           { path: "apps/web/src/app/(workspace)/nueva-pantalla/page.tsx", content: "export default function Nueva() {}" },
         ],
         [
           { path: "apps/web/src/actions/auth.ts", content: 'fetch("/api/auth/get-session")' },
           { path: "apps/web/src/server/composition/profile.ts", content: 'export const AVATAR_MEDIA_BASE_PATH = "/api/media/avatars";' },
           { path: "apps/web/src/server/composition/wallpaper-storage.ts", content: 'export const WALLPAPER_MEDIA_PATH = "/api/media/wallpaper";' },
+          { path: "apps/web/src/server/composition/approval-public.ts", content: 'export const APPROVAL_PUBLIC_MEDIA_BASE_PATH = "/api/aprobacion/media";' },
           { path: "apps/web/src/components/Nav.tsx", content: '<a href="/nueva-pantalla">Nueva</a>' },
         ],
         { repoRoot: "" },
       ),
     ).toEqual([]);
+
+    expect(stripTrailingDynamicSegments("/api/aprobacion/media/[linkId]/[assetId]")).toBe("/api/aprobacion/media");
+    expect(stripTrailingDynamicSegments("/api/auth/[...all]")).toBe("/api/auth");
+    expect(stripTrailingDynamicSegments("/[slug]")).toBe("");
+    expect(stripTrailingDynamicSegments("/hub")).toBe("/hub");
+    expect(stripTrailingDynamicSegments("/a/[id]/b")).toBe("/a/[id]/b");
+    const dotsStarted = Date.now();
+    stripTrailingDynamicSegments(`/x/[${"...".repeat(50_000)}]/[${"a]/[".repeat(20_000)}`);
+    expect(Date.now() - dotsStarted).toBeLessThan(500);
+
+    // CodeQL (retroceso exponencial): un segmento dinámico malicioso con muchos `]/[` debe resolverse rápido.
+    const hostileRoute = `apps/web/src/app/x/[${"a]/[".repeat(5_000)}b/page.tsx`;
+    const started = performance.now();
+    findOrphanRouteViolations([{ path: hostileRoute, content: "" }], [], { repoRoot: "" });
+    expect(performance.now() - started).toBeLessThan(500);
 
     const violations = findOrphanRouteViolations(
       [
@@ -328,10 +347,18 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
           path: "apps/web/src/actions/leak.ts",
           content: '"use server";\nexport async function bad() { return { access_token: "secreto" }; }',
         },
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: 'export async function POST() { return Response.json({ token_hash: "abc" }); }',
+        },
+        {
+          path: "apps/web/src/app/(aprobacion)/aprobar/page.tsx",
+          content: 'export default function P() { return String({ tokenHash: "abc" }); }',
+        },
       ],
       { repoRoot: "" },
     );
-    expect(violations).toHaveLength(7);
+    expect(violations).toHaveLength(9);
     expect(violations[0]).toContain('clave "sb-access-token" no permitida');
     expect(violations[1]).toContain('clave "hubly-session-id" no permitida');
     expect(violations[2]).toContain('clave "hubly-espacio" no permitida');
@@ -339,6 +366,8 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
     expect(violations[4]).toContain('clave "dynamicVar" no permitida');
     expect(violations[5]).toContain('clave "auth_jwt" no permitida');
     expect(violations[6]).toContain('Server Action ("use server") no puede exponer ni manipular el campo de token "access_token"');
+    expect(violations[7]).toContain('la ruta pública de aprobación no puede exponer ni manipular el campo de token "token_hash"');
+    expect(violations[8]).toContain('la ruta pública de aprobación no puede exponer ni manipular el campo de token "tokenHash"');
   });
 
   it("Regla 4 (Nada fijo de un cliente en código): prohíbe UUIDs literales, correos externos y condicionales por cliente permitiendo dominios oficiales/placeholder (ADR 0016)", () => {
@@ -478,6 +507,48 @@ describe("Reglas de CI de higiene de rutas y fronteras de cliente (#69)", () => 
       "packages/db/src/f.ts:1: «REPLACE INTO» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "packages/db/migrations/0099_bad.sql:2: «INSERT OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
       "packages/db/migrations/0099_bad.sql:4: «UPDATE OR REPLACE» prohibido: salta los triggers de inmutabilidad de D1 (ADR 0018)",
+    ]);
+  });
+
+  it("Regla 8 (ADR 0018 §4): /aprobar, /api/aprobacion/* y approval-public.ts jamás importan auth, better-auth ni cookies()", () => {
+    expect(findPublicApprovalSessionIsolationViolations(allCodeFiles, { repoRoot })).toEqual([]);
+
+    const violations = findPublicApprovalSessionIsolationViolations(
+      [
+        {
+          path: "apps/web/src/app/(aprobacion)/aprobar/page.tsx",
+          content: 'import { getVerifiedServerSession } from "../../../server/composition/auth";\nexport default function Page() { return null; }',
+        },
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: 'import { cookies } from "next/headers";\nexport async function POST() { const c = await cookies(); return Response.json({ ok: Boolean(c) }); }',
+        },
+        {
+          path: "apps/web/src/app/api/aprobacion/decision/route.ts",
+          content: 'import { getBetterAuth } from "../../../../server/composition";\nexport async function POST() { return Response.json({ ok: Boolean(getBetterAuth) }); }',
+        },
+        {
+          path: "apps/web/src/server/composition/approval-public.ts",
+          content: 'import { getVerifiedServerClaims } from "./auth";\nexport const x = getVerifiedServerClaims;',
+        },
+        // Permitidos: composición pública aislada, comentarios y rutas fuera de la superficie pública de aprobación.
+        {
+          path: "apps/web/src/app/api/aprobacion/ver/route.ts",
+          content: '// Sin ./auth ni cookies()\nimport { viewPublicApprovalPortal } from "../../../../server/composition/approval-public";\nexport const x = viewPublicApprovalPortal;',
+        },
+        {
+          path: "apps/web/src/app/api/contenido/route.ts",
+          content: 'import { SessionExpiredError } from "../../../server/composition/auth";\nexport const x = SessionExpiredError;',
+        },
+      ],
+      { repoRoot: "" },
+    );
+    expect(violations).toEqual([
+      'apps/web/src/app/(aprobacion)/aprobar/page.tsx:1: la superficie pública de aprobación no puede importar "../../../server/composition/auth" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/ver/route.ts:1: la superficie pública de aprobación no puede importar cookies de "next/headers" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/ver/route.ts:2: la superficie pública de aprobación no puede invocar cookies() (ADR 0018 §4, sin sesión)',
+      'apps/web/src/app/api/aprobacion/decision/route.ts:1: la superficie pública de aprobación no puede importar "../../../../server/composition" (ADR 0018 §4, sin sesión)',
+      'apps/web/src/server/composition/approval-public.ts:1: la superficie pública de aprobación no puede importar "./auth" (ADR 0018 §4, sin sesión)',
     ]);
   });
 

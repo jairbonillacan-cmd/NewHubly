@@ -15,11 +15,14 @@ import {
 import {
   canDeleteContentComment,
   canDeleteContentPiece,
+  canIssueApprovalLink,
   canKeepPieceContentState,
   canLinkPieceToBrand,
   canManageBrands,
   canTransitionPieceWithContent,
   canWriteContentPiece,
+  type ApprovalDecisionRecord,
+  type ApprovalLinkSummary,
   type Brand,
   type BrandColor,
   type BrandMediaAsset,
@@ -225,18 +228,32 @@ function translate(error: unknown): never {
   if (msg.includes('brand_media_asset_protected')) {
     throw new ContentRequestError('CONFLICT', 'Este medio está protegido por el estado actual de la pieza.');
   }
+  if (msg.includes('piece_awaiting_client_decision')) {
+    throw new ContentRequestError(
+      'CONFLICT',
+      'Esta pieza está esperando aprobación del cliente. Retírala de aprobación antes de editar su contenido.',
+    );
+  }
+  if (msg.includes('piece_has_client_approval_history')) {
+    throw new ContentRequestError(
+      'CONFLICT',
+      'No puedes hacer privada esta pieza porque tiene historial de aprobación del cliente.',
+    );
+  }
   if (
     msg.includes('invalid_content_status_transition') ||
     code === 'invalid_content_status_transition' ||
+    msg.includes('client_decision_required') ||
+    msg.includes('client_approval_requires_link') ||
     msg.includes('UNIQUE constraint failed') ||
     code === '23505'
   ) {
-    throw new ContentRequestError(
-      'CONFLICT',
-      msg.includes('invalid_content_status_transition') || code === 'invalid_content_status_transition'
-        ? 'Transición de estado de pieza no permitida.'
-        : undefined,
-    );
+    const isTransitionError =
+      msg.includes('invalid_content_status_transition') ||
+      code === 'invalid_content_status_transition' ||
+      msg.includes('client_decision_required') ||
+      msg.includes('client_approval_requires_link');
+    throw new ContentRequestError('CONFLICT', isTransitionError ? 'Transición de estado de pieza no permitida.' : undefined);
   }
   if (
     msg.includes('CHECK constraint failed') ||
@@ -491,6 +508,8 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
+      // ADR 0018 §1: en `aprobacion_cliente` la fecha y el responsable siguen editables por cualquier rol que edite;
+      // título/copy/canal/marca/visibilidad/archivado los congela el trigger de D1 para todos.
       if (parsed.data.visibility !== undefined && parsed.data.visibility !== current.visibility && current.createdBy !== actor.userId) {
         throw new ContentAccessError('FORBIDDEN');
       }
@@ -525,6 +544,13 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
+      // ADR 0018 §1: retirar de `aprobacion_cliente` a `revision` está reservado a `owner`/`admin`.
+      if (current.status === 'aprobacion_cliente' && !canIssueApprovalLink(actor.role)) {
+        throw new ContentAccessError(
+          'FORBIDDEN',
+          'Solo propietarios y administradores pueden retirar piezas de aprobación del cliente.',
+        );
+      }
       const enforceContentReadiness = current.body !== undefined || repo.countPieceMedia !== undefined;
       const mediaCount = enforceContentReadiness && (parsed.data.status === 'aprobada' || parsed.data.status === 'publicada') && repo.countPieceMedia
         ? await guarded(() => repo.countPieceMedia!(ctx.workspaceId, current.id))
@@ -559,6 +585,7 @@ export function createContentService(ctx: ContentServiceContext, repo: ContentRe
       const current = await guarded(() => repo.findPieceById(ctx.workspaceId, parsed.data.pieceId));
       if (!current || !canReadItem(current, actor.userId)) throw new ContentAccessError('NOT_FOUND');
       if (!canEditItem(current, actor)) throw new ContentAccessError('FORBIDDEN');
+      // ADR 0018 §1: reprogramar una pieza en `aprobacion_cliente` no la retira; lo puede hacer cualquier editor.
       const updated = await guarded(() =>
         repo.reschedulePiece({
           workspaceId: ctx.workspaceId,
@@ -600,8 +627,11 @@ export function formatContentMarkdown(data: {
   exportedAt: string;
   mediaByPiece?: Record<string, readonly BrandMediaAsset[]> | undefined;
   commentsByPiece?: Record<string, readonly ContentPieceComment[]> | undefined;
+  approvalDecisionsByPiece?: Record<string, readonly ApprovalDecisionRecord[]> | undefined;
+  approvalLinks?: readonly ApprovalLinkSummary[] | undefined;
 }): string {
   const brandById = new Map(data.brands.map((b) => [b.id, sanitizeInlineMd(b.name)]));
+  const pieceTitleById = new Map(data.pieces.map((p) => [p.id, sanitizeInlineMd(p.title)]));
   const mdBrands = data.brands
     .map((b) => `- **${sanitizeInlineMd(b.name)}** (${b.color})${b.archivedAt ? ' [Archivada]' : ''}`)
     .join('\n');
@@ -610,6 +640,7 @@ export function formatContentMarkdown(data: {
       const when = p.plannedTime ? `${p.plannedDate} ${p.plannedTime}` : p.plannedDate;
       const brandLabel = p.brandId ? (brandById.get(p.brandId) ?? 'Sin marca') : 'Sin marca';
       const meta = [`Marca: ${brandLabel}`, `Canal: ${p.channel}`, `Estado: ${p.status}`, `Fecha: ${when}`];
+      if (p.clientApproved) meta.push('Aprobada por cliente');
       if (p.campaign) meta.push(`Campaña: ${sanitizeInlineMd(p.campaign)}`);
       if (p.publishedDate) meta.push(`Publicada: ${p.publishedDate}`);
       const sections = [`### ${sanitizeInlineMd(p.title)}\n- ${meta.join(' · ')}`];
@@ -629,10 +660,42 @@ export function formatContentMarkdown(data: {
         const lines = comments.map((c) => `- (${sanitizeInlineMd(c.createdAt)}): ${sanitizeInlineMd(c.body)}`);
         sections.push(`#### Comentarios\n${lines.join('\n')}`);
       }
+      const decisions = data.approvalDecisionsByPiece?.[p.id] ?? [];
+      if (decisions.length > 0) {
+        const lines = decisions.map((d) => {
+          const verdict = d.decision === 'aprobada' ? 'Aprobada' : 'Cambios pedidos';
+          const commentSuffix = d.comment ? `: ${sanitizeInlineMd(d.comment)}` : '';
+          return `- (${sanitizeInlineMd(d.createdAt)}) ${sanitizeInlineMd(d.reviewerName)} — ${verdict}${commentSuffix}`;
+        });
+        sections.push(`#### Decisiones del cliente\n${lines.join('\n')}`);
+      }
       return sections.join('\n\n');
     })
     .join('\n\n');
-  return `# Calendario editorial\n\nExportado: ${sanitizeInlineMd(data.exportedAt)}\n\n## Marcas\n${mdBrands || 'Sin marcas.'}\n\n## Piezas\n${mdPieces || 'Sin piezas.'}\n`;
+  const links = data.approvalLinks ?? [];
+  const mdLinksSection =
+    links.length > 0
+      ? `\n\n## Enlaces de aprobación\n${links
+          .map((link) => {
+            const title = sanitizeInlineMd(link.label ?? link.id);
+            const brandLabel = link.brandId ? (brandById.get(link.brandId) ?? link.brandId) : 'Sin marca';
+            const parts = [
+              `Marca: ${brandLabel}`,
+              `Emisor: ${sanitizeInlineMd(link.createdBy)}`,
+              `Creado: ${sanitizeInlineMd(link.createdAt)}`,
+              `Caduca: ${sanitizeInlineMd(link.expiresAt)}`,
+            ];
+            if (link.revokedAt) parts.push(`Revocado: ${sanitizeInlineMd(link.revokedAt)}`);
+            const pieceSummary =
+              link.pieces.length > 0
+                ? link.pieces.map((lp) => `${pieceTitleById.get(lp.pieceId) ?? lp.pieceId} (${lp.state})`).join(', ')
+                : 'Sin piezas';
+            parts.push(`Piezas: ${pieceSummary}`);
+            return `- **${title}** · ${parts.join(' · ')}`;
+          })
+          .join('\n')}`
+      : '';
+  return `# Calendario editorial\n\nExportado: ${sanitizeInlineMd(data.exportedAt)}\n\n## Marcas\n${mdBrands || 'Sin marcas.'}\n\n## Piezas\n${mdPieces || 'Sin piezas.'}${mdLinksSection}\n`;
 }
 
 const CONTROL_ICS_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;

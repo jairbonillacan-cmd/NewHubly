@@ -11,7 +11,10 @@ import {
   sanitizeAttachmentFileName,
   stripGif,
 } from "./chat-attachments";
-import { sanitizeWallpaperImage, sniffWallpaperType, WallpaperImageError } from "./wallpaper-image";
+import { sanitizeWallpaperImage, WallpaperImageError } from "./wallpaper-image";
+import { ALLOWED_MP4_BRANDS, sniffBrandMediaHeader } from "./media-sniff";
+
+export { sniffBrandMediaHeader };
 
 export class BrandMediaSanitizerError extends Error {
   constructor(message: string) {
@@ -29,12 +32,8 @@ export interface SanitizedBrandMedia {
   height: number | null;
 }
 
-const ALLOWED_MP4_BRANDS = new Set(["isom", "iso2", "mp41", "mp42", "avc1", "M4V "]);
 const MAX_MP4_TOP_LEVEL_BOXES = 10_000;
 
-const ascii = (text: string) => Array.from(text, (c) => c.charCodeAt(0));
-const startsWith = (b: Uint8Array, sig: readonly number[], off = 0) =>
-  b.length >= off + sig.length && sig.every((v, i) => b[off + i] === v);
 const readFourCC = (bytes: Uint8Array, offset: number): string =>
   String.fromCharCode(bytes[offset]!, bytes[offset + 1]!, bytes[offset + 2]!, bytes[offset + 3]!);
 const isPrintableFourCC = (bytes: Uint8Array, offset: number): boolean => {
@@ -47,31 +46,6 @@ const isPrintableFourCC = (bytes: Uint8Array, offset: number): boolean => {
 
 const invalidMedia = (msg = "El archivo no es una imagen (JPEG, PNG, WebP, GIF) ni un video MP4 válido.") =>
   new BrandMediaSanitizerError(msg);
-
-/**
- * Detecta el tipo MIME real a partir de los primeros bytes de cabecera (basta leer `0..23` bytes).
- * Usado tanto al sanear subidas como al verificar la cabecera antes de servir en streaming (incluso con `Range` > 0).
- */
-export function sniffBrandMediaHeader(bytes: Uint8Array): BrandMediaMimeType | null {
-  const image = sniffWallpaperType(bytes);
-  if (image) return image;
-  if (startsWith(bytes, ascii("GIF87a")) || startsWith(bytes, ascii("GIF89a"))) return "image/gif";
-  if (bytes.length >= 16 && startsWith(bytes, ascii("ftyp"), 4)) {
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    const size32 = view.getUint32(0, false);
-    if (size32 === 1) {
-      if (bytes.length < 24) return null;
-      const hi = view.getUint32(8, false);
-      const lo = view.getUint32(12, false);
-      if (hi !== 0 || lo < 24) return null;
-      return ALLOWED_MP4_BRANDS.has(readFourCC(bytes, 16)) ? "video/mp4" : null;
-    }
-    if (size32 >= 16) {
-      return ALLOWED_MP4_BRANDS.has(readFourCC(bytes, 8)) ? "video/mp4" : null;
-    }
-  }
-  return null;
-}
 
 /**
  * Valida la estructura ISO BMFF completa de un contenedor `video/mp4` sin dependencias externas (ADR 0017 §1):
