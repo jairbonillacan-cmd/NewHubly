@@ -94,6 +94,7 @@ type RawPieceRow = {
   plannedTime: string | null;
   assigneeId: string | null;
   status: ContentPieceStatus;
+  clientApproved: number;
   publishedDate: string | null;
   version: number;
   visibility: ItemVisibility;
@@ -145,7 +146,7 @@ type RawPieceMediaRow = {
 
 const BRAND_COLS = `id, workspace_id AS workspaceId, created_by AS createdBy, name, color, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
-const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
+const PIECE_COLS = `id, workspace_id AS workspaceId, brand_id AS brandId, created_by AS createdBy, title, brief, body, campaign, channel, planned_date AS plannedDate, planned_time AS plannedTime, assignee_id AS assigneeId, status, client_approved AS clientApproved, published_date AS publishedDate, version, visibility, archived_at AS archivedAt, created_at AS createdAt, updated_at AS updatedAt`;
 
 const EVENT_COLS = `e.id, e.workspace_id AS workspaceId, e.piece_id AS pieceId, e.kind, e.from_value AS "from", e.to_value AS "to", e.actor_id AS actorId, e.at`;
 
@@ -189,6 +190,7 @@ const mapPiece = (r: RawPieceRow): ContentPiece => ({
   plannedTime: r.plannedTime ?? null,
   assigneeId: r.assigneeId ?? null,
   status: r.status,
+  clientApproved: Boolean(r.clientApproved),
   publishedDate: r.publishedDate ?? null,
   version: Number(r.version ?? 1),
   visibility: r.visibility,
@@ -757,7 +759,7 @@ export class D1ContentRepository implements ContentRepository {
       if (!existing) return null;
 
       const ts = nextTimestamp(existing.updatedAt);
-      const [updateRes] = await binding.batch([
+      const batchRes = await binding.batch([
         binding
           .prepare(
             `UPDATE content_pieces
@@ -790,9 +792,13 @@ export class D1ContentRepository implements ContentRepository {
              WHERE changes() > 0 AND p.workspace_id = ? AND p.id = ? AND p.status = ? AND p.updated_at = ?`,
           )
           .bind(crypto.randomUUID(), existing.status, scope.userId, ts, scope.workspaceId, input.pieceId, input.status, ts),
+        // Releer tras triggers AFTER UPDATE (p. ej. apagado de client_approved al salir de aprobada en 0009).
+        binding
+          .prepare(`SELECT ${PIECE_COLS} FROM content_pieces WHERE workspace_id = ? AND id = ? LIMIT 1`)
+          .bind(scope.workspaceId, input.pieceId),
       ]);
-      const row = (updateRes?.results?.[0] ?? null) as RawPieceRow | null;
-      if (!row) {
+      const updatedRow = (batchRes[0]?.results?.[0] ?? null) as RawPieceRow | null;
+      if (!updatedRow) {
         const check = await binding
           .prepare(
             `SELECT
@@ -823,7 +829,8 @@ export class D1ContentRepository implements ContentRepository {
         }
         throw new Error("invalid_content_status_transition");
       }
-      return mapPiece(row);
+      const committedRow = (batchRes[2]?.results?.[0] ?? updatedRow) as RawPieceRow;
+      return mapPiece(committedRow);
     });
   }
 

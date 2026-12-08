@@ -1,5 +1,11 @@
-// Portal de aprobación del cliente sin cuenta (ADR 0018): constantes y reglas puras.
-import { hasPieceContent, type ContentPieceStatus } from './content';
+// Portal de aprobación del cliente sin cuenta (ADR 0018): constantes, tipos y reglas puras.
+import {
+  hasPieceContent,
+  type BrandColor,
+  type BrandMediaMimeType,
+  type ContentChannel,
+  type ContentPieceStatus,
+} from './content';
 
 type ApprovalWorkspaceRole = 'owner' | 'admin' | 'editor' | 'viewer';
 type ApprovalWorkspaceKind = 'personal' | 'agency';
@@ -99,4 +105,119 @@ export function approvalLinkExpiresAt(now: Date, ttlDays: number = APPROVAL_LINK
     throw new RangeError(`La caducidad debe estar entre 1 y ${APPROVAL_LINK_TTL_MAX_DAYS} días`);
   }
   return new Date(now.getTime() + ttlDays * 24 * 60 * 60 * 1000).toISOString();
+}
+
+export interface ApprovalLinkPieceRecord {
+  linkId: string;
+  pieceId: string;
+  state: ApprovalLinkPieceState;
+  decidedAt: string | null;
+}
+
+/** Metadatos de un enlace para el equipo y exportación. Jamás expone `tokenHash`. */
+export interface ApprovalLinkSummary {
+  id: string;
+  workspaceId: string;
+  brandId: string | null;
+  label: string | null;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt: string | null;
+  revokedBy: string | null;
+  pieces: ApprovalLinkPieceRecord[];
+}
+
+export interface ApprovalDecisionRecord {
+  id: string;
+  workspaceId: string;
+  linkId: string;
+  pieceId: string;
+  decision: ApprovalDecision;
+  reviewerName: string;
+  comment: string | null;
+  createdAt: string;
+}
+
+export interface ApprovalHubExpiredItem {
+  pieceId: string;
+  pieceTitle: string;
+  brandId: string | null;
+  channel: ContentChannel;
+  plannedDate: string;
+  linkId: string;
+  expiresAt: string;
+}
+
+export interface ApprovalHubChangesItem {
+  pieceId: string;
+  pieceTitle: string;
+  brandId: string | null;
+  channel: ContentChannel;
+  plannedDate: string;
+  decisionId: string;
+  linkId: string;
+  reviewerName: string;
+  comment: string | null;
+  decidedAt: string;
+}
+
+export interface ApprovalHubSummary {
+  expiredPending: ApprovalHubExpiredItem[];
+  recentChangesRequested: ApprovalHubChangesItem[];
+}
+
+/** Medio mínimo expuesto en el portal público (sin `objectPath`, `createdBy`, `tags` ni `workspaceId`). */
+export interface PublicApprovalMediaItem {
+  assetId: string;
+  fileName: string;
+  mimeType: BrandMediaMimeType;
+  byteSize: number;
+  width: number | null;
+  height: number | null;
+  position: number;
+}
+
+export interface PublicApprovalPieceDecision {
+  decision: ApprovalDecision;
+  reviewerName: string;
+  comment: string | null;
+  createdAt: string;
+}
+
+/** Pieza mínima expuesta en el portal público (sin `brief`, `campaign`, `assigneeId`, comentarios ni IDs internos). */
+export interface PublicApprovalPiece {
+  id: string;
+  title: string;
+  channel: ContentChannel;
+  plannedDate: string;
+  plannedTime: string | null;
+  body: string;
+  state: ApprovalLinkPieceState;
+  decidedAt: string | null;
+  /** `true` si la pieza ya cambió tras la decisión (o está en `cambios` editable) y no se muestra copy/medios en curso. */
+  contentSuperseded: boolean;
+  decision: PublicApprovalPieceDecision | null;
+  media: PublicApprovalMediaItem[];
+}
+
+/** Vista mínima del portal público `/aprobar` (ADR 0018 §4). */
+export interface PublicApprovalPortalView {
+  linkId: string;
+  workspaceName: string;
+  brand: { name: string; color: BrandColor } | null;
+  label: string | null;
+  expiresAt: string;
+  pieces: PublicApprovalPiece[];
+}
+
+/** Metadato interno de servidor para transmitir un medio por `StoragePort.getStream` tras verificar firma HMAC y D1. */
+export interface PublicApprovalMediaObject {
+  linkId: string;
+  workspaceId: string;
+  assetId: string;
+  objectPath: string;
+  fileName: string;
+  mimeType: BrandMediaMimeType;
+  byteSize: number;
 }
