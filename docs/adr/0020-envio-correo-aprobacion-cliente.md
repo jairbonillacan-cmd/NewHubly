@@ -1,6 +1,6 @@
 # 0020. Envío opcional del enlace de aprobación del cliente por correo vía `EmailPort`
 
-Estado: Propuesto
+Estado: Aceptado (por el dueño, 2026-12-08)
 Fecha: 2026-12-08
 Issue: #416
 PRD: [docs/producto/PRD.md](../producto/PRD.md) (Módulo 3.1, v1.1)
@@ -59,12 +59,12 @@ Estado real verificado en código (`main` tras completar el Módulo 3.1 en #390)
   - `editor`/`viewer` bloqueados antes de enviar correo; correo inválido rechazado antes de crear enlace en D1;
   - envío válido entrega la URL exacta por `InMemoryEmailAdapter`, el enlace abre `/api/aprobacion/ver` y el destinatario no aparece en `listApprovalLinksAction`;
   - fallo de `EmailPort` conserva `approvalUrl` y `console.error` recibe únicamente `{ name, code }` sin token ni correo;
-  - regresión B1/H1: bucle real emitir→revocar→reemitir choca con la cuota móvil en D1 en el intento #11; rotación del mismo propietario entre dos agencias choca con la cuota por usuario; tope de 25 en 24 h bloquea aun con 0 envíos en la última hora; resolución real `AUTH_EMAIL_LIMITER ?? APPROVAL_LIMITER` desde el entorno Cloudflare; fallo cerrado (`failed`, no `rate_limited`) ante binding ausente en producción, error del limitador o fallo D1.
+  - regresión B1/H1: bucle real emitir→revocar→reemitir choca con la cuota móvil en D1 en el intento #11; rotación del mismo propietario entre dos agencias choca con la cuota por usuario; tope de 25 en 24 h bloquea aun cuando solo el enlace recién emitido cae en la última hora; resolución real `AUTH_EMAIL_LIMITER ?? APPROVAL_LIMITER` desde el entorno Cloudflare; fallo cerrado (`failed`, no `rate_limited`) ante binding ausente en producción, error del limitador o fallo D1.
 - **UI y accesibilidad (`packages/ui/src/aprobacion/enviar-aprobacion-dialog.test.tsx`):** formulario + los 3 estados de confirmación con `0` infracciones `axe-core` (WCAG 2.1 A/AA).
 
 ## Plan de entregas
 
-1. PR único (`#414`, `riesgo:alto`): este ADR (`Estado: Propuesto`) + contratos, plantilla, cuota móvil en D1, limitador en `approval-team.ts`, UI y pruebas completas. Queda abierto esperando aprobación explícita del dueño sobre este ADR y veredicto `APROBADO` en revisión adversarial independiente antes de fusionar en `main`.
+1. PR único (`#414`, `riesgo:alto`): este ADR (`Estado: Aceptado (por el dueño, 2026-12-08)`) + contratos, plantilla, cuota móvil en D1, limitador en `approval-team.ts`, UI y pruebas completas (con veredicto `APROBADO` en revisión adversarial independiente).
 
 ## Consecuencias y trade-offs
 
