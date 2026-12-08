@@ -21,6 +21,14 @@ export interface EnviarAprobacionValores {
   pieceIds: string[];
   etiqueta: string;
   dias: number;
+  /** Correo opcional del cliente para enviar el enlace automáticamente vía `EmailPort`. */
+  correoCliente?: string;
+}
+
+/** Estado del envío opcional por correo tras emitir el enlace. */
+export interface EnlaceAprobacionCorreoEstado {
+  estado: "enviado" | "fallo";
+  correo: string;
 }
 
 /** Enlace recién emitido: la URL con el token solo existe en esta respuesta y nunca se vuelve a mostrar. */
@@ -28,6 +36,7 @@ export interface EnlaceAprobacionEmitido {
   url: string;
   caducaEl: string;
   totalPiezas: number;
+  correoEnvio?: EnlaceAprobacionCorreoEstado | null;
 }
 
 export interface EnviarAprobacionDialogProps {
@@ -57,6 +66,7 @@ export function EnviarAprobacionDialog({
   const listaId = useId();
   const [seleccion, setSeleccion] = useState<Set<string>>(new Set());
   const [etiqueta, setEtiqueta] = useState("");
+  const [correoCliente, setCorreoCliente] = useState("");
   const [dias, setDias] = useState(diasPorDefecto);
   const [avisoSeleccion, setAvisoSeleccion] = useState<string | null>(null);
   const [copiado, setCopiado] = useState<"si" | "no" | null>(null);
@@ -66,6 +76,7 @@ export function EnviarAprobacionDialog({
     const elegibles = new Set(piezas.filter((p) => p.motivo === null).map((p) => p.id));
     setSeleccion(new Set(preseleccionIds.filter((id) => elegibles.has(id))));
     setEtiqueta("");
+    setCorreoCliente("");
     setDias(diasPorDefecto);
     setAvisoSeleccion(null);
     setCopiado(null);
@@ -88,7 +99,13 @@ export function EnviarAprobacionDialog({
     event.preventDefault();
     if (enviando) return;
     if (seleccion.size === 0) { setAvisoSeleccion("Elige al menos una pieza."); return; }
-    onEnviar({ pieceIds: [...seleccion], etiqueta: etiqueta.trim(), dias });
+    const correo = correoCliente.trim();
+    onEnviar({
+      pieceIds: [...seleccion],
+      etiqueta: etiqueta.trim(),
+      dias,
+      ...(correo ? { correoCliente: correo } : {}),
+    });
   };
 
   const copiar = async () => {
@@ -128,6 +145,16 @@ export function EnviarAprobacionDialog({
               <div role="note" className="rounded-xl bg-(--status-warning-bg) px-3 py-2.5 text-sm text-(--status-warning-text)">
                 Cópialo ahora: por seguridad no se vuelve a mostrar. Si lo pierdes, revócalo y crea uno nuevo.
               </div>
+              {enlace.correoEnvio?.estado === "enviado" && (
+                <div role="status" className="rounded-xl bg-(--status-success-bg) px-3 py-2.5 text-sm text-(--status-success-text)">
+                  También enviamos el enlace por correo a <span className="font-medium break-all">{enlace.correoEnvio.correo}</span>.
+                </div>
+              )}
+              {enlace.correoEnvio?.estado === "fallo" && (
+                <div role="alert" className="rounded-xl bg-(--status-danger-bg) px-3 py-2.5 text-sm text-(--status-danger-text)">
+                  El enlace se creó, pero no pudimos enviar el correo a <span className="font-medium break-all">{enlace.correoEnvio.correo}</span>. Cópialo y compártelo a mano.
+                </div>
+              )}
               <p role="status" className="m-0 min-h-5 text-sm">
                 {copiado === "si" && <span className="text-(--status-success-text)">Enlace copiado.</span>}
                 {copiado === "no" && <span className="text-(--status-danger-text)">No se pudo copiar. Selecciónalo y cópialo a mano.</span>}
@@ -192,6 +219,12 @@ export function EnviarAprobacionDialog({
                 <TextField value={etiqueta} onChange={setEtiqueta} maxLength={etiquetaMax}>
                   <Label>Nombre del envío (opcional)</Label>
                   <Input placeholder="Entrega de diciembre" className="min-h-11" />
+                </TextField>
+
+                <TextField value={correoCliente} onChange={setCorreoCliente} type="email" maxLength={254} isDisabled={enviando}>
+                  <Label>Correo del cliente (opcional)</Label>
+                  <Input inputMode="email" autoComplete="email" placeholder="cliente@ejemplo.com" className="min-h-11" />
+                  <p className="m-0 text-xs text-(--text-muted)">Si lo escribes, también enviamos el enlace por correo.</p>
                 </TextField>
 
                 <Select selectedKey={String(dias)} onSelectionChange={(k) => { if (k !== null) setDias(Number(k)); }} className="w-full min-w-0">

@@ -129,6 +129,8 @@ export interface IssuedApprovalLink {
   /** Token en claro mostrado una sola vez al emisor. Jamás se persiste ni se vuelve a devolver. */
   rawToken: string;
   approvalPath: string;
+  /** Correo opcional validado para enviar el enlace vía `EmailPort` (jamás persistido en D1). */
+  recipientEmail?: string;
 }
 
 export interface ListApprovalLinksOptions {
@@ -559,6 +561,7 @@ export function createApprovalLinkService(
         link,
         rawToken,
         approvalPath: `${publicBasePath}#${rawToken}`,
+        ...(parsed.data.recipientEmail ? { recipientEmail: parsed.data.recipientEmail } : {}),
       };
     },
 

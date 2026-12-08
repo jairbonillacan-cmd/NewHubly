@@ -16,13 +16,18 @@ import type {
   WithdrawFromApprovalInput,
 } from "@hubly/contracts";
 import { isSessionExpiredError } from "../server/composition/auth";
-import { getApprovalLinkService } from "../server/composition/approval-team";
-import { resolveRuntimeEnv, resolveSiteUrl } from "../server/composition/runtime-env";
+import {
+  getApprovalLinkService,
+  issueApprovalLinkWithEmail,
+  type ApprovalEmailDelivery,
+} from "../server/composition/approval-team";
 
 export type ApprovalActionErrorCode = Exclude<ApprovalErrorCode, "PILOT_DISABLED"> | "INTERNAL";
 export type ApprovalActionResult<T> =
   | { ok: true; data: T }
   | { ok: false; code: ApprovalActionErrorCode; message: string };
+
+export type { ApprovalEmailDelivery };
 
 export interface IssuedApprovalLinkActionData {
   link: ApprovalLinkSummary;
@@ -30,6 +35,8 @@ export interface IssuedApprovalLinkActionData {
   approvalPath: string;
   /** URL absoluta lista para copiar una sola vez al emitir el enlace. */
   approvalUrl: string;
+  /** Resultado del envío opcional del enlace por correo (ADR 0018 v1.1). */
+  emailDelivery: ApprovalEmailDelivery;
 }
 
 async function runApprovalAction<T>(task: () => Promise<T>): Promise<ApprovalActionResult<T>> {
@@ -56,16 +63,7 @@ export async function issueApprovalLinkAction(
   workspaceId: string,
   input: CreateApprovalLinkInput,
 ): Promise<ApprovalActionResult<IssuedApprovalLinkActionData>> {
-  return runApprovalAction(async () => {
-    const service = await getApprovalLinkService(workspaceId, { readOnly: false });
-    const issued = await service.issueLink(input);
-    const siteUrl = resolveSiteUrl(await resolveRuntimeEnv());
-    return {
-      link: issued.link,
-      approvalPath: issued.approvalPath,
-      approvalUrl: `${siteUrl}${issued.approvalPath}`,
-    };
-  });
+  return runApprovalAction(() => issueApprovalLinkWithEmail(workspaceId, input));
 }
 
 export async function listApprovalLinksAction(

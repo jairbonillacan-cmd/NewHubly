@@ -19,9 +19,11 @@ import {
   updateContentPieceAction,
 } from "../src/actions/content";
 import {
+  createInMemoryEmailAdapterForTests,
   createInMemoryStorageAdapterForTests,
   setCloudflareEnvForTests,
   setD1DatabaseForTests,
+  setEmailPortForTests,
   setSessionResolverForTests,
   setStoragePortForTests,
   setTurnstileVerifierForTests,
@@ -173,6 +175,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     setApprovalRateLimiterForTests(null);
     setApprovalPublicClockForTests(null);
     setTurnstileVerifierForTests(null);
+    setEmailPortForTests(null);
     process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = WS_A;
 
     seedTestUser(d1, { id: OWNER_ID, email: "owner@hubly.mx", name: "Owner" });
@@ -200,6 +203,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     setApprovalRateLimiterForTests(null);
     setApprovalPublicClockForTests(null);
     setTurnstileVerifierForTests(null);
+    setEmailPortForTests(null);
     setCloudflareEnvForTests(null);
     setStoragePortForTests(null);
     setD1DatabaseForTests(null);
@@ -611,5 +615,116 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     const pilotOffRes = await listApprovalLinksAction(WS_B);
     expect(outsiderRes).toEqual(pilotOffRes);
     expect(outsiderRes).toMatchObject({ ok: false, code: "NOT_FOUND" });
+  });
+
+  it("envío opcional del enlace por correo vía EmailPort: éxito, validación previa, RBAC, fallo seguro y cero secretos en logs (ADR 0018 v1.1)", async () => {
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setEmailPortForTests(emailAdapter);
+    const p1 = await seedPiece({ title: "Pieza con correo", body: "Copy para cliente" });
+    const p2 = await seedPiece({ title: "Pieza correo fallido", body: "Copy 2 para cliente" });
+
+    // 1. Editor y viewer no pueden emitir ni disparar envío de correo.
+    for (const [uid, email] of [
+      [EDITOR_ID, "editor@hubly.mx"],
+      [VIEWER_ID, "viewer@hubly.mx"],
+    ] as const) {
+      asUser(uid, email);
+      const denied = await issueApprovalLinkAction(WS_A, {
+        pieceIds: [p1.pieceId],
+        ttlDays: 7,
+        recipientEmail: "cliente@ejemplo.com",
+      });
+      expect(denied).toMatchObject({ ok: false, code: "FORBIDDEN" });
+    }
+    expect(emailAdapter.sent).toHaveLength(0);
+
+    // 2. Correo inválido (o inyección CRLF) se rechaza antes de escribir en D1 o enviar correo.
+    asUser(OWNER_ID, "owner@hubly.mx");
+    for (const badEmail of ["no-es-correo", "cliente@ejemplo.com\r\nBcc:extra@ejemplo.com"]) {
+      const invalid = await issueApprovalLinkAction(WS_A, {
+        pieceIds: [p1.pieceId],
+        ttlDays: 7,
+        recipientEmail: badEmail,
+      });
+      expect(invalid).toMatchObject({ ok: false, code: "VALIDATION" });
+    }
+    expect(emailAdapter.sent).toHaveLength(0);
+    expect(await listApprovalLinksAction(WS_A)).toEqual({ ok: true, data: [] });
+
+    // 3. Sin correo -> no envía nada y marca not_requested.
+    const noEmailPiece = await seedPiece({ title: "Sin correo", body: "Copy sin correo" });
+    const issuedNoEmail = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [noEmailPiece.pieceId],
+      ttlDays: 7,
+      recipientEmail: "   ",
+    });
+    expect(issuedNoEmail.ok).toBe(true);
+    if (!issuedNoEmail.ok) return;
+    expect(issuedNoEmail.data.emailDelivery).toEqual({ status: "not_requested" });
+    expect(emailAdapter.sent).toHaveLength(0);
+
+    // 4. Con correo válido -> envía enlace exacto con marca/espacio y el enlace funciona en el portal público.
+    const issuedWithEmail = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [p1.pieceId],
+      ttlDays: 7,
+      label: "Entrega <diciembre>",
+      recipientEmail: "  cliente@ejemplo.com  ",
+    });
+    expect(issuedWithEmail.ok).toBe(true);
+    if (!issuedWithEmail.ok) return;
+    expect(issuedWithEmail.data.emailDelivery).toEqual({
+      status: "sent",
+      recipientEmail: "cliente@ejemplo.com",
+    });
+    expect(emailAdapter.sent).toHaveLength(1);
+    const sent = emailAdapter.sent[0]!;
+    expect(sent.to).toBe("cliente@ejemplo.com");
+    expect(sent.subject).toContain("Agencia A");
+    expect(sent.subject).toContain("Café Aurora");
+    expect(sent.html).toContain("Entrega &lt;diciembre&gt;");
+    expect(sent.html).not.toContain("<diciembre>");
+    expect(sent.html).toContain(issuedWithEmail.data.approvalUrl);
+    expect(sent.text).toContain(issuedWithEmail.data.approvalUrl);
+
+    // El correo destinatario no se persiste ni se expone en listApprovalLinksAction.
+    const linksList = await listApprovalLinksAction(WS_A);
+    expect(linksList.ok).toBe(true);
+    expect(JSON.stringify(linksList)).not.toContain("cliente@ejemplo.com");
+
+    // El enlace enviado por correo abre el portal público sin cuenta.
+    const tokenFromEmail = issuedWithEmail.data.approvalUrl.split("#")[1]!;
+    const portalRes = await viewPortalRoute(makePost("/api/aprobacion/ver", { token: tokenFromEmail }));
+    expect(portalRes.status).toBe(200);
+
+    // 5. Si EmailPort falla, devuelve igualmente el enlace único y jamás registra token ni correo en console.error.
+    const secretMarker = "SECRET-EMAIL-ERR-PAYLOAD";
+    setEmailPortForTests({
+      send: async () => {
+        const err = new Error(`fallo SMTP para fallo@ejemplo.com con ${secretMarker}`);
+        (err as Error & { code?: string }).code = "ECONNRESET";
+        throw err;
+      },
+    });
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const issuedWhenFailed = await issueApprovalLinkAction(WS_A, {
+      pieceIds: [p2.pieceId],
+      ttlDays: 7,
+      recipientEmail: "fallo@ejemplo.com",
+    });
+    expect(issuedWhenFailed.ok).toBe(true);
+    if (!issuedWhenFailed.ok) return;
+    expect(issuedWhenFailed.data.approvalUrl).toContain("/aprobar#");
+    expect(issuedWhenFailed.data.emailDelivery).toEqual({
+      status: "failed",
+      recipientEmail: "fallo@ejemplo.com",
+    });
+    expect(errorSpy).toHaveBeenCalledWith("[aprobacion/correo] fallo al enviar enlace", {
+      name: "Error",
+      code: "ECONNRESET",
+    });
+    const logged = JSON.stringify(errorSpy.mock.calls);
+    expect(logged).not.toContain("fallo@ejemplo.com");
+    expect(logged).not.toContain(secretMarker);
+    expect(logged).not.toContain(issuedWhenFailed.data.approvalPath);
   });
 });

@@ -1,8 +1,8 @@
 // Puerto de correo transaccional y plantillas puras en español para hubly.mx (ADR 0015).
-import type { InvitationRole } from "@hubly/domain";
+import { APPROVAL_LINK_MAX_PIECES, APPROVAL_TOKEN_LENGTH, type InvitationRole } from "@hubly/domain";
 
 export type EmailProvider = "resend" | "cloudflare" | "memory";
-export type EmailTemplateKind = "verification" | "magic_link" | "password_reset" | "workspace_invitation";
+export type EmailTemplateKind = "verification" | "magic_link" | "password_reset" | "workspace_invitation" | "client_approval";
 
 export interface EmailMessage {
   to: string;
@@ -25,6 +25,7 @@ const DOMAIN_LABEL_RE = /^[a-zA-Z0-9-]+$/;
 const EMAIL_TLD_RE = /^[a-zA-Z]{2,63}$/;
 const ACTION_URL_RE = /^([a-z][a-z0-9+.-]*):\/\/([^/?#\s<>"\\]+)([/?#][^\s<>"\\]*)?$/i;
 const PORT_RE = /^\d{1,5}$/;
+const APPROVAL_ACTION_PATH_RE = new RegExp(`^/aprobar#[A-Za-z0-9_-]{${APPROVAL_TOKEN_LENGTH}}$`);
 
 const ROLE_LABELS: Record<InvitationRole, string> = {
   admin: "Administrador",
@@ -153,4 +154,70 @@ export function buildWorkspaceInvitationEmail(input: WorkspaceInvitationEmailInp
   }
   const roleLabel = ROLE_LABELS[input.role];
   return renderTemplate({ to: input.to, subject: `Te invitaron a «${ws}» en Hubly`, heading: `Invitación a ${ws}`, paragraphs: [`Te invitaron a colaborar en el espacio «${ws}» en Hubly con el rol de ${roleLabel}.`, "Abre el enlace para aceptar la invitación y unirte al equipo. Si no esperabas este correo, puedes ignorarlo."], ctaLabel: "Aceptar invitación", actionUrl: input.actionUrl });
+}
+
+export interface ClientApprovalEmailInput {
+  to: string;
+  actionUrl: string;
+  workspaceName: string;
+  brandName?: string | null;
+  label?: string | null;
+  pieceCount: number;
+  /** Fecha de caducidad en ISO UTC (p. ej. `link.expiresAt`). */
+  expiresAt: string;
+}
+
+function formatApprovalExpiryForEmail(expiresAtIso: string): string {
+  const parsedMs = Date.parse(expiresAtIso);
+  if (!Number.isFinite(parsedMs)) throw new Error("La caducidad del enlace de aprobación no es válida");
+  return new Intl.DateTimeFormat("es-MX", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(parsedMs));
+}
+
+function assertApprovalActionUrl(rawUrl: string): string {
+  const safeUrl = assertSafeEmailActionUrl(rawUrl);
+  const schemeEnd = safeUrl.indexOf("://");
+  const pathStart = safeUrl.indexOf("/", schemeEnd + 3);
+  const pathAndFragment = pathStart === -1 ? "" : safeUrl.slice(pathStart);
+  if (!APPROVAL_ACTION_PATH_RE.test(pathAndFragment)) {
+    throw new Error("El enlace de aprobación del correo debe apuntar a /aprobar con un token válido");
+  }
+  return safeUrl;
+}
+
+/** Plantilla pura en español para enviar el enlace de aprobación del cliente sin cuenta (ADR 0018 v1.1). */
+export function buildClientApprovalEmail(input: ClientApprovalEmailInput): EmailMessage {
+  const ws = sanitizeInline(input.workspaceName);
+  if (ws.length === 0) throw new Error("El nombre del espacio es obligatorio para enviar la aprobación");
+  if (!Number.isSafeInteger(input.pieceCount) || input.pieceCount < 1 || input.pieceCount > APPROVAL_LINK_MAX_PIECES) {
+    throw new Error("La cantidad de piezas del enlace de aprobación no es válida");
+  }
+  const safeUrl = assertApprovalActionUrl(input.actionUrl);
+  const expiresLabel = formatApprovalExpiryForEmail(input.expiresAt);
+  const brand = input.brandName ? sanitizeInline(input.brandName) : "";
+  const label = input.label ? sanitizeInline(input.label) : "";
+  const piecesPhrase = input.pieceCount === 1 ? "1 pieza" : `${input.pieceCount} piezas`;
+  const intro = brand.length > 0
+    ? `${ws} te envió ${piecesPhrase} de «${brand}» para revisar y aprobar.`
+    : `${ws} te envió ${piecesPhrase} para revisar y aprobar.`;
+  const subject = brand.length > 0
+    ? `${ws}: contenido de ${brand} listo para tu aprobación`
+    : `${ws}: contenido listo para tu aprobación`;
+  const heading = label.length > 0 ? label : "Contenido listo para tu aprobación";
+  return renderTemplate({
+    to: input.to,
+    subject,
+    heading,
+    paragraphs: [
+      intro,
+      "Puedes ver los textos y medios, aprobar cada pieza o pedir cambios desde este enlace, sin crear una cuenta.",
+      `El enlace funciona hasta el ${expiresLabel}. Si no esperabas este correo, puedes ignorarlo.`,
+    ],
+    ctaLabel: "Revisar contenido",
+    actionUrl: safeUrl,
+  });
 }

@@ -15,6 +15,30 @@ const CONTROL_CHARS_RE = /\p{Cc}/u;
 /** Controles salvo salto de línea y tabulador, que un comentario sí puede llevar. */
 const COMMENT_CONTROL_CHARS_RE = /[^\P{Cc}\n\r\t]/u;
 const APPROVAL_TOKEN_RE = new RegExp(`^[A-Za-z0-9_-]{${APPROVAL_TOKEN_LENGTH}}$`);
+const EMAIL_LOCAL_RE = /^[a-zA-Z0-9._%+-]+$/;
+const EMAIL_DOMAIN_LABEL_RE = /^[a-zA-Z0-9-]+$/;
+const EMAIL_TLD_RE = /^[a-zA-Z]{2,63}$/;
+
+/** Validación lineal O(n) paritaria con `isValidEmailAddress` de `@hubly/application` para rechazar correos inválidos antes de escribir en D1. */
+function isStrictApprovalRecipientEmail(email: string): boolean {
+  if (email.length === 0 || email.length > 254 || CONTROL_CHARS_RE.test(email)) return false;
+  const at = email.indexOf('@');
+  if (at <= 0 || at !== email.lastIndexOf('@')) return false;
+  const local = email.slice(0, at);
+  if (local.length > 64 || local.startsWith('.') || local.endsWith('.') || local.includes('..') || !EMAIL_LOCAL_RE.test(local)) {
+    return false;
+  }
+  const domain = email.slice(at + 1);
+  if (domain.length < 3 || domain.length > 253) return false;
+  const labels = domain.split('.');
+  if (labels.length < 2) return false;
+  for (const label of labels) {
+    if (label.length === 0 || label.length > 63 || label.startsWith('-') || label.endsWith('-') || !EMAIL_DOMAIN_LABEL_RE.test(label)) {
+      return false;
+    }
+  }
+  return EMAIL_TLD_RE.test(labels[labels.length - 1] ?? '');
+}
 
 const pieceId = z.uuid('ID de pieza inválido');
 const linkId = z.uuid('ID de enlace inválido');
@@ -34,6 +58,13 @@ export const createApprovalLinkSchema = z.object({
     .trim()
     .max(APPROVAL_LINK_LABEL_MAX, `Máximo ${APPROVAL_LINK_LABEL_MAX} caracteres`)
     .refine((v) => !CONTROL_CHARS_RE.test(v), 'La etiqueta tiene caracteres no válidos')
+    .transform((v) => (v.length === 0 ? undefined : v))
+    .optional(),
+  recipientEmail: z
+    .string()
+    .refine((v) => !CONTROL_CHARS_RE.test(v), 'El correo del cliente tiene caracteres no válidos')
+    .transform((v) => v.trim())
+    .refine((v) => v.length === 0 || isStrictApprovalRecipientEmail(v), 'Escribe un correo válido para el cliente')
     .transform((v) => (v.length === 0 ? undefined : v))
     .optional(),
 });
