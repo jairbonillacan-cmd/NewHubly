@@ -311,7 +311,7 @@ Abrir un módulo no cambia permisos. Roles, visibilidad `private`/`workspace` y 
 3. Vigilar `5xx` y CPU durante 24 h antes de repetir con `HUBLY_CHAT_ROLLOUT = general`.
 4. Anotar fecha y versión del Worker en §5.1 o en un registro nuevo, y actualizar el estado del PRD (§2) a «Disponible en producción».
 
-> **Variables del panel y `wrangler deploy`:** `env.production` tiene `keep_vars: true`. Así, `wrangler deploy` conserva las variables de texto puestas en el panel (`HUBLY_*_ROLLOUT` y las listas `HUBLY_*_PILOT_WORKSPACE_IDS`). Las de `env.production.vars` siguen aplicándose en cada despliegue. Los UUID de espacios no se escriben en el repo, porque es público. Hay una contrapartida: quitar una variable de `wrangler.jsonc` ya no la borra en producción; eso se hace en el panel.
+> **Variables del panel y `wrangler deploy`:** `apps/web/wrangler.jsonc` define `keep_vars: true` en el nivel raíz (en Wrangler `keep_vars` solo aplica en la raíz y se ignora si va dentro de `env.production`). Así, `wrangler deploy` conserva las variables de texto puestas en el panel (`HUBLY_*_ROLLOUT` y las listas `HUBLY_*_PILOT_WORKSPACE_IDS`). Las de `env.production.vars` siguen aplicándose en cada despliegue. Los UUID de espacios no se escriben en el repo, porque es público. Hay una contrapartida: quitar una variable de `wrangler.jsonc` ya no la borra en producción; eso se hace en el panel.
 
 ### 7.3 Revertir (segundos)
 

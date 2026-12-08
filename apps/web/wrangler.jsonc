@@ -11,6 +11,11 @@
   "workers_dev": false,
   "preview_urls": true,
   "routes": [{ "pattern": "preview.hubly.mx", "custom_domain": true }],
+  // En Wrangler, `keep_vars` solo es válido en la raíz (dentro de `env.production` se ignora con advertencia y se omite
+  // en `dist/server/wrangler.json`). Conserva las variables de texto puestas en el panel (`HUBLY_*_PILOT_WORKSPACE_IDS`,
+  // `HUBLY_*_ROLLOUT` en producción y variables de preview en `hubly-web`); las de `vars` siguen mandando sobre el panel.
+  // Quitar una variable de `vars` ya no la borra en Cloudflare (hazlo en el panel). Runbook §7.
+  "keep_vars": true,
   "compatibility_date": "2026-12-05",
   "compatibility_flags": ["nodejs_compat"],
   "main": "vinext/server/fetch-handler",
@@ -70,10 +75,6 @@
       "workers_dev": false,
       "preview_urls": false,
       "routes": [{ "pattern": "hubly.mx", "custom_domain": true }],
-      // Conserva las variables de texto puestas en el panel (`HUBLY_*_PILOT_WORKSPACE_IDS`, `HUBLY_*_ROLLOUT`): sin esto,
-      // cada `wrangler deploy` las reemplazaría por las de `vars` y cerraría los pilotos. Las de `vars` siguen mandando
-      // sobre el panel; quitar una de aquí no la borra en producción (hazlo en el panel). Runbook §7.
-      "keep_vars": true,
       "d1_databases": [
         {
           "binding": "DB",
