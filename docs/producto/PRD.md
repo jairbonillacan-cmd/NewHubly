@@ -1,7 +1,7 @@
 # PRD oficial de Hubly (NewHubly)
 
 Estado: Vivo (fuente de verdad funcional)
-Última verificación contra código: 2026-12-07 (`main` con ADR 0017 Módulos 2.1–2.3 y Módulo 2.4 Onboarding 60 s; producción `19cbb4d` en `hubly.mx`)
+Última verificación contra código: 2026-12-08 (`main` con ADR 0017 Módulos 2.1–2.4 y ADR 0018 Módulo 3.1; producción `e884cc6` en `hubly.mx`)
 Documentos rectores: [Constitución](../CONSTITUCION.md) · [Visión y voz](vision.md) · [Inventario de necesidades](inventario.md) · [Plan técnico](../PLAN.md) · [ADRs](../adr/README.md) · [Despliegue Cloudflare](../operacion/despliegue-cloudflare.md)
 
 > **Regla de gobernanza:** este PRD define **qué** construimos, **para quién** y **cuándo está hecho**. Nunca sustituye a la [Constitución](../CONSTITUCION.md) ni a un ADR. Cualquier entrega que toque arquitectura, tablas/migraciones D1, permisos/`TenantDb`, tokens o rutas públicas, almacenamiento R2, colas/workflows, pagos, webhooks o integraciones externas exige **Issue + ADR aprobado antes del PR de implementación** (`riesgo:alto`, [ADR 0016](../adr/0016-reglas-agiles-corrections-as-code.md)).
@@ -38,7 +38,7 @@ Alineado a [docs/producto/vision.md](vision.md):
 
 ## 2. Mapa de estado real del producto (fuente de verdad)
 
-Verificado contra `apps/web/src/app/`, `packages/db/src/schema-d1.ts` (`27` tablas, migraciones `0001`–`0008`), `packages/domain/` y `packages/application/`.
+Verificado contra `apps/web/src/app/`, `packages/db/src/schema-d1.ts` (`30` tablas, migraciones `0001`–`0009`), `packages/domain/` y `packages/application/`.
 
 | Capacidad / Ruta | Estado real | Qué existe hoy en código y producción (`hubly.mx`) | Bandera / ADR |
 |---|---|---|---|
