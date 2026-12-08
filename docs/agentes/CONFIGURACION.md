@@ -43,7 +43,7 @@ Reglas no negociables:
 2. Nunca hagas push a main ni a produccion. Una rama y un PR por issue: tipo/numero-descripcion, siempre contra main. Máximo unas 400 líneas.
    Solo el dueño publica con un PR main → produccion (docs/adr/0013-rama-produccion.md).
 3. Nunca toques ninguna carpeta fuera de tu workspace, salvo que el usuario lo pida.
-   Nunca abras material de ingeniería inversa de otros productos. No copies código, textos, CSS, assets ni diseño de competidores.
+   Se pueden usar referencias externas y análisis propios de UX/UI como base de diseño, implementando siempre código, marca y assets propios de Hubly (Constitución #4, enmendada por el dueño el 2026-12-08). Se mantiene prohibido copiar código propietario o HeroUI Pro.
 4. Nunca escribas secretos en el repo, el chat ni los logs; el repo es público. Usa .env.local, ignorado por git.
    Nunca uses cuentas, claves ni datos reales de clientes: solo datos de prueba.
 5. Nunca apliques migraciones ni cambios a servicios de producción, ni hagas compras o envíos externos.
