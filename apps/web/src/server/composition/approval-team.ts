@@ -3,6 +3,8 @@ import "server-only";
 import {
   APPROVAL_EMAIL_MAX_PER_DAY,
   APPROVAL_EMAIL_MAX_PER_HOUR,
+  APPROVAL_EMAIL_USER_MAX_PER_DAY,
+  APPROVAL_EMAIL_USER_MAX_PER_HOUR,
   ApprovalAccessError,
   buildClientApprovalEmail,
   ContentAccessError,
@@ -158,15 +160,24 @@ export async function issueApprovalLinkWithEmail(
     };
   }
 
-  // 1. Cuota móvil en D1: cuenta enlaces creados en la última hora y 24 h (incluidos los revocados).
+  // 1. Cuota móvil en D1 por espacio y por persona (cuenta incluso revocados y cierra rotación entre agencias).
   const createdMs = Date.parse(issued.link.createdAt);
   const baseMs = Number.isFinite(createdMs) ? createdMs : Date.now();
+  const hourAgoIso = new Date(baseMs - HOUR_MS).toISOString();
+  const dayAgoIso = new Date(baseMs - DAY_MS).toISOString();
   try {
-    const [lastHourCount, lastDayCount] = await Promise.all([
-      approvalRepo.countLinksCreatedSince(workspace.id, new Date(baseMs - HOUR_MS).toISOString()),
-      approvalRepo.countLinksCreatedSince(workspace.id, new Date(baseMs - DAY_MS).toISOString()),
+    const [wsHourCount, wsDayCount, userHourCount, userDayCount] = await Promise.all([
+      approvalRepo.countLinksCreatedSince(workspace.id, hourAgoIso),
+      approvalRepo.countLinksCreatedSince(workspace.id, dayAgoIso),
+      approvalRepo.countLinksCreatedByCurrentUserSince(hourAgoIso),
+      approvalRepo.countLinksCreatedByCurrentUserSince(dayAgoIso),
     ]);
-    if (lastHourCount > APPROVAL_EMAIL_MAX_PER_HOUR || lastDayCount > APPROVAL_EMAIL_MAX_PER_DAY) {
+    if (
+      wsHourCount > APPROVAL_EMAIL_MAX_PER_HOUR
+      || wsDayCount > APPROVAL_EMAIL_MAX_PER_DAY
+      || userHourCount > APPROVAL_EMAIL_USER_MAX_PER_HOUR
+      || userDayCount > APPROVAL_EMAIL_USER_MAX_PER_DAY
+    ) {
       return {
         link: issued.link,
         approvalPath: issued.approvalPath,
@@ -180,7 +191,7 @@ export async function issueApprovalLinkWithEmail(
       link: issued.link,
       approvalPath: issued.approvalPath,
       approvalUrl,
-      emailDelivery: { status: "rate_limited", recipientEmail: issued.recipientEmail },
+      emailDelivery: { status: "failed", recipientEmail: issued.recipientEmail },
     };
   }
 
@@ -193,7 +204,7 @@ export async function issueApprovalLinkWithEmail(
       link: issued.link,
       approvalPath: issued.approvalPath,
       approvalUrl,
-      emailDelivery: { status: "rate_limited", recipientEmail: issued.recipientEmail },
+      emailDelivery: { status: "failed", recipientEmail: issued.recipientEmail },
     };
   }
   if (limiter !== null) {
@@ -217,7 +228,7 @@ export async function issueApprovalLinkWithEmail(
         link: issued.link,
         approvalPath: issued.approvalPath,
         approvalUrl,
-        emailDelivery: { status: "rate_limited", recipientEmail: issued.recipientEmail },
+        emailDelivery: { status: "failed", recipientEmail: issued.recipientEmail },
       };
     }
   }

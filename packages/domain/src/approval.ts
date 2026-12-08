@@ -22,9 +22,11 @@ export const APPROVAL_LINK_LABEL_MAX = 80;
 export const APPROVAL_REVIEWER_NAME_MAX = 80;
 export const APPROVAL_COMMENT_MAX = 2_000;
 export const APPROVAL_MEDIA_URL_TTL_MS = 15 * 60 * 1000;
-/** Topes móviles por espacio para envíos de enlaces de aprobación por correo (cierra emitir→revocar→reemitir, ADR 0020). */
+/** Topes móviles en D1 por espacio y por usuario emisor para envíos por correo (cierra emitir→revocar y rotación entre agencias, ADR 0020). */
 export const APPROVAL_EMAIL_MAX_PER_HOUR = 10;
 export const APPROVAL_EMAIL_MAX_PER_DAY = 25;
+export const APPROVAL_EMAIL_USER_MAX_PER_HOUR = 10;
+export const APPROVAL_EMAIL_USER_MAX_PER_DAY = 25;
 
 /** Decisión del cliente en el portal: `cambios` devuelve la pieza a `borrador`. */
 export const APPROVAL_DECISIONS = ['aprobada', 'cambios'] as const;

@@ -18,10 +18,10 @@ Estado real verificado en código (`main` tras completar el Módulo 3.1 en #390)
 
 ## Alternativas evaluadas
 
-- **Opción elegida — Envío opcional síncrono en `issueApprovalLinkWithEmail` con doble defensa (cuota móvil en D1 sobre `approval_links` + Workers Rate Limiting con fallo cerrado en producción) y sin persistir el correo del cliente:**
-  - Cierra el bucle emitir→revocar→reemitir sin añadir tablas ni migraciones SQL (`approval_links` nunca se borra en firme; revocar solo marca `revoked_at`).
+- **Opción elegida — Envío opcional síncrono en `issueApprovalLinkWithEmail` con doble defensa (cuota móvil en D1 por espacio y por usuario emisor sobre `approval_links` + Workers Rate Limiting con fallo cerrado en producción) y sin persistir el correo del cliente:**
+  - Cierra tanto el bucle emitir→revocar→reemitir en un espacio como la rotación entre múltiples agencias del mismo propietario (hasta 10 agencias + 1 espacio personal, `d1-core.ts:522`) sin añadir tablas ni migraciones SQL (`approval_links` nunca se borra en firme; revocar solo marca `revoked_at`).
   - Minimiza PII: no almacena correos de clientes externos en D1 ni los incluye en `/api/contenido`.
-  - Añade `0` dependencias nuevas y mantiene el bundle Worker muy debajo del presupuesto (`~1030 KiB` gzip `< 3 MiB`).
+  - Añade `0` dependencias nuevas y mantiene el bundle Worker muy debajo del presupuesto (`~1031 KiB` gzip `< 3 MiB`).
 - **Alternativa A (descartada) — Guardar `recipient_email` en `approval_links` o en una tabla nueva de bitácora de envíos (`0010`):**
   - Requiere migración D1 en producción y retención/borrado de PII de terceros sin relación de cuenta con Hubly. Si en el futuro un cliente de agencia exige bitácora auditable de entregas, se puede guardar únicamente `recipient_email_hash` + `sent_at` en un ADR posterior.
 - **Alternativa B (descartada) — Enviar correo solo con Workers Rate Limiting sin tope en D1:**
@@ -31,18 +31,18 @@ Estado real verificado en código (`main` tras completar el Módulo 3.1 en #390)
 
 ### 1. Fronteras por paquete
 
-- **`packages/domain/src/approval.ts`:** define los topes duros de envío por espacio: `APPROVAL_EMAIL_MAX_PER_HOUR = 10` y `APPROVAL_EMAIL_MAX_PER_DAY = 25`.
+- **`packages/domain/src/approval.ts`:** define los topes duros de envío por espacio y por persona emisora: `APPROVAL_EMAIL_MAX_PER_HOUR = 10`, `APPROVAL_EMAIL_MAX_PER_DAY = 25`, `APPROVAL_EMAIL_USER_MAX_PER_HOUR = 10` y `APPROVAL_EMAIL_USER_MAX_PER_DAY = 25`.
 - **`packages/contracts/src/approval.ts`:** añade `recipientEmail` opcional a `createApprovalLinkSchema`, validado en tiempo lineal `O(n)` con las mismas reglas que `isValidEmailAddress` y rechazando caracteres de control (`\p{Cc}`) **antes** de `.trim()`. Así cualquier correo inválido o intento de inyección CRLF aborta antes de tocar D1.
 - **`packages/application/src/email.ts`:** agrega `"client_approval"` a `EmailTemplateKind` y `buildClientApprovalEmail`, que:
   - exige `assertSafeEmailActionUrl` (HTTPS o `localhost`/`127.0.0.1`),
   - inspecciona el grupo 3 de `ACTION_URL_RE` y exige coincidencia exacta con `^/aprobar#[A-Za-z0-9_-]{43}$` (rechaza queries como `?x=/aprobar#…` y rutas arbitrarias),
   - sanea controles (`sanitizeInline`) y escapa todo HTML (`escapeHtml`) en asunto, título, cuerpo y enlace.
-- **`packages/db/src/repositories/d1-approval.ts`:** agrega `countLinksCreatedSince(workspaceId, sinceIso)` sobre `TenantDb` (`SELECT COUNT(*) FROM approval_links WHERE workspace_id = ? AND created_at >= ?`), contabilizando incluso enlaces ya revocados.
+- **`packages/db/src/repositories/d1-approval.ts`:** agrega `countLinksCreatedSince(workspaceId, sinceIso)` (vía `TenantDb.forWorkspace`) y `countLinksCreatedByCurrentUserSince(sinceIso)` (vía `TenantDb.forUser`, filtrando estrictamente por `created_by = session.userId` para impedir multiplicar la cuota rotando entre agencias sin romper aislamiento multi-tenant), contabilizando incluso enlaces ya revocados.
 - **`apps/web/src/server/composition/approval-team.ts`:** `issueApprovalLinkWithEmail` ejecuta en este orden:
-  1. Verifica sesión, piloto y rol `owner`/`admin` + valida `createApprovalLinkSchema` (incluido `recipientEmail`) antes de escribir en D1.
+  1. Verifica sesión, piloto y rol `owner`/`admin`, resuelve `SITE_URL` y valida `createApprovalLinkSchema` (incluido `recipientEmail`) antes de escribir en D1.
   2. Emite el enlace en D1 (sin persistir `recipientEmail`).
-  3. Si se proporcionó `recipientEmail`, verifica primero la **cuota móvil en D1** (`10/hora`, `25/24 h` por espacio) y luego el **limitador de Workers** (`AUTH_EMAIL_LIMITER ?? APPROVAL_LIMITER`, con fallo cerrado en producción si falta el binding) sobre 3 claves sin PII en claro: `mail:ws:<workspaceId>`, `mail:user:<userId>` y `mail:to:<sha256(emailLower)>`.
-  4. Si salta el límite (`rate_limited`) o falla `EmailPort` (`failed`), devuelve igualmente el enlace único (`approvalUrl`) para copiarlo a mano y registra únicamente `{ name, code }` vía `logSafeError` (regla 6 de `boundaries-report.mjs`). Jamás registra el token en claro ni el correo destinatario.
+  3. Si se proporcionó `recipientEmail`, verifica primero las **cuotas móviles en D1** (`10/hora` y `25/24 h` por espacio y por usuario emisor) y luego el **limitador de Workers** (`AUTH_EMAIL_LIMITER ?? APPROVAL_LIMITER`, con fallo cerrado en producción si falta el binding) sobre 3 claves sin PII en claro: `mail:ws:<workspaceId>`, `mail:user:<userId>` y `mail:to:<sha256(emailLower)>`.
+  4. Separa límites reales (`rate_limited`) de fallos de infraestructura (error D1, binding ausente en producción, error del limitador o fallo de `EmailPort` → `failed`), devolviendo siempre el enlace único (`approvalUrl`) para copiarlo a mano y registrando solo `{ name, code }` vía `logSafeError` (regla 6 de `boundaries-report.mjs`). Jamás registra el token en claro ni el correo destinatario.
 - **`packages/ui/src/aprobacion/EnviarAprobacionDialog.tsx`:** añade el campo opcional «Correo del cliente (opcional)» con aviso explícito de verificar la dirección antes de enviar y tres estados claros en la vista de confirmación (`enviado`, `limitado` y `fallo`), todos con tokens semánticos (`--status-*`) y sin ocultar jamás el enlace único.
 
 ### 2. Seguridad, permisos y privacidad
@@ -59,7 +59,7 @@ Estado real verificado en código (`main` tras completar el Módulo 3.1 en #390)
   - `editor`/`viewer` bloqueados antes de enviar correo; correo inválido rechazado antes de crear enlace en D1;
   - envío válido entrega la URL exacta por `InMemoryEmailAdapter`, el enlace abre `/api/aprobacion/ver` y el destinatario no aparece en `listApprovalLinksAction`;
   - fallo de `EmailPort` conserva `approvalUrl` y `console.error` recibe únicamente `{ name, code }` sin token ni correo;
-  - regresión B1: bucle real emitir→revocar→reemitir choca con la cuota móvil en D1 en el intento #11; limitador de Workers valida claves `mail:ws:*`, `mail:user:*` y `mail:to:<sha256>` sin correo en claro; fallo cerrado en producción si falta el binding.
+  - regresión B1/H1: bucle real emitir→revocar→reemitir choca con la cuota móvil en D1 en el intento #11; rotación del mismo propietario entre dos agencias choca con la cuota por usuario; tope de 25 en 24 h bloquea aun con 0 envíos en la última hora; resolución real `AUTH_EMAIL_LIMITER ?? APPROVAL_LIMITER` desde el entorno Cloudflare; fallo cerrado (`failed`, no `rate_limited`) ante binding ausente en producción, error del limitador o fallo D1.
 - **UI y accesibilidad (`packages/ui/src/aprobacion/enviar-aprobacion-dialog.test.tsx`):** formulario + los 3 estados de confirmación con `0` infracciones `axe-core` (WCAG 2.1 A/AA).
 
 ## Plan de entregas
