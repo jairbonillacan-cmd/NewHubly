@@ -869,7 +869,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     expect(emailAdapter.sent).toHaveLength(7);
   });
 
-  it("regresión H1/H2/H3 (ADR 0020): cuota por usuario bloquea rotación entre agencias, respeta tope 25/24 h y falla cerrado en error D1", async () => {
+  it("regresión H1/H2/H3 (ADR 0020): cuota horaria por usuario bloquea rotación entre agencias y falla cerrado ante error D1", async () => {
     const emailAdapter = createInMemoryEmailAdapterForTests();
     setEmailPortForTests(emailAdapter);
     setApprovalEmailRateLimiterForTests({ limit: async () => ({ success: true }) });
@@ -902,7 +902,7 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     }
     expect(emailAdapter.sent).toHaveLength(10);
 
-    // Enlace #5 de WS_B (por debajo del tope de 10 por espacio), pero #11 de OWNER_ID en 1 hora -> BLOQUEADO por cuota por usuario.
+    // Enlace #5 de WS_B (por debajo del tope de 10 por espacio), pero #11 de OWNER_ID en 1 hora -> BLOQUEADO únicamente por userHourCount.
     const blockedCrossWs = await issueApprovalLinkAction(WS_B, {
       pieceIds: [pB.pieceId],
       ttlDays: 7,
@@ -913,36 +913,6 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
     expect(blockedCrossWs.data.emailDelivery).toEqual({ status: "rate_limited", recipientEmail: "rotacion@ejemplo.com" });
     expect(emailAdapter.sent).toHaveLength(10);
     await revokeApprovalLinkAction(WS_B, { linkId: blockedCrossWs.data.link.id });
-
-    // 2. Tope diario de 25 en 24 h (con 0 enlaces en la última hora para ADMIN_ID en WS_A).
-    asUser(ADMIN_ID, "admin@hubly.mx");
-    const threeHoursAgo = new Date(now - 3 * 60 * 60 * 1000).toISOString();
-    const expiresFuture = new Date(now + 5 * 24 * 60 * 60 * 1000).toISOString();
-    for (let i = 0; i < 25; i += 1) {
-      const linkId = randomUUID();
-      const hash = i.toString(16).padStart(64, "a");
-      await d1.binding
-        .prepare(
-          `INSERT INTO approval_links (id, workspace_id, brand_id, token_hash, label, created_by, created_at, expires_at)
-           VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
-        )
-        .bind(linkId, WS_A, BRAND_1, hash, ADMIN_ID, threeHoursAgo, expiresFuture)
-        .run();
-      await d1.binding
-        .prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = ? WHERE id = ?")
-        .bind(threeHoursAgo, ADMIN_ID, linkId)
-        .run();
-    }
-    const blockedBy24h = await issueApprovalLinkAction(WS_A, {
-      pieceIds: [pA.pieceId],
-      ttlDays: 7,
-      recipientEmail: "diario@ejemplo.com",
-    });
-    expect(blockedBy24h.ok).toBe(true);
-    if (!blockedBy24h.ok) return;
-    expect(blockedBy24h.data.emailDelivery).toEqual({ status: "rate_limited", recipientEmail: "diario@ejemplo.com" });
-    expect(emailAdapter.sent).toHaveLength(10);
-    await revokeApprovalLinkAction(WS_A, { linkId: blockedBy24h.data.link.id });
 
     // 3. Fallo de consulta de cuota en D1 -> falla cerrado sin enviar y devuelve `failed` (H2/H3).
     const origPrepare = d1.binding.prepare.bind(d1.binding);
@@ -977,5 +947,93 @@ describe("Portal público de aprobación del cliente, acciones del equipo y expo
       recipientEmail: "fallo-d1@ejemplo.com",
     });
     expect(emailAdapter.sent).toHaveLength(10);
+  });
+
+  it("regresión B1 (ADR 0020): aísla cada uno de los 3 topes restantes en D1 (wsHour, wsDay y userDay) sin solapamiento", async () => {
+    const emailAdapter = createInMemoryEmailAdapterForTests();
+    setEmailPortForTests(emailAdapter);
+    setApprovalEmailRateLimiterForTests({ limit: async () => ({ success: true }) });
+    process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = `${WS_A},${WS_B}`;
+
+    const seedRevokedLink = async (workspaceId: string, brandId: string | null, createdBy: string, createdAt: string, hashSeed: string) => {
+      const linkId = randomUUID();
+      const expiresAt = new Date(Date.parse(createdAt) + 5 * 24 * 60 * 60 * 1000).toISOString();
+      await d1.binding
+        .prepare(
+          `INSERT INTO approval_links (id, workspace_id, brand_id, token_hash, label, created_by, created_at, expires_at)
+           VALUES (?, ?, ?, ?, NULL, ?, ?, ?)`,
+        )
+        .bind(linkId, workspaceId, brandId, hashSeed.padStart(64, "b"), createdBy, createdAt, expiresAt)
+        .run();
+      await d1.binding
+        .prepare("UPDATE approval_links SET revoked_at = ?, revoked_by = ? WHERE id = ?")
+        .bind(createdAt, createdBy, linkId)
+        .run();
+    };
+
+    const now = Date.now();
+    const tenMinAgo = new Date(now - 10 * 60 * 1000).toISOString();
+    const threeHoursAgo = new Date(now - 3 * 60 * 60 * 1000).toISOString();
+    const pA = await seedPiece({ workspaceId: WS_A, brandId: BRAND_1, title: "Pieza Aislada A", body: "Copy A" });
+
+    // Caso 1 — Aísla SOLO `wsHourCount > 10`: 5 de OWNER_ID + 5 de ADMIN_ID en WS_A hace 10 min; intento 11 de OWNER_ID ->
+    // wsHour=11 (>10), wsDay=11 (<=25), userHour=6 (<=10), userDay=6 (<=25).
+    for (let i = 0; i < 5; i += 1) {
+      await seedRevokedLink(WS_A, BRAND_1, OWNER_ID, tenMinAgo, `1a${i}`);
+      await seedRevokedLink(WS_A, BRAND_1, ADMIN_ID, tenMinAgo, `1b${i}`);
+    }
+    asUser(OWNER_ID, "owner@hubly.mx");
+    const blockedWsHour = await issueApprovalLinkAction(WS_A, { pieceIds: [pA.pieceId], ttlDays: 7, recipientEmail: "wshour@ejemplo.com" });
+    expect(blockedWsHour.ok).toBe(true);
+    if (!blockedWsHour.ok) return;
+    expect(blockedWsHour.data.emailDelivery).toEqual({ status: "rate_limited", recipientEmail: "wshour@ejemplo.com" });
+    expect(emailAdapter.sent).toHaveLength(0);
+
+    // Caso 2 — Aísla SOLO `wsDayCount > 25`: espacio nuevo WS_B con OWNER_ID y ADMIN_ID, 13 enlaces de OWNER_ID + 12 de ADMIN_ID hace 3 h;
+    // intento de ADMIN_ID -> wsHour=1 (<=10), wsDay=26 (>25), userHour=1 (<=10), userDay=13 (<=25).
+    const nowIso = new Date(now).toISOString();
+    await d1.binding
+      .prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?), (?, ?, 'admin', ?)")
+      .bind(WS_B, OWNER_ID, nowIso, WS_B, ADMIN_ID, nowIso)
+      .run();
+    const pB = await seedPiece({ workspaceId: WS_B, brandId: null, title: "Pieza Aislada B", body: "Copy B" });
+    // Limpia enlaces de ADMIN_ID del caso 1 usando un tercer usuario admin limpio no es necesario si creamos un segundo admin,
+    // así garantizamos userHour=1 y userDay=13 exactos para ADMIN_2.
+    const admin2Id = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9";
+    seedTestUser(d1, { id: admin2Id, email: "admin2@hubly.mx", name: "Admin 2" });
+    await d1.binding
+      .prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'admin', ?)")
+      .bind(WS_B, admin2Id, nowIso)
+      .run();
+    for (let i = 0; i < 13; i += 1) await seedRevokedLink(WS_B, null, OUTSIDER_ID, threeHoursAgo, `2a${i.toString(16)}`);
+    for (let i = 0; i < 12; i += 1) await seedRevokedLink(WS_B, null, admin2Id, threeHoursAgo, `2b${i.toString(16)}`);
+    asUser(admin2Id, "admin2@hubly.mx");
+    const blockedWsDay = await issueApprovalLinkAction(WS_B, { pieceIds: [pB.pieceId], ttlDays: 7, recipientEmail: "wsday@ejemplo.com" });
+    expect(blockedWsDay.ok).toBe(true);
+    if (!blockedWsDay.ok) return;
+    expect(blockedWsDay.data.emailDelivery).toEqual({ status: "rate_limited", recipientEmail: "wsday@ejemplo.com" });
+    expect(emailAdapter.sent).toHaveLength(0);
+
+    // Caso 3 — Aísla SOLO `userDayCount > 25`: usuario nuevo MULTI_OWNER con 2 espacios limpios (WS_C y WS_D),
+    // 13 enlaces en WS_C + 12 enlaces en WS_D hace 3 h; intento en WS_D -> wsHour=1 (<=10), wsDay=13 (<=25), userHour=1 (<=10), userDay=26 (>25).
+    const multiOwnerId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8";
+    const wsC = "11111111-1111-4111-8111-111111111103";
+    const wsD = "11111111-1111-4111-8111-111111111104";
+    seedTestUser(d1, { id: multiOwnerId, email: "multi@hubly.mx", name: "Multi" });
+    await d1.binding.batch([
+      d1.binding.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia C', 'agencia-c', 'agency', ?, ?)").bind(wsC, nowIso, nowIso),
+      d1.binding.prepare("INSERT INTO workspaces (id, name, slug, kind, created_at, updated_at) VALUES (?, 'Agencia D', 'agencia-d', 'agency', ?, ?)").bind(wsD, nowIso, nowIso),
+      d1.binding.prepare("INSERT INTO workspace_members (workspace_id, user_id, role, created_at) VALUES (?, ?, 'owner', ?), (?, ?, 'owner', ?)").bind(wsC, multiOwnerId, nowIso, wsD, multiOwnerId, nowIso),
+    ]);
+    process.env.HUBLY_CONTENT_PILOT_WORKSPACE_IDS = `${wsC},${wsD}`;
+    const pD = await seedPiece({ workspaceId: wsD, brandId: null, title: "Pieza Aislada D", body: "Copy D" });
+    for (let i = 0; i < 13; i += 1) await seedRevokedLink(wsC, null, multiOwnerId, threeHoursAgo, `3a${i.toString(16)}`);
+    for (let i = 0; i < 12; i += 1) await seedRevokedLink(wsD, null, multiOwnerId, threeHoursAgo, `3b${i.toString(16)}`);
+    asUser(multiOwnerId, "multi@hubly.mx");
+    const blockedUserDay = await issueApprovalLinkAction(wsD, { pieceIds: [pD.pieceId], ttlDays: 7, recipientEmail: "userday@ejemplo.com" });
+    expect(blockedUserDay.ok).toBe(true);
+    if (!blockedUserDay.ok) return;
+    expect(blockedUserDay.data.emailDelivery).toEqual({ status: "rate_limited", recipientEmail: "userday@ejemplo.com" });
+    expect(emailAdapter.sent).toHaveLength(0);
   });
 });

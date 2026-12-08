@@ -35,7 +35,7 @@ export interface IssuedApprovalLinkActionData {
   approvalPath: string;
   /** URL absoluta lista para copiar una sola vez al emitir el enlace. */
   approvalUrl: string;
-  /** Resultado del envío opcional del enlace por correo (ADR 0018 v1.1). */
+  /** Resultado del envío opcional del enlace por correo (ADR 0020). */
   emailDelivery: ApprovalEmailDelivery;
 }
 
