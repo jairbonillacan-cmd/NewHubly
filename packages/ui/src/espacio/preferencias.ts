@@ -38,7 +38,7 @@ export type PreferenciasPatch = Partial<Omit<EspacioPreferencias, "paneles">> & 
 export const DEFAULT_PREFERENCIAS: EspacioPreferencias = {
   fondo: "contornos",
   opacidad: 80,
-  distribucion: "libre",
+  distribucion: "lado",
   paneles: { hoy: true, nota: true, notas: true },
 };
 

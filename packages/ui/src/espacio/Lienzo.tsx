@@ -112,8 +112,8 @@ const MENU = "hubly-pop-surface min-w-64 rounded-xl p-1.5 text-(--text-primary)"
 const ITEM = "flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm outline-none data-[focused]:bg-(--hover-acento)";
 const CONTROL = "size-(--dock-control) min-w-(--dock-control) text-(--text-secondary) data-[hovered]:text-(--text-primary)";
 const MODOS: { id: LayoutId; label: string; icon: IconName }[] = [
+  { id: "lado", label: "Vista estructurada", icon: "lado" },
   { id: "libre", label: "Lienzo libre", icon: "libre" },
-  { id: "lado", label: "Lado a lado", icon: "lado" },
 ];
 
 function Control({ icon, label, onPress }: { icon: IconName; label: string; onPress: () => void }) {

@@ -40,6 +40,7 @@ export interface HoyPanelProps {
   onChangeVisibility?: ((id: string, visibility: EspacioVisibility) => void) | undefined;
   onClearFilter: () => void;
   onClose?: (() => void) | undefined;
+  variante?: "glass" | "matte" | undefined;
   className?: string | undefined;
 }
 
@@ -93,7 +94,7 @@ const AVISO_BADGE: Record<EspacioAprobacionAviso["tipo"], { label: string; class
   vencido: { label: "Enlace vencido", className: "bg-(--status-danger-bg) text-(--status-danger-text)" },
 };
 
-export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, className }: HoyPanelProps) {
+export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion, onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose, variante = "glass", className }: HoyPanelProps) {
   const notesById = new Map(notes.map((note) => [note.id, note]));
   const hayPiezasEditorial = Boolean(
     !filter
@@ -116,6 +117,7 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       title={filter === "vencidos" ? "Hoy · solo vencidos" : filter === "hoy" ? "Hoy · solo para hoy" : "Hoy"}
       icon="hoy"
       onClose={onClose}
+      variante={variante}
       className={className}
       actions={
         (calendarioChip || filter) && (
@@ -139,6 +141,67 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
         )
       }
     >
+      {!filter && avisosAprobacion && avisosAprobacion.length > 0 && (
+        <section aria-labelledby="hoy-aprobacion-titulo" className="border-b border-(--border-subtle) px-4 pt-3 pb-2.5">
+          <h3 id="hoy-aprobacion-titulo" className="m-0 pb-2 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase">
+            Respuestas de clientes · {avisosAprobacion.length}
+          </h3>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {avisosAprobacion.map((aviso) => (
+              <li key={aviso.id}>
+                <button
+                  type="button"
+                  onClick={() => onAbrirPieza?.(aviso.pieceId)}
+                  className="hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-(--radius-control) bg-(--surface-raised) px-3 py-2 text-left text-sm shadow-(--shadow-soft) transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                >
+                  <span className="flex w-full min-w-0 items-center gap-2">
+                    {aviso.marcaColor && (
+                      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[aviso.marcaColor]}`} />
+                    )}
+                    <span className="min-w-0 grow truncate font-medium text-(--text-primary)">{aviso.titulo}</span>
+                    <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[aviso.canal].abbr}</span>
+                    <span className={`shrink-0 rounded-(--radius-pill) px-2 py-0.5 text-xs font-semibold ${AVISO_BADGE[aviso.tipo].className}`}>
+                      {AVISO_BADGE[aviso.tipo].label}
+                    </span>
+                  </span>
+                  <span className="w-full truncate text-xs text-(--text-secondary)">{aviso.detalle}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {hayPiezasEditorial && contenidoResumen && (
+        <section aria-labelledby="hoy-piezas-titulo" className="border-b border-(--border-subtle) px-4 pt-3 pb-2.5">
+          <h3 id="hoy-piezas-titulo" className="m-0 pb-2 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase">
+            Piezas para hoy y en revisión
+          </h3>
+          <ul className="m-0 flex list-none flex-col gap-1 p-0">
+            {[...contenidoResumen.paraHoyOAtrasadas, ...contenidoResumen.enRevision].map((pieza) => (
+              <li key={pieza.id}>
+                <button
+                  type="button"
+                  onClick={() => onAbrirPieza?.(pieza.id)}
+                  className="hubly-pressable flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-(--radius-control) bg-(--surface-raised) px-3 py-2 text-left text-sm shadow-(--shadow-soft) transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                >
+                  {pieza.marcaColor && (
+                    <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />
+                  )}
+                  <span className="min-w-0 grow truncate font-medium text-(--text-primary)">{pieza.titulo}</span>
+                  <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[pieza.canal].abbr}</span>
+                  {pieza.atrasada ? (
+                    <span className="shrink-0 rounded-(--radius-pill) bg-(--status-danger-bg) px-2 py-0.5 text-xs font-semibold text-(--status-danger-text)">Atrasada</span>
+                  ) : (
+                    <span className={`shrink-0 rounded-(--radius-pill) px-2 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+                      {ESTADO_PIEZA_LABEL[pieza.estado]}
+                    </span>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {nothingToday && !filter && (
         <div className="hubly-pop flex items-center gap-4 px-4 pt-4 pb-2">
           <Hubi pose={finishedToday ? "celebrar" : "ideas"} tamano={64} decorativo className="hubly-float" />
@@ -163,67 +226,6 @@ export function HoyPanel({ todos, notes, todayDate, filter, recentlyDone, freshI
       ))}
       {filter && grouped.length === 0 && (
         <p className="m-0 px-4 py-6 text-sm text-(--text-secondary)">{filter === "vencidos" ? "No tienes nada vencido." : "No tienes pendientes para hoy."}</p>
-      )}
-      {!filter && avisosAprobacion && avisosAprobacion.length > 0 && (
-        <section aria-labelledby="hoy-aprobacion-titulo" className="border-t border-(--glass-line) px-4 pt-3 pb-2">
-          <h3 id="hoy-aprobacion-titulo" className="m-0 pb-2 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase">
-            Respuestas de clientes · {avisosAprobacion.length}
-          </h3>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {avisosAprobacion.map((aviso) => (
-              <li key={aviso.id}>
-                <button
-                  type="button"
-                  onClick={() => onAbrirPieza?.(aviso.pieceId)}
-                  className="hubly-press flex min-h-11 w-full min-w-0 cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 text-left text-sm transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
-                >
-                  <span className="flex w-full min-w-0 items-center gap-2">
-                    {aviso.marcaColor && (
-                      <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[aviso.marcaColor]}`} />
-                    )}
-                    <span className="min-w-0 grow truncate font-medium text-(--text-primary)">{aviso.titulo}</span>
-                    <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[aviso.canal].abbr}</span>
-                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${AVISO_BADGE[aviso.tipo].className}`}>
-                      {AVISO_BADGE[aviso.tipo].label}
-                    </span>
-                  </span>
-                  <span className="w-full truncate text-xs text-(--text-secondary)">{aviso.detalle}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-      {hayPiezasEditorial && contenidoResumen && (
-        <section aria-labelledby="hoy-piezas-titulo" className="border-t border-(--glass-line) px-4 pt-3 pb-2">
-          <h3 id="hoy-piezas-titulo" className="m-0 pb-2 text-xs font-semibold tracking-(--tracking-wider) text-(--text-muted) uppercase">
-            Piezas para hoy y en revisión
-          </h3>
-          <ul className="m-0 flex list-none flex-col gap-1 p-0">
-            {[...contenidoResumen.paraHoyOAtrasadas, ...contenidoResumen.enRevision].map((pieza) => (
-              <li key={pieza.id}>
-                <button
-                  type="button"
-                  onClick={() => onAbrirPieza?.(pieza.id)}
-                  className="hubly-press flex min-h-11 w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 text-left text-sm transition-colors duration-(--motion-fast) ease-(--motion-ease) hover:bg-(--hover-acento) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
-                >
-                  {pieza.marcaColor && (
-                    <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />
-                  )}
-                  <span className="min-w-0 grow truncate font-medium text-(--text-primary)">{pieza.titulo}</span>
-                  <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[pieza.canal].abbr}</span>
-                  {pieza.atrasada ? (
-                    <span className="shrink-0 rounded-md bg-(--status-danger-bg) px-1.5 py-0.5 text-xs font-semibold text-(--status-danger-text)">Atrasada</span>
-                  ) : (
-                    <span className={`shrink-0 rounded-md px-1.5 py-0.5 text-xs font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
-                      {ESTADO_PIEZA_LABEL[pieza.estado]}
-                    </span>
-                  )}
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
       )}
       {!filter && done.length > 0 && (
         <Disclosure className="border-t border-(--glass-line) px-1 pb-2">

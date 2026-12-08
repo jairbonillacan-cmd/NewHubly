@@ -159,7 +159,7 @@ export const updateUserPreferencesSchema = userPreferencesSchema
   .partial()
   .refine((patch) => Object.keys(patch).length > 0, 'No hay preferencias que guardar');
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
-  wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'free', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light',
+  wallpaper: 'contornos', panelOpacity: 80, layoutMode: 'side_by_side', visiblePanels: ['today', 'open_note', 'pinned_notes'], theme: 'light',
   onboardingCompletedAt: null,
 };
 

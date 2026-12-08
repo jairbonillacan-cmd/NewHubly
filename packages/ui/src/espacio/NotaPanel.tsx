@@ -52,13 +52,14 @@ export interface NotaPanelProps {
   onCreateNote: () => void;
   onChangeVisibility?: ((id: string, visibility: EspacioVisibility) => void) | undefined;
   onClose?: (() => void) | undefined;
+  variante?: "glass" | "matte" | undefined;
   className?: string | undefined;
 }
 
 const SAVE_LABEL: Record<NoteSaveState, string> = { saved: "Guardado", saving: "Guardando…", error: "No se guardó" };
 
 /** Panel «Nota abierta» (#75): edición con guardado automático, pendiente desde la nota, fijar y archivar. */
-export function NotaPanel({ note, linkedTodos, saveState, onSave, onTogglePin, onToggleArchive, onCreateTodoFromNote, onCreateNote, onChangeVisibility, onClose, className }: NotaPanelProps) {
+export function NotaPanel({ note, linkedTodos, saveState, onSave, onTogglePin, onToggleArchive, onCreateTodoFromNote, onCreateNote, onChangeVisibility, onClose, variante = "glass", className }: NotaPanelProps) {
   const [title, setTitle] = useState(note?.title ?? "");
   const [content, setContent] = useState(note?.content ?? "");
   const scheduler = useRef<ReturnType<typeof createNoteAutosaveScheduler> | null>(null);
@@ -89,7 +90,7 @@ export function NotaPanel({ note, linkedTodos, saveState, onSave, onTogglePin, o
 
   if (!note) {
     return (
-      <GlassPanel id="panel-nota" title="Nota abierta" icon="nota" onClose={onClose} className={className} retraso={1}>
+      <GlassPanel id="panel-nota" title="Nota abierta" icon="nota" onClose={onClose} variante={variante} className={className} retraso={1}>
         <div className="flex flex-col items-start gap-3 px-5 py-6">
           <p className="m-0 text-sm leading-relaxed text-(--text-secondary)">Abre una nota desde «Notas» o crea una nueva para apuntar acuerdos e ideas.</p>
           <Button variant="primary" size="sm" onPress={onCreateNote}>
@@ -106,16 +107,24 @@ export function NotaPanel({ note, linkedTodos, saveState, onSave, onTogglePin, o
       title={note.title || "Nota sin título"}
       icon="nota"
       onClose={onClose}
+      variante={variante}
       className={className}
       retraso={1}
       actions={
-        <span aria-live="polite" className={`text-xs ${saveState === "error" ? "text-(--status-danger-text)" : "text-(--text-muted)"}`}>
+        <span aria-live="polite" className={`inline-flex items-center gap-1.5 text-xs ${saveState === "error" ? "text-(--status-danger-text)" : "text-(--text-muted)"}`}>
           {saveState === "error" ? (
             <Button size="sm" variant="danger-soft" onPress={() => onSave(note.id, title, content)}>
               {SAVE_LABEL.error} · Reintentar
             </Button>
           ) : (
-            SAVE_LABEL[saveState]
+            <>
+              <span
+                aria-hidden="true"
+                data-nota-guardado={saveState}
+                className={`size-1.5 shrink-0 rounded-full ${saveState === "saving" ? "bg-(--accent-primary)" : "bg-(--status-success-text)"}`}
+              />
+              <span>{SAVE_LABEL[saveState]}</span>
+            </>
           )}
         </span>
       }
