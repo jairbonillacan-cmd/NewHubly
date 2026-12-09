@@ -2,7 +2,7 @@
 
 import { Button, Chip, Dropdown, Input, Label, ListBox, Select, Switch, TextField } from "@heroui/react";
 import { useEffect, useId, useMemo, useState, type FormEvent, type ReactNode } from "react";
-import { Tab, TabList, TabPanel, Tabs } from "react-aria-components";
+import { Dialog, Heading, Modal, ModalOverlay, Tab, TabList, TabPanel, Tabs } from "react-aria-components";
 import { Hubi } from "../components/brand/Hubi";
 import { accionEstado, formatMomentoHistorial, type PiezaHistorialEntrada } from "../calendario/PiezaDetalleDialog";
 import { fechaPiezaValida } from "../calendario/PiezaFormDialog";
@@ -17,7 +17,10 @@ import {
   type CalendarioEstadoPieza,
 } from "../calendario/types";
 import { Icon } from "../espacio/icons";
+import { SegmentedPillTabs } from "../espacio/SegmentedPillTabs";
+import { EmptyWell, IconSquircle, MatteCard, MetaChip, PageHeader, PillButton } from "../primitives";
 import { BibliotecaMedios } from "./BibliotecaMedios";
+import { VistaPreviaPieza } from "./VistaPreviaPieza";
 import {
   CONTENIDO_BODY_MAX,
   CONTENIDO_COMMENT_MAX,
@@ -44,6 +47,13 @@ const CANALES = Object.keys(CANAL_INFO) as CalendarioCanal[];
 const ESTADOS_V1: readonly CalendarioEstadoPieza[] = ["idea", "borrador", "revision", "aprobacion_cliente", "aprobada", "publicada"];
 
 export type ContenidoPestana = "piezas" | "medios";
+export type ContenidoVista = "lista" | "tablero";
+
+const VISTA_STORAGE_KEY = "hubly-contenido-vista";
+const VISTA_OPCIONES: readonly { id: ContenidoVista; label: string }[] = [
+  { id: "lista", label: "Lista" },
+  { id: "tablero", label: "Tablero" },
+];
 
 export interface ContenidoPanelProps {
   todayDate: string;
@@ -92,6 +102,8 @@ export interface ContenidoPanelProps {
   onEliminarMedio: (assetId: string) => Promise<string | null>;
   /** Sección extra del detalle de la pieza activa, tras el cambio de estado (aprobación del cliente). */
   seccionDetalle?: ReactNode | undefined;
+  /** Vista inicial de la pestaña Piezas (Lista partida o Tablero Kanban por estado). */
+  vistaInicial?: ContenidoVista | undefined;
 }
 
 const normalizar = (texto: string) => texto.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
@@ -115,14 +127,35 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
     onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario,
     medios, usoMedios, mediosError, mediosFiltroMarcaId, mediosFiltroUso, mediosMostrarArchivados,
     onMediosFiltroMarca, onMediosFiltroUso, onMediosToggleArchivados, onMediosReintentar,
-    onSubirMedio, onArchivarMedio, onVisibilidadMedio, onEliminarMedio, seccionDetalle,
+    onSubirMedio, onArchivarMedio, onVisibilidadMedio, onEliminarMedio, seccionDetalle, vistaInicial,
   } = props;
 
   const [pestana, setPestana] = useState<ContenidoPestana>("piezas");
+  const [vista, setVista] = useState<ContenidoVista>(vistaInicial ?? "lista");
+  const [modalPiezaAbierto, setModalPiezaAbierto] = useState(false);
   const [busqueda, setBusqueda] = useState("");
   const [filtroMarca, setFiltroMarca] = useState<string | null>(null);
   const [filtroEstado, setFiltroEstado] = useState<CalendarioEstadoPieza | null>(null);
   const [filtroCanal, setFiltroCanal] = useState<CalendarioCanal | null>(null);
+
+  useEffect(() => {
+    if (vistaInicial !== undefined) return;
+    try {
+      const saved = localStorage.getItem(VISTA_STORAGE_KEY);
+      if (saved === "tablero" || saved === "lista") setVista(saved);
+    } catch { /* sin almacenamiento local */ }
+  }, [vistaInicial]);
+
+  const cambiarVista = (next: ContenidoVista) => {
+    setVista(next);
+    if (next === "lista") setModalPiezaAbierto(false);
+    try { localStorage.setItem(VISTA_STORAGE_KEY, next); } catch { /* solo en memoria */ }
+  };
+
+  const abrirDesdeTablero = (pieceId: string) => {
+    onSeleccionarPieza(pieceId);
+    setModalPiezaAbierto(true);
+  };
 
   const piezasFiltradas = useMemo(() => {
     const lista = piezas ?? [];
@@ -148,60 +181,81 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
   const hayFiltros = Boolean(busqueda.trim() || filtroMarca || filtroEstado || filtroCanal);
 
   return (
-    <section aria-labelledby="contenido-titulo" className="hubly-glass hubly-ui-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
-      <header className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 grow flex-col">
-          <h2 id="contenido-titulo" className="m-0 text-xl font-bold tracking-(--tracking-tight)">Contenido</h2>
-          <p className="m-0 text-sm text-(--text-secondary)">
-            Redacta copy, adjunta medios de tus marcas y revisa cada pieza antes de publicar.
-          </p>
-        </div>
-        {cargando && <span role="status" className="text-xs text-(--text-muted)">Actualizando…</span>}
-        {exportar && (
-          <Dropdown>
-            <Button variant="outline" className="min-h-11 gap-1.5 text-sm">
-              <Icon name="descargar" className="size-4" />Exportar
-            </Button>
-            <Dropdown.Popover placement="bottom end" className="hubly-pop-surface hubly-popover-scroll min-w-48 rounded-xl p-1.5 text-(--text-primary)">
-              <Dropdown.Menu
-                aria-label="Exportar contenido"
-                onAction={(key) => {
-                  if (key === "json" || key === "md" || key === "ics") descargarEnlace(exportar[key]);
-                }}
-              >
-                <Dropdown.Item id="json" className="min-h-11">Descargar JSON</Dropdown.Item>
-                <Dropdown.Item id="md" className="min-h-11">Descargar Markdown</Dropdown.Item>
-                <Dropdown.Item id="ics" className="min-h-11">Descargar calendario (.ics)</Dropdown.Item>
-              </Dropdown.Menu>
-            </Dropdown.Popover>
-          </Dropdown>
+    <section aria-labelledby="contenido-titulo" className="hubly-flow-in flex min-h-96 grow flex-col gap-5">
+      <PageHeader
+        titleId="contenido-titulo"
+        title="Contenido"
+        status={cargando ? <span role="status" className="text-xs text-(--text-muted)">Actualizando…</span> : undefined}
+        actions={(
+          <>
+            {exportar && (
+              <Dropdown>
+                <Dropdown.Trigger
+                  aria-label="Exportar contenido"
+                  className="hubly-pill-control min-h-11 px-4 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                  data-tone="subtle"
+                >
+                  <Icon name="descargar" className="size-4" />
+                  <span>Exportar</span>
+                </Dropdown.Trigger>
+                <Dropdown.Popover placement="bottom end" className="hubly-pop-surface hubly-popover-scroll min-w-48 rounded-(--radius-card) p-1.5 text-(--text-primary)">
+                  <Dropdown.Menu
+                    aria-label="Exportar contenido"
+                    onAction={(key) => {
+                      if (key === "json" || key === "md" || key === "ics") descargarEnlace(exportar[key]);
+                    }}
+                  >
+                    <Dropdown.Item id="json" className="min-h-11">Descargar JSON</Dropdown.Item>
+                    <Dropdown.Item id="md" className="min-h-11">Descargar Markdown</Dropdown.Item>
+                    <Dropdown.Item id="ics" className="min-h-11">Descargar calendario (.ics)</Dropdown.Item>
+                  </Dropdown.Menu>
+                </Dropdown.Popover>
+              </Dropdown>
+            )}
+            {puedeCrear && onNuevaPieza && (
+              <PillButton tone="primary" onClick={onNuevaPieza}>
+                <Icon name="mas" className="size-4" />
+                <span>Nueva pieza</span>
+              </PillButton>
+            )}
+          </>
         )}
-        {puedeCrear && onNuevaPieza && (
-          <Button variant="primary" className="min-h-11" onPress={onNuevaPieza}>Nueva pieza</Button>
-        )}
-      </header>
+      />
 
       <Tabs selectedKey={pestana} onSelectionChange={(key) => setPestana(key as ContenidoPestana)} className="flex grow flex-col gap-4">
-        <TabList aria-label="Secciones de contenido" className="flex flex-nowrap gap-1 self-start overflow-x-auto rounded-xl bg-(--glass-hover) p-1">
-          {([
-            ["piezas", `Piezas${piezas !== null ? ` · ${piezas.length}` : ""}`],
-            ["medios", `Biblioteca de medios${medios !== null ? ` · ${medios.length}` : ""}`],
-          ] as const).map(([id, texto]) => (
-            <Tab
-              key={id}
-              id={id}
-              className={({ isSelected, isFocusVisible }) => `hubly-press flex min-h-11 shrink-0 cursor-pointer items-center rounded-lg border px-3 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary) bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--bento-card-shadow)" : "border-transparent text-(--text-secondary) hover:text-(--text-primary)"}`}
-            >
-              {texto}
-            </Tab>
-          ))}
-        </TabList>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <TabList aria-label="Secciones de contenido" className="flex flex-nowrap gap-1 self-start overflow-x-auto rounded-(--radius-pill) bg-(--surface-subtle) p-1">
+            {([
+              ["piezas", `Piezas${piezas !== null ? ` · ${piezas.length}` : ""}`],
+              ["medios", `Biblioteca de medios${medios !== null ? ` · ${medios.length}` : ""}`],
+            ] as const).map(([id, texto]) => (
+              <Tab
+                key={id}
+                id={id}
+                className={({ isSelected, isFocusVisible }) => `hubly-pressable flex min-h-10 shrink-0 cursor-pointer items-center rounded-(--radius-pill) border border-transparent px-4 text-sm outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) font-semibold text-(--text-primary) shadow-(--shadow-soft)" : "text-(--text-secondary) hover:text-(--text-primary)"}`}
+              >
+                {texto}
+              </Tab>
+            ))}
+          </TabList>
+
+          {pestana === "piezas" && (
+            <SegmentedPillTabs<ContenidoVista>
+              label="Vista de piezas"
+              size="sm"
+              value={vista}
+              onChange={cambiarVista}
+              options={VISTA_OPCIONES}
+              className="bg-(--surface-subtle)"
+            />
+          )}
+        </div>
 
         <TabPanel id="piezas" className="flex grow flex-col gap-4 outline-none">
           <div role="search" aria-label="Filtrar piezas de contenido" className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))_auto]">
             <TextField value={busqueda} onChange={setBusqueda} className="min-w-0">
               <Label className="sr-only">Buscar piezas</Label>
-              <Input type="search" placeholder="Buscar por título, copy, marca o campaña…" className="min-h-11" />
+              <Input type="search" placeholder="Buscar por título, copy, marca o campaña…" className="min-h-11 rounded-(--radius-pill)" />
             </TextField>
 
             <Select
@@ -210,8 +264,8 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
               onSelectionChange={(k) => setFiltroMarca(k === null || k === TODAS ? null : String(k))}
               className="min-w-0"
             >
-              <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+              <Select.Trigger className="min-h-11 w-full rounded-(--radius-pill)"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary)">
                 <ListBox>
                   <ListBox.Item id={TODAS} textValue="Todas las marcas">Todas las marcas<ListBox.ItemIndicator /></ListBox.Item>
                   {marcas.map((m) => (
@@ -227,8 +281,8 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
               onSelectionChange={(k) => setFiltroEstado(k === null || k === TODAS ? null : (String(k) as CalendarioEstadoPieza))}
               className="min-w-0"
             >
-              <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+              <Select.Trigger className="min-h-11 w-full rounded-(--radius-pill)"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary)">
                 <ListBox>
                   <ListBox.Item id={TODAS} textValue="Todos los estados">Todos los estados<ListBox.ItemIndicator /></ListBox.Item>
                   {ESTADOS_V1.map((e) => (
@@ -244,8 +298,8 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
               onSelectionChange={(k) => setFiltroCanal(k === null || k === TODAS ? null : (String(k) as CalendarioCanal))}
               className="min-w-0"
             >
-              <Select.Trigger className="min-h-11 w-full"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
-              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-xl p-1 text-(--text-primary)">
+              <Select.Trigger className="min-h-11 w-full rounded-(--radius-pill)"><Select.Value className="truncate" /><Select.Indicator /></Select.Trigger>
+              <Select.Popover className="hubly-pop-surface hubly-popover-scroll rounded-(--radius-card) p-1 text-(--text-primary)">
                 <ListBox>
                   <ListBox.Item id={TODAS} textValue="Todos los canales">Todos los canales<ListBox.ItemIndicator /></ListBox.Item>
                   {CANALES.map((c) => (
@@ -283,59 +337,196 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
               </div>
             )
           ) : piezas.length === 0 ? (
-            <div className="flex grow flex-col items-center justify-center gap-3 py-10 text-center">
-              <Hubi pose="ideas" tamano={110} decorativo />
-              <h3 className="m-0 text-lg font-bold">Aún no hay piezas editoriales</h3>
-              <p className="m-0 max-w-sm text-sm text-(--text-secondary)">
-                {puedeCrear
-                  ? "Crea tu primera pieza para escribir su copy, adjuntar medios y llevarla a aprobación."
-                  : "Cuando el equipo cree piezas editoriales, aparecerán aquí."}
-              </p>
-              {puedeCrear && onNuevaPieza && (
-                <Button variant="primary" className="min-h-11" onPress={onNuevaPieza}>Crear la primera pieza</Button>
+            <EmptyWell
+              visual={<Hubi pose="ideas" tamano={110} decorativo />}
+              title="Aún no hay piezas editoriales"
+              description={puedeCrear
+                ? "Crea tu primera pieza para escribir su copy, adjuntar medios y llevarla a aprobación."
+                : "Cuando el equipo cree piezas editoriales, aparecerán aquí."}
+              action={puedeCrear && onNuevaPieza ? (
+                <PillButton tone="primary" onClick={onNuevaPieza}>
+                  <Icon name="mas" className="size-4" />
+                  <span>Crear la primera pieza</span>
+                </PillButton>
+              ) : undefined}
+            />
+          ) : vista === "tablero" ? (
+            <div data-contenido-vista="tablero" className="hubly-flow-in flex grow flex-col gap-3">
+              {piezasFiltradas.length === 0 ? (
+                <EmptyWell compact title="Ninguna pieza coincide con los filtros actuales." />
+              ) : (
+                <div
+                  role="region"
+                  aria-label="Tablero de piezas por estado"
+                  className="grid auto-cols-[minmax(var(--kanban-col-min),1fr)] grid-flow-col gap-3.5 overflow-x-auto pb-2"
+                >
+                  {ESTADOS_V1.map((estado, colIdx) => {
+                    const columna = piezasFiltradas.filter((p) => p.estado === estado);
+                    return (
+                      <MatteCard
+                        key={estado}
+                        as="section"
+                        variant="tray"
+                        staggerIndex={colIdx}
+                        data-kanban-col={estado}
+                        aria-label={`Columna ${ESTADO_PIEZA_LABEL[estado]} (${columna.length})`}
+                        className="flex min-h-80 flex-col gap-2.5 p-3.5"
+                      >
+                        <header className="flex items-center justify-between gap-2 px-1">
+                          <span className="text-sm font-medium text-(--text-primary)">
+                            {ESTADO_PIEZA_LABEL[estado]}
+                          </span>
+                          <span className="text-xs font-medium text-(--text-muted) tabular-nums">
+                            {columna.length}
+                          </span>
+                        </header>
+                        {columna.length === 0 ? (
+                          <div className="flex min-h-24 items-center justify-center rounded-(--radius-card) border border-(--border-subtle) px-3 py-4 text-center text-xs text-(--text-muted)">
+                            Sin piezas
+                          </div>
+                        ) : (
+                          <ul className="m-0 flex list-none flex-col gap-2 p-0">
+                            {columna.map((pieza, idx) => {
+                              const atrasada = esPiezaAtrasada({ fecha: pieza.fecha, estado: pieza.estado }, todayDate);
+                              const extracto = pieza.body.trim();
+                              return (
+                                <MatteCard key={pieza.id} as="li" variant="raised" interactive staggerIndex={idx} className="overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() => abrirDesdeTablero(pieza.id)}
+                                    className="flex w-full min-w-0 cursor-pointer flex-col gap-2 border-0 bg-transparent p-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
+                                  >
+                                    <div className="flex w-full min-w-0 items-start justify-between gap-2">
+                                      <span className="min-w-0 text-sm font-medium text-(--text-primary)">{pieza.titulo}</span>
+                                      <MetaChip>{CANAL_INFO[pieza.canal].abbr}</MetaChip>
+                                    </div>
+                                    {extracto && (
+                                      <p className="m-0 line-clamp-2 text-xs leading-relaxed text-(--text-secondary)">
+                                        {extracto}
+                                      </p>
+                                    )}
+                                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs">
+                                      {atrasada && <MetaChip tone="danger">Atrasada</MetaChip>}
+                                      {pieza.marcaNombre && (
+                                        <MetaChip dotClassName={pieza.marcaColor ? MARCA_COLOR_BG[pieza.marcaColor] : undefined}>
+                                          {pieza.marcaNombre}
+                                        </MetaChip>
+                                      )}
+                                      <span className="ml-auto shrink-0 text-(--text-muted) tabular-nums">{pieza.fecha}</span>
+                                    </div>
+                                  </button>
+                                </MatteCard>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </MatteCard>
+                    );
+                  })}
+                </div>
+              )}
+
+              {modalPiezaAbierto && piezaActiva && (
+                <ModalOverlay
+                  isOpen
+                  onOpenChange={(open) => { if (!open) setModalPiezaAbierto(false); }}
+                  isDismissable
+                  className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs"
+                >
+                  <Modal className="hubly-sheet-enter hubly-modal w-full max-w-3xl">
+                    <Dialog
+                      aria-label={`Detalle de ${piezaActiva.titulo}`}
+                      className="hubly-pop-surface flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) text-(--text-primary) shadow-(--shadow-modal) outline-none"
+                    >
+                      <div className="flex shrink-0 items-center gap-3 border-b border-(--border-subtle) px-5 py-4">
+                        <IconSquircle
+                          tone="subtle"
+                          size="sm"
+                          label="Cerrar detalle de la pieza"
+                          onClick={() => setModalPiezaAbierto(false)}
+                          className="rounded-(--radius-pill)"
+                        >
+                          <Icon name="cerrar" className="size-4" />
+                        </IconSquircle>
+                        <Heading slot="title" className="m-0 min-w-0 grow truncate text-base font-medium tracking-(--tracking-tight)">
+                          {piezaActiva.titulo}
+                        </Heading>
+                        <MetaChip>{CANAL_INFO[piezaActiva.canal].label}</MetaChip>
+                      </div>
+                      <div className="min-h-0 grow overflow-y-auto p-4 sm:p-5">
+                        <CompositorPieza
+                          key={piezaActiva.id}
+                          pieza={piezaActiva}
+                          todayDate={todayDate}
+                          marcas={marcas}
+                          personas={personas}
+                          usuarioId={usuarioId}
+                          puedeCompartir={puedeCompartir}
+                          puedeSubirMedios={puedeSubirMedios}
+                          siguientesEstados={siguientesEstados}
+                          mediosAdjuntos={detalleMedios}
+                          mediosBiblioteca={medios ?? []}
+                          comentarios={detalleComentarios}
+                          historial={detalleHistorial}
+                          conflictoVersion={conflictoVersion}
+                          onRecargarPieza={onRecargarPieza}
+                          onGuardar={(payload) => onGuardarPieza(piezaActiva.id, payload)}
+                          onCambiarEstado={(estado) => onCambiarEstado(piezaActiva.id, estado)}
+                          onEliminar={async () => {
+                            const err = await onEliminarPieza(piezaActiva.id);
+                            if (!err) setModalPiezaAbierto(false);
+                            return err;
+                          }}
+                          onAdjuntarMedio={(assetId) => onAdjuntarMedio(piezaActiva.id, assetId)}
+                          onDesadjuntarMedio={(assetId) => onDesadjuntarMedio(piezaActiva.id, assetId)}
+                          onCrearComentario={(body) => onCrearComentario(piezaActiva.id, body)}
+                          onEliminarComentario={(commentId) => onEliminarComentario(piezaActiva.id, commentId)}
+                          onIrABiblioteca={() => { setModalPiezaAbierto(false); setPestana("medios"); }}
+                          seccionExtra={seccionDetalle}
+                          enModal
+                        />
+                      </div>
+                    </Dialog>
+                  </Modal>
+                </ModalOverlay>
               )}
             </div>
           ) : (
-            <div className="grid grow grid-cols-1 gap-4 lg:grid-cols-12">
+            <div data-contenido-vista="lista" className="hubly-flow-in grid grow grid-cols-1 gap-4 lg:grid-cols-12">
               <ul aria-label="Lista de piezas" className="m-0 flex list-none flex-col gap-2 p-0 lg:col-span-4">
                 {piezasFiltradas.length === 0 ? (
-                  <li className="rounded-xl border border-(--glass-line) bg-(--surface-raised) p-4 text-sm text-(--text-secondary)">
-                    Ninguna pieza coincide con los filtros actuales.
+                  <li>
+                    <EmptyWell compact title="Ninguna pieza coincide con los filtros actuales." />
                   </li>
-                ) : piezasFiltradas.map((pieza) => {
+                ) : piezasFiltradas.map((pieza, idx) => {
                   const activa = pieza.id === piezaSeleccionadaId;
                   const atrasada = esPiezaAtrasada({ fecha: pieza.fecha, estado: pieza.estado }, todayDate);
                   return (
-                    <li key={pieza.id}>
+                    <MatteCard key={pieza.id} as="li" variant="raised" interactive staggerIndex={idx} className={`overflow-hidden ${activa ? "border-(--action-primary)" : ""}`}>
                       <button
                         type="button"
                         aria-pressed={activa}
                         onClick={() => onSeleccionarPieza(pieza.id)}
-                        className={`hubly-press flex w-full min-w-0 cursor-pointer flex-col gap-1.5 rounded-xl border p-3 text-left transition-colors duration-(--motion-fast) ease-(--motion-ease) focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color) ${activa ? "border-(--accent-primary) bg-(--surface-raised) shadow-(--bento-card-shadow)" : "border-(--glass-line) bg-(--surface-raised) hover:border-(--glass-line-strong)"}`}
+                        className="flex w-full min-w-0 cursor-pointer flex-col gap-1.5 border-0 bg-transparent p-3.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-(--focus-ring-color)"
                       >
                         <div className="flex w-full min-w-0 items-center justify-between gap-2">
-                          <span className="min-w-0 truncate text-sm font-semibold text-(--text-primary)">{pieza.titulo}</span>
-                          <span className="shrink-0 text-xs font-semibold text-(--text-muted)">{CANAL_INFO[pieza.canal].abbr}</span>
+                          <span className="min-w-0 truncate text-sm font-medium text-(--text-primary)">{pieza.titulo}</span>
+                          <MetaChip>{CANAL_INFO[pieza.canal].abbr}</MetaChip>
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-                          <span className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+                          <span className={`inline-flex items-center rounded-(--radius-pill) px-2 py-0.5 font-medium ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
                             {ESTADO_PIEZA_LABEL[pieza.estado]}
                           </span>
-                          {atrasada && (
-                            <span className="rounded-md bg-(--status-danger-bg) px-1.5 py-0.5 font-semibold text-(--status-danger-text)">Atrasada</span>
-                          )}
+                          {atrasada && <MetaChip tone="danger">Atrasada</MetaChip>}
                           {pieza.marcaNombre && (
-                            <span className="inline-flex min-w-0 items-center gap-1 text-(--text-secondary)">
-                              {pieza.marcaColor && (
-                                <span aria-hidden="true" className={`size-2 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />
-                              )}
-                              <span className="truncate">{pieza.marcaNombre}</span>
-                            </span>
+                            <MetaChip dotClassName={pieza.marcaColor ? MARCA_COLOR_BG[pieza.marcaColor] : undefined}>
+                              {pieza.marcaNombre}
+                            </MetaChip>
                           )}
-                          <span className="ml-auto shrink-0 text-(--text-muted)">{pieza.fecha}</span>
+                          <span className="ml-auto shrink-0 text-(--text-muted) tabular-nums">{pieza.fecha}</span>
                         </div>
                       </button>
-                    </li>
+                    </MatteCard>
                   );
                 })}
               </ul>
@@ -369,10 +560,10 @@ export function ContenidoPanel(props: ContenidoPanelProps) {
                     seccionExtra={seccionDetalle}
                   />
                 ) : (
-                  <div className="flex min-h-72 flex-col items-center justify-center gap-2 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-6 text-center">
-                    <p className="m-0 text-sm font-semibold text-(--text-primary)">Selecciona una pieza de la lista</p>
-                    <p className="m-0 text-xs text-(--text-secondary)">Aquí podrás redactar el copy, adjuntar medios y dejar comentarios internos.</p>
-                  </div>
+                  <EmptyWell
+                    title="Selecciona una pieza de la lista"
+                    description="Aquí podrás redactar el copy, adjuntar medios y dejar comentarios internos."
+                  />
                 )}
               </div>
             </div>
@@ -433,17 +624,21 @@ interface CompositorPiezaProps {
   onEliminarComentario: (commentId: string) => Promise<string | null>;
   onIrABiblioteca: () => void;
   seccionExtra?: ReactNode | undefined;
+  enModal?: boolean | undefined;
 }
+
+type CompositorVista = "componer" | "preview" | "actividad";
 
 function CompositorPieza({
   pieza, todayDate, marcas, personas, usuarioId, puedeCompartir, puedeSubirMedios,
   siguientesEstados, mediosAdjuntos, mediosBiblioteca, comentarios, historial, conflictoVersion,
   onRecargarPieza, onGuardar, onCambiarEstado, onEliminar,
-  onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario, onIrABiblioteca, seccionExtra,
+  onAdjuntarMedio, onDesadjuntarMedio, onCrearComentario, onEliminarComentario, onIrABiblioteca, seccionExtra, enModal = false,
 }: CompositorPiezaProps) {
   const copyId = useId();
   const briefId = useId();
   const commentId = useId();
+  const [vistaCompositor, setVistaCompositor] = useState<CompositorVista>("componer");
 
   const [titulo, setTitulo] = useState(pieza.titulo);
   const [body, setBody] = useState(pieza.body);
@@ -561,37 +756,190 @@ function CompositorPieza({
     else setNuevoComentario("");
   };
 
+  const marcaSeleccionada = useMemo(
+    () => (marcaId ? marcas.find((m) => m.id === marcaId) ?? null : null),
+    [marcaId, marcas],
+  );
+  const mediosPreview = useMemo(
+    () => (mediosAdjuntos ?? []).map((m) => ({
+      id: m.id,
+      url: m.url,
+      tipo: m.mimeType.startsWith("video/") ? ("video" as const) : ("imagen" as const),
+      nombre: m.fileName,
+    })),
+    [mediosAdjuntos],
+  );
+  const totalActividad = (comentarios?.length ?? 0) + (historial?.length ?? 0);
+
   return (
-    <div className="flex flex-col gap-4 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-4">
+    <div className={enModal ? "flex flex-col gap-4" : "hubly-card-squircle flex flex-col gap-4 border border-(--border-pane) p-4 sm:p-5"}>
       {conflictoVersion && (
-        <div role="alert" className="hubly-pop flex flex-wrap items-center gap-3 rounded-xl bg-(--status-warning-bg) px-4 py-3 text-sm text-(--status-warning-text)">
+        <div role="alert" className="hubly-pop flex flex-wrap items-center gap-3 rounded-(--radius-input) bg-(--status-warning-bg) px-4 py-3 text-sm text-(--status-warning-text)">
           <span className="grow font-medium">
             Alguien guardó una versión más reciente de esta pieza. Recárgala para ver los últimos cambios antes de volver a guardar.
           </span>
-          <Button size="sm" variant="primary" className="min-h-11" onPress={onRecargarPieza}>Recargar pieza</Button>
+          <Button size="sm" variant="primary" className="min-h-11 rounded-(--radius-pill)" onPress={onRecargarPieza}>Recargar pieza</Button>
         </div>
       )}
 
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--glass-line) pb-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-(--border-subtle) pb-3">
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          <span className={`inline-flex items-center rounded-md px-2 py-0.5 font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+          <span className={`inline-flex items-center rounded-(--radius-pill) px-2.5 py-0.5 font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
             {ESTADO_PIEZA_LABEL[pieza.estado]}
           </span>
           {atrasada && (
-            <span className="rounded-md bg-(--status-danger-bg) px-2 py-0.5 font-semibold text-(--status-danger-text)">Atrasada</span>
+            <span className="rounded-(--radius-pill) bg-(--status-danger-bg) px-2.5 py-0.5 font-semibold text-(--status-danger-text)">Atrasada</span>
           )}
           {puedeCompartir && pieza.visibilidad === "private" && (
             <Chip size="sm" variant="soft"><Icon name="candado" className="size-3" />Solo tú</Chip>
           )}
-          <span className="text-(--text-muted)">{formatCalendarioDateLong(pieza.fecha)}</span>
+          <span className="text-(--text-muted) tabular-nums">{formatCalendarioDateLong(pieza.fecha)}</span>
         </div>
-        <a
-          href={`/calendario?fecha=${encodeURIComponent(pieza.fecha)}`}
-          className="inline-flex min-h-11 items-center rounded-xl px-2.5 text-xs font-semibold text-(--accent-primary) hover:bg-(--hover-acento)"
-        >
-          Ver en calendario
-        </a>
+        <div className="flex flex-wrap items-center gap-2">
+          <SegmentedPillTabs<CompositorVista>
+            label="Modo del compositor"
+            mode="tablist"
+            idPrefix="compositor-vista"
+            size="sm"
+            value={vistaCompositor}
+            onChange={setVistaCompositor}
+            options={[
+              { id: "componer", label: "Componer" },
+              { id: "preview", label: "Vista previa" },
+              { id: "actividad", label: "Actividad", ...(totalActividad > 0 ? { count: totalActividad } : {}) },
+            ]}
+          />
+          <a
+            href={`/calendario?fecha=${encodeURIComponent(pieza.fecha)}`}
+            className="inline-flex min-h-10 items-center rounded-(--radius-pill) px-2.5 text-xs font-semibold text-(--accent-primary) hover:bg-(--hover-acento)"
+          >
+            Ver en calendario
+          </a>
+        </div>
       </div>
+
+      {vistaCompositor === "preview" ? (
+        <div
+          role="tabpanel"
+          id="compositor-vista-panel-preview"
+          aria-labelledby="compositor-vista-tab-preview"
+          className="flex flex-col gap-3"
+        >
+          <VistaPreviaPieza
+            titulo={titulo}
+            body={body}
+            canal={canal}
+            marcaNombre={marcaSeleccionada?.nombre ?? pieza.marcaNombre}
+            marcaColor={marcaSeleccionada?.color ?? pieza.marcaColor}
+            fecha={fecha}
+            hora={hora || null}
+            medios={mediosPreview}
+          />
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-(--text-muted)">
+            <span>La vista previa refleja tus cambios actuales al instante.</span>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="hubly-pressable min-h-10 rounded-(--radius-pill)"
+              onPress={() => setVistaCompositor("componer")}
+            >
+              Volver a editar
+            </Button>
+          </div>
+        </div>
+      ) : vistaCompositor === "actividad" ? (
+        <div
+          role="tabpanel"
+          id="compositor-vista-panel-actividad"
+          aria-labelledby="compositor-vista-tab-actividad"
+          className="flex flex-col gap-4"
+        >
+          <section aria-labelledby="pieza-actividad-comentarios" className="flex flex-col gap-3">
+            <h3 id="pieza-actividad-comentarios" className="m-0 text-sm font-semibold">
+              Comentarios internos{comentarios ? ` · ${comentarios.length}` : ""}
+            </h3>
+            {comentarios === null ? (
+              <p className="m-0 text-xs text-(--text-muted)">Cargando comentarios…</p>
+            ) : comentarios.length === 0 ? (
+              <p className="m-0 text-xs text-(--text-secondary)">Sin comentarios aún. Usa este hilo para feedback y aprobaciones.</p>
+            ) : (
+              <ul aria-label="Hilo de comentarios" className="m-0 flex list-none flex-col gap-2 p-0">
+                {comentarios.map((comentario) => (
+                  <li key={comentario.id} className="flex flex-col gap-1 rounded-(--radius-subcard) bg-(--surface-subtle) px-3.5 py-2.5">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-(--text-primary)">{comentario.authorNombre}</span>
+                      <span className="text-(--text-muted) tabular-nums">{formatMomentoHistorial(comentario.createdAt)}</span>
+                    </div>
+                    <p className="m-0 text-sm whitespace-pre-wrap text-(--text-primary)">{comentario.body}</p>
+                    {comentario.puedeEliminar && (
+                      <div className="flex justify-end">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          className="min-h-10 text-xs text-(--status-danger-text)"
+                          onPress={() => void (async () => {
+                            const fallo = await onEliminarComentario(comentario.id);
+                            if (fallo) setErrorComentario(fallo);
+                          })()}
+                        >
+                          Eliminar
+                        </Button>
+                      </div>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {pieza.puedeEditar && (
+              <form onSubmit={(event) => void enviarComentario(event)} className="flex flex-col gap-2">
+                <label htmlFor={`${commentId}-actividad`} className="text-xs font-medium text-(--text-secondary)">Agregar comentario</label>
+                <textarea
+                  id={`${commentId}-actividad`}
+                  name="commentBody"
+                  rows={2}
+                  maxLength={CONTENIDO_COMMENT_MAX}
+                  value={nuevoComentario}
+                  onChange={(event) => { setNuevoComentario(event.target.value); if (errorComentario) setErrorComentario(null); }}
+                  placeholder="Escribe feedback, cambios o notas para revisión…"
+                  className="w-full resize-y rounded-(--radius-input) border border-(--border-control) bg-(--glass-field) p-2.5 text-sm text-(--text-primary) outline-none focus-visible:border-(--accent-primary)"
+                />
+                {errorComentario && <p role="alert" className="m-0 text-xs text-(--status-danger-text)">{errorComentario}</p>}
+                <div className="flex justify-end">
+                  <Button type="submit" size="sm" variant="secondary" className="hubly-pressable min-h-10 rounded-(--radius-pill)" isPending={enviandoComentario}>
+                    {enviandoComentario ? "Enviando…" : "Comentar"}
+                  </Button>
+                </div>
+              </form>
+            )}
+          </section>
+
+          <section aria-labelledby="pieza-actividad-historial" className="flex flex-col gap-2 border-t border-(--border-subtle) pt-4">
+            <h3 id="pieza-actividad-historial" className="m-0 text-sm font-semibold">
+              Historial de actividad{historial ? ` · ${historial.length}` : ""}
+            </h3>
+            {!historial || historial.length === 0 ? (
+              <p className="m-0 text-xs text-(--text-secondary)">Todavía no hay eventos registrados.</p>
+            ) : (
+              <ul className="m-0 flex list-none flex-col gap-1.5 p-0 text-xs text-(--text-secondary)">
+                {historial.map((ev) => (
+                  <li key={ev.id} className="flex flex-wrap justify-between gap-2 rounded-(--radius-control) bg-(--surface-subtle) px-3 py-2">
+                    <span>{ev.texto}</span>
+                    <span className="text-(--text-muted) tabular-nums">{formatMomentoHistorial(ev.momento)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+      ) : (
+      <div
+        role="tabpanel"
+        id="compositor-vista-panel-componer"
+        aria-labelledby="compositor-vista-tab-componer"
+        className="flex flex-col gap-4"
+      >
 
       {siguientesEstados.length > 0 && (
         <div className="flex flex-col gap-1.5">
@@ -980,7 +1328,7 @@ function CompositorPieza({
       </section>
 
       {historial && historial.length > 0 && (
-        <details className="border-t border-(--glass-line) pt-3">
+        <details className="border-t border-(--border-subtle) pt-3">
           <summary className="cursor-pointer py-1 text-xs font-semibold text-(--text-secondary)">
             Historial de actividad · {historial.length}
           </summary>
@@ -988,11 +1336,13 @@ function CompositorPieza({
             {historial.map((ev) => (
               <li key={ev.id} className="flex flex-wrap justify-between gap-2">
                 <span>{ev.texto}</span>
-                <span className="text-(--text-muted)">{formatMomentoHistorial(ev.momento)}</span>
+                <span className="text-(--text-muted) tabular-nums">{formatMomentoHistorial(ev.momento)}</span>
               </li>
             ))}
           </ul>
         </details>
+      )}
+      </div>
       )}
     </div>
   );

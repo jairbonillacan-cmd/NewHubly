@@ -30,6 +30,9 @@ export * from "./landing/RoadmapSection";
 export * from "./landing/LandingSections";
 export * from "./landing/LegalPage";
 
+// Primitivas atómicas de superficie, cabecera, chips y hojas (estilo minimalista)
+export * from "./primitives";
+
 // Espacio de Hoy con paneles de cristal sobre fondo personal (propuesta B, #75)
 export * from "./espacio";
 export { PresenceDot } from "./espacio/TopBar";

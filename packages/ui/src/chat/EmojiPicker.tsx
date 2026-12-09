@@ -115,7 +115,7 @@ export function EmojiPicker({ onSelect, onClose, initialQuery = "", initialCateg
   return (
     <div role="region" aria-label="Selector de emojis"
       onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); onClose?.(); } }}
-      className={`hubly-pop-surface hubly-chat-msg-enter flex w-72 flex-col gap-2 rounded-2xl p-3 text-(--text-primary) ${className}`}>
+      className={`hubly-pop-surface hubly-chat-msg-enter flex w-72 flex-col gap-2 rounded-(--radius-card) border border-(--border-pane) p-3 text-(--text-primary) shadow-(--shadow-floating) ${className}`}>
       <Input type="search" aria-label="Buscar emoji" placeholder="Buscar emoji…" value={query}
         onChange={(event) => { setQuery(event.target.value); setActiveIndex(0); }}
         onKeyDown={(event) => { if (event.key === "ArrowDown" && flatItems.length) { event.preventDefault(); moveFocus(0); } }}

@@ -16,6 +16,7 @@ export interface NotasPanelProps {
   loadingMoreNotes?: boolean | undefined;
   onLoadMoreNotes?: (() => void) | undefined;
   onClose?: (() => void) | undefined;
+  variante?: "glass" | "matte" | undefined;
   className?: string | undefined;
 }
 
@@ -37,7 +38,7 @@ function NoteButton({ note, active, onOpen }: { note: EspacioNote; active: boole
 }
 
 /** Panel «Notas» (#75): fijadas arriba y recientes debajo; al pulsar una se abre en el panel de nota. */
-export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, hasMoreNotes, loadingMoreNotes, onLoadMoreNotes, onClose, className }: NotasPanelProps) {
+export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, hasMoreNotes, loadingMoreNotes, onLoadMoreNotes, onClose, variante = "glass", className }: NotasPanelProps) {
   const [showAllRecent, setShowAllRecent] = useState(false);
   const live = notes.filter((note) => !note.isArchived);
   const pinned = live.filter((note) => note.isPinned);
@@ -51,6 +52,7 @@ export function NotasPanel({ notes, openNoteId, onOpen, onCreateNote, hasMoreNot
       title="Notas fijadas"
       icon="pin"
       onClose={onClose}
+      variante={variante}
       className={className}
       retraso={2}
       actions={<IconButton icon="mas" label="Nueva nota" onPress={onCreateNote} />}

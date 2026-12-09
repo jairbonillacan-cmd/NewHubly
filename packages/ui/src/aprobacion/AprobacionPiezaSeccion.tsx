@@ -73,18 +73,18 @@ export function AprobacionPiezaSeccion({
   const sinHistorial = enlaces !== null && enlaces.length === 0 && (decisiones?.length ?? 0) === 0;
 
   return (
-    <section aria-labelledby="pieza-aprobacion-titulo" aria-busy={enlaces === null} className="flex flex-col gap-3 border-t border-(--glass-line) pt-4">
+    <section aria-labelledby="pieza-aprobacion-titulo" aria-busy={enlaces === null} className="flex flex-col gap-3 border-t border-(--border-subtle) pt-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id="pieza-aprobacion-titulo" className="m-0 text-sm font-semibold">Aprobación del cliente</h3>
+        <h3 id="pieza-aprobacion-titulo" className="m-0 text-sm font-medium">Aprobación del cliente</h3>
         <div className="flex flex-wrap gap-1.5">
           {puedeEnviar && onEnviar && (
-            <Button size="sm" variant="secondary" className="min-h-11" onPress={onEnviar}>Enviar a aprobación</Button>
+            <Button size="sm" variant="secondary" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-4" onPress={onEnviar}>Enviar a aprobación</Button>
           )}
           {enAprobacion && puedeGestionar && (
             <Button
               size="sm"
               variant="outline"
-              className="min-h-11"
+              className="hubly-pressable min-h-11 rounded-(--radius-pill) px-4"
               isPending={ocupado === "retirar"}
               isDisabled={ocupado !== null}
               onPress={() => void ejecutar("retirar", onRetirar)}
@@ -99,7 +99,7 @@ export function AprobacionPiezaSeccion({
 
       {enlaces === null ? (
         <div aria-hidden="true" className="flex flex-col gap-2">
-          <div className="h-14 rounded-xl bg-(--glass-hover)" />
+          <div className="h-14 rounded-(--radius-subcard) bg-(--surface-subtle)" />
         </div>
       ) : sinHistorial ? (
         <p className="m-0 text-xs text-(--text-secondary)">
@@ -112,7 +112,7 @@ export function AprobacionPiezaSeccion({
           {enlaces.map((enlace) => {
             const vigencia = VIGENCIA_TEXTO[enlace.vigencia];
             return (
-              <li key={enlace.id} className="flex flex-col gap-1.5 rounded-xl bg-(--glass-hover) px-3 py-2.5">
+              <li key={enlace.id} className="flex flex-col gap-1.5 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5">
                 <div className="flex flex-wrap items-center gap-2 text-xs">
                   <span className="min-w-0 grow truncate text-sm font-semibold text-(--text-primary)">
                     {enlace.etiqueta ?? `Envío del ${formatMomentoHistorial(enlace.creadoEl)}`}
@@ -169,7 +169,7 @@ export function AprobacionPiezaSeccion({
           <h4 className="m-0 text-xs font-semibold text-(--text-secondary)">Respuestas del cliente</h4>
           <ul aria-label="Respuestas del cliente" className="m-0 flex list-none flex-col gap-1.5 p-0">
             {decisiones.map((d) => (
-              <li key={d.id} className="flex flex-col gap-0.5 rounded-xl border border-(--glass-line) px-3 py-2 text-sm">
+              <li key={d.id} className="flex flex-col gap-0.5 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2.5 text-sm">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                   <span className="font-semibold text-(--text-primary)">
                     {d.tipo === "aprobada" ? `Aprobó ${d.nombre}` : `${d.nombre} pidió cambios`}

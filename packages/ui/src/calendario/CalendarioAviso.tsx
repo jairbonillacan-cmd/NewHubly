@@ -61,16 +61,30 @@ export function CalendarioAviso({ tono, mensaje, accion, pausado = false, onCerr
       onMouseLeave={() => setPausadoLocal(false)}
       onFocus={() => setPausadoLocal(true)}
       onBlur={() => setPausadoLocal(false)}
-      className={`hubly-aviso hubly-pop hubly-pop-surface fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-2xl py-1 pr-1 pl-3 text-xs ${error ? "text-(--status-danger-text)" : "text-(--text-primary)"}`}
+      className={error
+        ? "hubly-aviso hubly-toast-in fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)"
+        : "hubly-aviso hubly-toast-in hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"}
     >
       {error && <span className="size-1.5 shrink-0 rounded-full bg-(--status-danger-text)" aria-hidden="true" />}
-      <span className="min-w-0 py-1 break-words">{mensaje}</span>
+      <span className="min-w-0 py-0.5 break-words">{mensaje}</span>
       {accion && (
-        <Button size="sm" variant={error ? "danger-soft" : "ghost"} className="hubly-zona-tactil relative h-7 shrink-0 rounded-full px-2.5 text-xs" onPress={accion.onPress}>
+        <Button
+          size="sm"
+          variant={error ? "danger-soft" : "ghost"}
+          className={`hubly-zona-tactil relative h-7 shrink-0 rounded-(--radius-pill) px-2.5 text-xs ${error ? "" : "text-(--glass-inverted-text)"}`}
+          onPress={accion.onPress}
+        >
           {accion.etiqueta}
         </Button>
       )}
-      <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar aviso" className="hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-full" onPress={onCerrar}>
+      <Button
+        isIconOnly
+        size="sm"
+        variant="ghost"
+        aria-label="Cerrar aviso"
+        className={`hubly-zona-tactil relative size-7 min-w-7 shrink-0 rounded-(--radius-pill) ${error ? "" : "text-(--glass-inverted-text)"}`}
+        onPress={onCerrar}
+      >
         <Icon name="cerrar" className="size-3.5" />
       </Button>
     </div>

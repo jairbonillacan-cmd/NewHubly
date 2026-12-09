@@ -9,21 +9,28 @@
 
 :root {
   color-scheme: light;
-  --surface-canvas: #F7F7F8;
+  --surface-canvas: #FBF9FC;
   --surface-raised: #FFFFFF;
-  --surface-subtle: #F0F0F2;
-  --surface-interactive: #E7E7EA;
-  --text-primary: #111316;
-  --text-secondary: #3F424A;
-  --text-muted: #5A5D66;
+  --surface-subtle: #F4F2F6;
+  --surface-interactive: #E8E6EA;
+  --surface-active-orb: #DEDCE2;
+  --text-primary: #1B1B1E;
+  --text-secondary: #4A4C54;
+  --text-muted: #5C5E67;
   --text-on-accent: #FFFFFF;
-  --border-subtle: #ECECEF;
-  --border-default: #E4E4E7;
-  --border-control: #8A8D96;
-  --border-strong: #8A8D96;
+  --border-subtle: #ECEAEF;
+  --border-default: #E7E5EA;
+  --border-pane: #E7E5EA;
+  --border-control: #7D7F88;
+  --border-strong: #7D7F88;
+  --action-primary: #141416;
+  --action-primary-hover: #2C2C30;
+  --on-action-primary: #FFFFFF;
   --accent-primary: #1D4ED8;
   --accent-primary-hover: #1A43BD;
   --accent-primary-subtle: #EEF2FB;
+  --ambient-a: rgba(29, 78, 216, 0.12);
+  --ambient-b: rgba(111, 152, 255, 0.08);
   --logo-color: var(--accent-primary);
   --status-success-bg: #eaf4ee;
   --status-success-text: #165632;
@@ -34,8 +41,8 @@
   --focus-ring-color: #1D4ED8;
   --focus-ring-width: 0.125rem;
   --focus-ring-offset: 0.125rem;
-  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-sans: "DM Sans", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --text-xs: 0.75rem;
   --text-sm: 0.875rem;
   --text-base: 1rem;
@@ -89,6 +96,24 @@
   --tracking-wide: 0.04em; --tracking-wider: 0.05em; --tracking-widest: 0.06em;
   --weight-light: 300; --weight-bold: 700;
   --radius-xl: 1rem; --radius-2xl: 1.5rem; --radius-full: 9999px;
+  /* Geometría squircle generosa y sombras ambientales (Diseño v2) */
+  --radius-pane: 2rem; --radius-modal: 2rem; --radius-surface: 1.75rem; --radius-card: 1.5rem;
+  --radius-subcard: 1rem; --radius-input: 1rem; --radius-control: 0.75rem; --radius-pill: 9999px;
+  --kanban-col-min: 16.5rem;
+  --orb-nav-size: 3.5rem; --orb-nav-compact: 2.75rem; --rail-w-orb: 5rem; --rail-w-compact: 4rem; --rail-w-editorial: 11.75rem;
+  --shadow-soft: 0 0.125rem 0.75rem rgba(0, 0, 0, 0.045), 0 0 0 0.0625rem rgba(27, 27, 30, 0.06);
+  --shadow-floating: 0 0.625rem 1.875rem rgba(0, 0, 0, 0.09), 0 0.0625rem 0.1875rem rgba(0, 0, 0, 0.05);
+  --shadow-modal: 0 1.5rem 4rem rgba(0, 0, 0, 0.16), 0 0.25rem 1.125rem rgba(0, 0, 0, 0.06);
+  --shadow-pill: 0 0.5rem 1.75rem rgba(0, 0, 0, 0.10);
+  --glass-inverted-bg: rgba(24, 24, 28, 0.78);
+  --glass-inverted-fallback: rgba(24, 24, 28, 0.94);
+  --glass-inverted-text: #F7F7F9;
+  --glass-inverted-border: rgba(255, 255, 255, 0.14);
+  --glass-inverted-blur: 1.125rem;
+  --glass-inverted-saturate: 180%;
+  --orb-sheen-soft: rgba(255, 255, 255, 0.28);
+  --orb-sheen-strong: rgba(255, 255, 255, 0.44);
+  --orb-glow: rgba(255, 255, 255, 0.34);
   --container-hero: 80rem; --container-bento: 76rem; --measure-hero-min-height: 92vh;
   /* Landing de marketing (#85): tintes suaves de las tarjetas de producto y texto tenue para frases grandes (>= 3:1 en texto grande) */
   --landing-mist: var(--wallpaper-tinta); --landing-ice: var(--accent-primary-subtle);
@@ -109,8 +134,8 @@
   /* Iconos a dos tonos de las herramientas (#105): relleno «Niebla» y relleno sobre el acento cuando la herramienta está activa. */
   --icon-fill: color-mix(in srgb, var(--accent-primary) 16%, #FFFFFF); --icon-fill-active: rgba(255, 255, 255, 0.28);
   /* Espacio con paneles de cristal sobre fondo personal (#75, #76): fondos, cristal, menús flotantes y dock */
-  --wallpaper-contornos: #E9ECF2; --wallpaper-patron: #F1F2F4; --wallpaper-tinta: #DCE5F8; --wallpaper-grafito: #F4F4F5;
-  --wallpaper-line: rgba(17, 19, 22, 0.09); --wallpaper-line-accent: rgba(29, 78, 216, 0.28);
+  --wallpaper-contornos: #FBF9FC; --wallpaper-patron: #F4F2F6; --wallpaper-tinta: #DCE5F8; --wallpaper-grafito: #FBF9FC;
+  --wallpaper-line: rgba(27, 27, 30, 0.045); --wallpaper-line-accent: rgba(29, 78, 216, 0.16);
   --wallpaper-pattern: rgba(17, 19, 22, 0.05); --wallpaper-pattern-accent: rgba(29, 78, 216, 0.14);
   --wallpaper-image-veil: rgba(247, 247, 248, 0.30);
   /* Iconos de la identidad (issue 148): grafito y azul tinta. */
@@ -161,10 +186,9 @@
 .hubly-widget-avance[data-avance="90"] { --avance: 0.9; }
 .hubly-widget-avance[data-avance="95"] { --avance: 0.95; }
 .hubly-widget-avance[data-avance="100"] { --avance: 1; }
-/* Avisos de error compactos, abajo al centro y por encima del dock; no empujan el contenido. */
-/* En mÃ³vil, la barra inferior es mÃ¡s alta que el dock: el aviso sube a la altura de los demÃ¡s avisos (bottom-36) para no taparla (revisiÃ³n de Prisma, #247). */
-.hubly-aviso { bottom: 9rem; }
-@media (min-width: 64rem) { .hubly-aviso { bottom: calc(var(--frame-dock-h) + 2.25rem); } }
+/* Avisos compactos arriba al centro (estilo Stepbro Tasks): no empujan el contenido ni tapan la barra inferior móvil (#247)
+   y respetan la zona segura superior. */
+.hubly-aviso { top: max(var(--space-4), env(safe-area-inset-top)); }
 /* Hover con el color de acento, leve; en oscuro un poco más presente para que se note. */
 :root { --hover-acento: color-mix(in srgb, var(--accent-primary) 10%, transparent); }
 html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primary) 16%, transparent); }
@@ -197,10 +221,10 @@ html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primar
   --text-primary: #F4F4F5; --text-secondary: #CFCFD4; --text-muted: #ABABB3; --border-subtle: #1D1D21; --border-default: #2A2A2F;
   --glass-rgb: 18 18 20; --pop-bg: rgba(20, 20, 23, 0.96); --wallpaper-contornos: #08080A; }
 /* Muestras del selector de estilo: cada una se pinta con sus propios colores. */
-.hubly-estilo-muestra[data-estilo-muestra="hubly-claro"] { --muestra-fondo: #F7F7F8; --muestra-barra: #FFFFFF; }
+.hubly-estilo-muestra[data-estilo-muestra="hubly-claro"] { --muestra-fondo: #FBF9FC; --muestra-barra: #FFFFFF; }
 .hubly-estilo-muestra[data-estilo-muestra="papel"] { --muestra-fondo: #F5F0E6; --muestra-barra: #FFFCF6; }
 .hubly-estilo-muestra[data-estilo-muestra="niebla"] { --muestra-fondo: #EEF2F6; --muestra-barra: #FBFCFE; }
-.hubly-estilo-muestra[data-estilo-muestra="hubly-oscuro"] { --muestra-fondo: #111317; --muestra-barra: #1B1E24; }
+.hubly-estilo-muestra[data-estilo-muestra="hubly-oscuro"] { --muestra-fondo: #000000; --muestra-barra: #141416; }
 .hubly-estilo-muestra[data-estilo-muestra="calido"] { --muestra-fondo: #15120F; --muestra-barra: #2A241F; }
 .hubly-estilo-muestra[data-estilo-muestra="medianoche"] { --muestra-fondo: #0B1020; --muestra-barra: #1B2440; }
 .hubly-estilo-muestra[data-estilo-muestra="carbon"] { --muestra-fondo: #050506; --muestra-barra: #19191C; }
@@ -224,50 +248,106 @@ html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primar
 :root[data-theme="dark"][data-accent="personalizado"] { --accent-primary: var(--accent-custom, #6F98FF); --accent-primary-hover: var(--accent-custom-hover, #8FB0FF);
   --accent-primary-subtle: var(--accent-custom-subtle, #1F2A47); --text-on-accent: var(--accent-custom-on, #0C0D0F); }
 .hubly-acento-elegido { background-color: var(--accent-custom, #7C3AED); }
-/* Muestras del selector de acento: cada una pinta su propio color en el tema actual. */
+/* Muestras del selector de acento y orbes táctiles (Diseño v2): cada una pinta su propio color en el tema actual. */
 .hubly-acento-muestra[data-acento="azul"] { background-color: #1D4ED8; }
+.hubly-acento-muestra[data-acento="oled"] { background-color: #141416; }
+.hubly-acento-muestra[data-acento="grafito"] { background-color: #4F5563; }
+.hubly-acento-muestra[data-acento="coral"] { background-color: #B92428; }
 .hubly-acento-muestra[data-acento="violeta"] { background-color: #6D28D9; }
-.hubly-acento-muestra[data-acento="turquesa"] { background-color: #0F766E; }
-.hubly-acento-muestra[data-acento="verde"] { background-color: #15803D; }
-.hubly-acento-muestra[data-acento="ambar"] { background-color: #B45309; }
+.hubly-acento-muestra[data-acento="turquesa"] { background-color: #0D6B64; }
+.hubly-acento-muestra[data-acento="verde"] { background-color: #137336; }
+.hubly-acento-muestra[data-acento="ambar"] { background-color: #9E4808; }
 .hubly-acento-muestra[data-acento="rosa"] { background-color: #BE185D; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="azul"] { background-color: #6F98FF; }
+:root[data-theme="dark"] .hubly-acento-muestra[data-acento="oled"] { background-color: #B46DF0; }
+:root[data-theme="dark"] .hubly-acento-muestra[data-acento="grafito"] { background-color: #9BA3B4; }
+:root[data-theme="dark"] .hubly-acento-muestra[data-acento="coral"] { background-color: #F26B6E; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="violeta"] { background-color: #B49CFF; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="turquesa"] { background-color: #4FD1C5; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="verde"] { background-color: #6BD992; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="ambar"] { background-color: #F5B54A; }
 :root[data-theme="dark"] .hubly-acento-muestra[data-acento="rosa"] { background-color: #F58AB8; }
 
+/* Orbes de paleta táctiles (círculo -> squircle al seleccionar, con brillo superior suave). */
+.hubly-orb {
+  --orb-a: #5EA0FF; --orb-b: #1D4ED8;
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-pill);
+  background: radial-gradient(circle at 30% 28%, var(--orb-sheen-strong) 0%, transparent 48%), linear-gradient(145deg, var(--orb-a) 0%, var(--orb-b) 100%);
+  box-shadow: inset 0 1px 0 var(--orb-sheen-soft), 0 0 0 1px var(--border-subtle);
+  transition: border-radius var(--motion-morph) var(--motion-ease-orb), transform var(--motion-fast) var(--motion-ease-nav-transform), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-orb[data-acento="oled"] { --orb-a: #383842; --orb-b: #08080A; }
+.hubly-orb[data-acento="azul"] { --orb-a: #5EA0FF; --orb-b: #1D4ED8; }
+.hubly-orb[data-acento="grafito"] { --orb-a: #B9C0CE; --orb-b: #4F5563; }
+.hubly-orb[data-acento="coral"] { --orb-a: #F46669; --orb-b: #C82A2E; }
+.hubly-orb[data-acento="verde"] { --orb-a: #3BE884; --orb-b: #15803D; }
+.hubly-orb[data-acento="turquesa"] { --orb-a: #4FD1C5; --orb-b: #0F766E; }
+.hubly-orb[data-acento="violeta"] { --orb-a: #A96BFF; --orb-b: #6824E6; }
+.hubly-orb[data-acento="ambar"] { --orb-a: #F5B54A; --orb-b: #B45309; }
+.hubly-orb[data-acento="rosa"] { --orb-a: #F48EC1; --orb-b: #BE185D; }
+.hubly-orb[data-acento="personalizado"] { --orb-a: var(--accent-custom, #A96BFF); --orb-b: var(--accent-custom-hover, #6D28D9); }
+.hubly-orb[data-selected="true"], .hubly-orb[aria-pressed="true"], .hubly-orb[aria-checked="true"] {
+  border-radius: var(--radius-input);
+  box-shadow: inset 0 1px 0 var(--orb-glow), 0 0 0 2px var(--surface-raised), 0 0 0 4px var(--text-primary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .hubly-orb:hover { transform: scale(1.06); }
+}
+.hubly-orb:active:not(:disabled) { transform: scale(0.94); }
+
 /* Acentos de apariencia: cambian solo el color de acento; el azul tinta es el de siempre. Contraste AA comprobado. */
-:root[data-accent="violeta"] { --accent-primary: #6D28D9; --accent-primary-hover: #5B21B6; --accent-primary-subtle: #F1ECFC; }
-:root[data-accent="turquesa"] { --accent-primary: #0F766E; --accent-primary-hover: #0B5F59; --accent-primary-subtle: #E6F4F2; }
-:root[data-accent="verde"] { --accent-primary: #15803D; --accent-primary-hover: #116A32; --accent-primary-subtle: #EEF7F1; }
-:root[data-accent="ambar"] { --accent-primary: #B45309; --accent-primary-hover: #964407; --accent-primary-subtle: #FDF5EA; }
-:root[data-accent="rosa"] { --accent-primary: #BE185D; --accent-primary-hover: #9D144D; --accent-primary-subtle: #FCE8F0; }
-:root[data-theme="dark"][data-accent="violeta"] { --accent-primary: #B49CFF; --accent-primary-hover: #C9B8FF; --accent-primary-subtle: #2A2147; }
-:root[data-theme="dark"][data-accent="turquesa"] { --accent-primary: #4FD1C5; --accent-primary-hover: #7EE0D6; --accent-primary-subtle: #133533; }
-:root[data-theme="dark"][data-accent="verde"] { --accent-primary: #6BD992; --accent-primary-hover: #8FE4AC; --accent-primary-subtle: #16301F; }
-:root[data-theme="dark"][data-accent="ambar"] { --accent-primary: #F5B54A; --accent-primary-hover: #F8C875; --accent-primary-subtle: #3A2A12; }
-:root[data-theme="dark"][data-accent="rosa"] { --accent-primary: #F58AB8; --accent-primary-hover: #F8A9CB; --accent-primary-subtle: #3E1B2C; }
+:root[data-accent="oled"] { --accent-primary: #6E2CE0; --accent-primary-hover: #5C22C2; --accent-primary-subtle: #F3EEFD; --focus-ring-color: #6E2CE0; --ambient-a: rgba(110, 44, 224, 0.14); --ambient-b: rgba(180, 109, 240, 0.10); }
+:root[data-accent="grafito"] { --accent-primary: #454B57; --accent-primary-hover: #353A44; --accent-primary-subtle: #EFEFF2; --focus-ring-color: #454B57; --ambient-a: rgba(79, 85, 99, 0.12); --ambient-b: rgba(155, 163, 180, 0.08); }
+:root[data-accent="coral"] { --accent-primary: #B92428; --accent-primary-hover: #9B1D20; --accent-primary-subtle: #FCEBEB; --focus-ring-color: #B92428; --ambient-a: rgba(185, 36, 40, 0.12); --ambient-b: rgba(242, 107, 110, 0.08); }
+:root[data-accent="violeta"] { --accent-primary: #6D28D9; --accent-primary-hover: #5B21B6; --accent-primary-subtle: #F1ECFC; --focus-ring-color: #6D28D9; --ambient-a: rgba(109, 40, 217, 0.14); --ambient-b: rgba(167, 123, 255, 0.09); }
+:root[data-accent="turquesa"] { --accent-primary: #0D6B64; --accent-primary-hover: #0A5650; --accent-primary-subtle: #E6F4F2; --focus-ring-color: #0D6B64; --ambient-a: rgba(13, 107, 100, 0.12); --ambient-b: rgba(79, 209, 197, 0.08); }
+:root[data-accent="verde"] { --accent-primary: #137336; --accent-primary-hover: #0F5E2B; --accent-primary-subtle: #EEF7F1; --focus-ring-color: #137336; --ambient-a: rgba(19, 115, 54, 0.12); --ambient-b: rgba(67, 199, 122, 0.08); }
+:root[data-accent="ambar"] { --accent-primary: #9E4808; --accent-primary-hover: #833B06; --accent-primary-subtle: #FDF5EA; --focus-ring-color: #9E4808; --ambient-a: rgba(158, 72, 8, 0.12); --ambient-b: rgba(245, 181, 74, 0.08); }
+:root[data-accent="rosa"] { --accent-primary: #BE185D; --accent-primary-hover: #9D144D; --accent-primary-subtle: #FCE8F0; --focus-ring-color: #BE185D; --ambient-a: rgba(190, 24, 93, 0.12); --ambient-b: rgba(238, 125, 181, 0.08); }
+:root[data-theme="dark"][data-accent="oled"] { --accent-primary: #B46DF0; --accent-primary-hover: #C58AF5; --accent-primary-subtle: #251936; --focus-ring-color: #B46DF0; --ambient-a: rgba(180, 109, 240, 0.20); --ambient-b: rgba(139, 63, 199, 0.14); }
+:root[data-theme="dark"][data-accent="grafito"] { --accent-primary: #A6AEBE; --accent-primary-hover: #BEC5D2; --accent-primary-subtle: #202227; --focus-ring-color: #A6AEBE; --ambient-a: rgba(155, 163, 180, 0.16); --ambient-b: rgba(79, 85, 99, 0.12); }
+:root[data-theme="dark"][data-accent="coral"] { --accent-primary: #F26B6E; --accent-primary-hover: #F78A8C; --accent-primary-subtle: #331618; --focus-ring-color: #F26B6E; --ambient-a: rgba(242, 107, 110, 0.18); --ambient-b: rgba(200, 42, 46, 0.12); }
+:root[data-theme="dark"][data-accent="violeta"] { --accent-primary: #B49CFF; --accent-primary-hover: #C9B8FF; --accent-primary-subtle: #2A2147; --focus-ring-color: #B49CFF; --ambient-a: rgba(180, 156, 255, 0.18); --ambient-b: rgba(109, 40, 217, 0.12); }
+:root[data-theme="dark"][data-accent="turquesa"] { --accent-primary: #4FD1C5; --accent-primary-hover: #7EE0D6; --accent-primary-subtle: #133533; --focus-ring-color: #4FD1C5; --ambient-a: rgba(79, 209, 197, 0.16); --ambient-b: rgba(15, 118, 110, 0.12); }
+:root[data-theme="dark"][data-accent="verde"] { --accent-primary: #6BD992; --accent-primary-hover: #8FE4AC; --accent-primary-subtle: #16301F; --focus-ring-color: #6BD992; --ambient-a: rgba(107, 217, 146, 0.16); --ambient-b: rgba(21, 128, 61, 0.12); }
+:root[data-theme="dark"][data-accent="ambar"] { --accent-primary: #F5B54A; --accent-primary-hover: #F8C875; --accent-primary-subtle: #3A2A12; --focus-ring-color: #F5B54A; --ambient-a: rgba(245, 181, 74, 0.16); --ambient-b: rgba(180, 83, 9, 0.12); }
+:root[data-theme="dark"][data-accent="rosa"] { --accent-primary: #F58AB8; --accent-primary-hover: #F8A9CB; --accent-primary-subtle: #3E1B2C; --focus-ring-color: #F58AB8; --ambient-a: rgba(245, 138, 184, 0.16); --ambient-b: rgba(190, 24, 93, 0.12); }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --surface-canvas: #111317;
-  --surface-raised: #1B1E24;
-  --surface-subtle: #22252C;
-  --surface-interactive: #2C3038;
-  --text-primary: #F1F2F4;
-  --text-secondary: #C9CCD3;
-  --text-muted: #A9ADB6;
+  --surface-canvas: #000000;
+  --surface-raised: #141416;
+  --surface-subtle: #101012;
+  --surface-interactive: #202022;
+  --surface-active-orb: #38383D;
+  --text-primary: #E4E2E5;
+  --text-secondary: #A8AAB2;
+  --text-muted: #A5A7B0;
   --text-on-accent: #0C0D0F;
-  --border-subtle: #2A2E35;
-  --border-default: #343841;
-  --border-control: #7D828D;
-  --border-strong: #7D828D;
+  --border-subtle: #1C1C20;
+  --border-default: #242429;
+  --border-pane: #17171A;
+  --border-control: #82848E;
+  --border-strong: #82848E;
+  --action-primary: #FFFFFF;
+  --action-primary-hover: #E6E6EA;
+  --on-action-primary: #000000;
   --accent-primary: #6F98FF;
   --accent-primary-hover: #8FB0FF;
   --accent-primary-subtle: #1F2A47;
+  --ambient-a: rgba(111, 152, 255, 0.16);
+  --ambient-b: rgba(180, 109, 240, 0.12);
   --logo-color: var(--text-primary);
+  --shadow-soft: 0 0 0 0.0625rem var(--border-pane);
+  --shadow-floating: 0 0.875rem 2.375rem rgba(0, 0, 0, 0.72), 0 0 0 0.0625rem var(--border-pane);
+  --shadow-modal: 0 1.75rem 4.5rem rgba(0, 0, 0, 0.84), 0 0 0 0.0625rem var(--border-subtle);
+  --shadow-pill: 0 0.625rem 2rem rgba(0, 0, 0, 0.68), 0 0 0 0.0625rem var(--border-subtle);
+  --glass-inverted-bg: rgba(228, 226, 229, 0.88);
+  --glass-inverted-fallback: rgba(218, 216, 220, 0.95);
+  --glass-inverted-text: #141416;
+  --glass-inverted-border: rgba(255, 255, 255, 0.22);
   --status-success-bg: #132a1e;
   --status-success-text: #8ce0ad;
   --status-warning-bg: #2d210c;
@@ -295,16 +375,16 @@ html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primar
   --landing-shadow: 0 1.5rem 3rem -0.5rem rgb(0 0 0 / 0.55);
   --tint-blue: #1A2238; --tint-sand: #2A2419; --tint-green: #17261E; --tint-lilac: #221D2E; --text-faint: #7A7E88;
   --icon-fill: color-mix(in srgb, var(--accent-primary) 28%, #16181C); --icon-fill-active: rgba(12, 13, 15, 0.22);
-  --wallpaper-contornos: #10141C; --wallpaper-patron: #14161B; --wallpaper-tinta: #132350; --wallpaper-grafito: #1A1C21;
-  --wallpaper-line: rgba(232, 232, 235, 0.12); --wallpaper-line-accent: rgba(111, 152, 255, 0.34);
+  --wallpaper-contornos: #000000; --wallpaper-patron: #0A0A0C; --wallpaper-tinta: #132350; --wallpaper-grafito: #000000;
+  --wallpaper-line: rgba(228, 226, 229, 0.055); --wallpaper-line-accent: rgba(111, 152, 255, 0.22);
   --wallpaper-pattern: rgba(232, 232, 235, 0.08); --wallpaper-pattern-accent: rgba(111, 152, 255, 0.16);
   --wallpaper-image-veil: rgba(12, 13, 15, 0.60);
   --hi-borde: #818B9E; --hi-tono-1: #E8E8EB; --hi-tono-2: #B9BCC4; --hi-relieve: #24272D; --hi-brillo: #FFFFFF; --hi-acento: var(--accent-primary);
   --hi-medio: #A6ADBC; --hi-fondo: #0C0D0F; --hi-peligro: #F99B96; --hi-aviso: #F3C677; --hi-exito: #8CE0AD; --hi-papel: #16181C;
   --wallpaper-puntos: #12151C; --wallpaper-cuadricula: #15181F; --wallpaper-aurora: #0F1220; --wallpaper-hubis: #121C3A; --wallpaper-arena: #12182C;
   --wallpaper-dot: rgba(232, 232, 235, 0.16); --wallpaper-aurora-1: rgba(59, 108, 255, 0.50); --wallpaper-aurora-2: rgba(139, 92, 246, 0.40); --wallpaper-aurora-3: rgba(14, 165, 233, 0.34);
-  --glass-rgb: 32 35 43; --panel-alpha: 0.80; --panel-alpha-min-image: 0.80; --glass-line: rgba(255, 255, 255, 0.14); --glass-line-strong: rgba(255, 255, 255, 0.22);
-  --glass-panel-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.45); --pop-bg: rgba(34, 37, 45, 0.94); --pop-shadow: 0 1.125rem 2.75rem rgba(0, 0, 0, 0.5);
+  --glass-rgb: 20 20 22; --panel-alpha: 0.86; --panel-alpha-min-image: 0.86; --glass-line: rgba(255, 255, 255, 0.12); --glass-line-strong: rgba(255, 255, 255, 0.20);
+  --glass-panel-shadow: 0 0.75rem 2rem rgba(0, 0, 0, 0.55); --pop-bg: rgba(20, 20, 22, 0.95); --pop-shadow: 0 1.125rem 2.75rem rgba(0, 0, 0, 0.65);
   --glass-hover: rgba(255, 255, 255, 0.09); --glass-field: rgba(255, 255, 255, 0.08);
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.03) 0%, rgba(255, 255, 255, 0) 30%);
   --glass-highlight: inset 0 0.0625rem 0 rgba(255, 255, 255, 0.10), inset 0 0 0 0.0625rem rgba(255, 255, 255, 0.04);
@@ -341,7 +421,7 @@ html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primar
   --muted: var(--text-muted); --link: var(--accent-primary);
   --default: var(--surface-subtle); --default-foreground: var(--text-primary); --default-hover: var(--surface-interactive);
   --default-soft: var(--surface-subtle); --default-soft-foreground: var(--text-secondary); --default-soft-hover: var(--surface-interactive);
-  --accent: var(--accent-primary); --accent-foreground: var(--text-on-accent); --accent-hover: var(--accent-primary-hover);
+  --accent: var(--action-primary); --accent-foreground: var(--on-action-primary); --accent-hover: var(--action-primary-hover);
   --accent-soft: var(--accent-primary-subtle); --accent-soft-foreground: var(--accent-primary); --accent-soft-hover: var(--surface-interactive);
   --brand: var(--surface-brand); --brand-subtle: var(--surface-brand-subtle); --brand-foreground: var(--surface-brand-contrast); --brand-muted: var(--surface-brand-muted);
   --success: var(--status-success-text); --success-foreground: var(--surface-raised); --success-hover: var(--status-success-text);
@@ -442,9 +522,315 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 
 /* Movimiento del landing (#85). Solo se ocultan elementos si el script de arranque marcó <html class="hubly-motion">;
    sin JavaScript o con movimiento reducido todo se ve de inmediato. */
-:root { --motion-quick: 120ms; --motion-exit: 160ms; --motion-reduced: 100ms; --motion-fast: 180ms; --motion-base: 600ms; --motion-slow: 900ms; --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); --motion-step: 90ms; --motion-step-ui: 40ms; --motion-rise: 1.25rem; --motion-rise-ui: 0.5rem; --motion-space: 240ms;
-  /* Lo que ya está en pantalla y cambia de lugar (un panel que se desliza) va con entrada y salida suaves (movimiento.md). */
-  --motion-ease-move: cubic-bezier(0.65, 0, 0.35, 1); }
+:root { --motion-quick: 120ms; --motion-squash: 90ms; --motion-exit: 160ms; --motion-reduced: 100ms; --motion-fast: 180ms; --motion-stagger: 24ms; --motion-flow: 240ms; --motion-morph: 260ms; --motion-rebound: 280ms; --motion-base: 600ms; --motion-slow: 900ms; --motion-ease: cubic-bezier(0.22, 1, 0.36, 1); --motion-step: 90ms; --motion-step-ui: 40ms; --motion-rise: 1.25rem; --motion-rise-ui: 0.5rem; --motion-space: 240ms;
+  /* Curvas táctiles de producto (Diseño v2 / movimiento.md <= 300 ms). */
+  --motion-ease-move: cubic-bezier(0.65, 0, 0.35, 1);
+  --motion-ease-spring: cubic-bezier(0.38, 0.49, 0, 1.38);
+  --motion-ease-nav-morph: cubic-bezier(0.38, 0.49, 0, 2);
+  --motion-ease-nav-transform: cubic-bezier(0.38, 0.49, 0, 1.2);
+  --motion-ease-rebound: cubic-bezier(0.37, 1.42, 0.37, 1);
+  --motion-ease-orb: cubic-bezier(0.38, 0.49, 0, 1.5);
+  /* Muelle suave del morph desde el botón: rebasa ~3 % y se asienta (como Stepbro Tasks). */
+  --motion-ease-morph: cubic-bezier(0.32, 0.72, 0, 1.12);
+  /* Desenfoque de las superficies que nacen desde su botón y de su contenido. */
+  --morph-blur: 10px;
+  --morph-blur-content: 6px; }
+/* Primitivas táctiles v2 (morph círculo ↔ squircle, squash elástico, blur-reveal, superficies mate y vidrio invertido). */
+.hubly-morph-pill {
+  border-radius: var(--radius-pill);
+  transition: border-radius var(--motion-morph) var(--motion-ease-nav-morph), transform var(--motion-rebound) var(--motion-ease-nav-transform), background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-morph-pill[aria-current="page"], .hubly-morph-pill[data-active="true"] {
+  border-radius: var(--radius-control);
+}
+.hubly-pressable {
+  transition: transform var(--motion-rebound) var(--motion-ease-rebound), background-color var(--motion-fast) var(--motion-ease), border-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-pressable:active:not(:disabled) {
+  transition-duration: var(--motion-squash);
+  transition-timing-function: var(--motion-ease);
+  transform: scaleX(0.95) scaleY(0.9);
+}
+@keyframes hubly-flow-in {
+  from { opacity: 0; filter: blur(8px); transform: translateY(-0.375rem) scale(0.98); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+.hubly-flow-in { animation: hubly-flow-in var(--motion-flow) var(--motion-ease) backwards; }
+/* Primitivas atómicas y microanimaciones pulidas (inspiradas en Stepbro Tasks / Planealo; <= 300 ms). */
+@keyframes hubly-card-enter {
+  from { opacity: 0; filter: blur(6px); transform: translateY(var(--motion-rise-ui)) scale(0.985); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+.hubly-card-enter { animation: hubly-card-enter var(--motion-fast) var(--motion-ease) backwards; }
+.hubly-card-enter[data-stagger="1"] { animation-delay: var(--motion-stagger); }
+.hubly-card-enter[data-stagger="2"] { animation-delay: calc(var(--motion-stagger) * 2); }
+.hubly-card-enter[data-stagger="3"] { animation-delay: calc(var(--motion-stagger) * 3); }
+.hubly-card-enter[data-stagger="4"] { animation-delay: calc(var(--motion-stagger) * 4); }
+.hubly-card-enter[data-stagger="5"] { animation-delay: calc(var(--motion-stagger) * 5); }
+@keyframes hubly-sheet-enter {
+  from { opacity: 0; filter: blur(10px); transform: translateY(var(--space-2)) scale(0.96); }
+  to { opacity: 1; filter: blur(0); transform: none; }
+}
+.hubly-sheet-enter { animation: hubly-sheet-enter var(--motion-rebound) var(--motion-ease-rebound) backwards; }
+.hubly-tile-interactive {
+  background-color: var(--surface-subtle);
+  border-radius: var(--radius-surface);
+  transition: background-color var(--motion-fast) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-card-raised {
+  background-color: var(--surface-raised);
+  border: var(--border-width-thin) solid var(--border-pane);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+  transition: border-color var(--motion-fast) var(--motion-ease), background-color var(--motion-fast) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-pill-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 0;
+  cursor: pointer;
+  font-weight: var(--weight-medium);
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound), box-shadow var(--motion-fast) var(--motion-ease);
+}
+.hubly-pill-control[data-tone="primary"] {
+  background-color: var(--action-primary);
+  color: var(--on-action-primary);
+}
+.hubly-pill-control[data-tone="subtle"] {
+  background-color: var(--surface-subtle);
+  color: var(--text-primary);
+}
+.hubly-pill-control[data-tone="ghost"] {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+.hubly-squircle-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), border-radius var(--motion-morph) var(--motion-ease-nav-morph), transform var(--motion-rebound) var(--motion-ease-rebound);
+}
+.hubly-squircle-btn[data-tone="primary"] {
+  background-color: var(--action-primary);
+  color: var(--on-action-primary);
+}
+.hubly-squircle-btn[data-tone="subtle"] {
+  background-color: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+.hubly-squircle-btn[data-tone="ghost"] {
+  background-color: transparent;
+  color: var(--text-secondary);
+}
+@media (hover: hover) and (pointer: fine) {
+  .hubly-tile-interactive:hover { background-color: var(--surface-interactive); transform: translateY(-2px); }
+  .hubly-card-raised:hover { border-color: var(--border-default); box-shadow: var(--shadow-floating); transform: translateY(-1px); }
+  .hubly-pill-control[data-tone="primary"]:hover:not(:disabled) { background-color: var(--action-primary-hover); }
+  .hubly-pill-control[data-tone="subtle"]:hover:not(:disabled) { background-color: var(--surface-interactive); }
+  .hubly-pill-control[data-tone="ghost"]:hover:not(:disabled) { background-color: var(--surface-subtle); color: var(--text-primary); }
+  .hubly-squircle-btn[data-tone="primary"]:hover:not(:disabled) { background-color: var(--action-primary-hover); }
+  .hubly-squircle-btn[data-tone="subtle"]:hover:not(:disabled),
+  .hubly-squircle-btn[data-tone="ghost"]:hover:not(:disabled) { background-color: var(--surface-interactive); color: var(--text-primary); }
+}
+.hubly-pill-control:active:not(:disabled),
+.hubly-squircle-btn:active:not(:disabled) {
+  transition-duration: var(--motion-squash);
+  transition-timing-function: var(--motion-ease);
+  transform: scaleX(0.95) scaleY(0.92);
+}
+.hubly-surface-matte { background-color: var(--surface-subtle); border-radius: var(--radius-surface); }
+.hubly-card-squircle { background-color: var(--surface-raised); border-radius: var(--radius-card); box-shadow: var(--shadow-soft); }
+.hubly-glass-inverted {
+  background-color: var(--glass-inverted-bg);
+  color: var(--glass-inverted-text);
+  border: var(--border-width-thin) solid var(--glass-inverted-border);
+  box-shadow: var(--shadow-modal);
+  border-radius: var(--radius-pane);
+  backdrop-filter: blur(var(--glass-inverted-blur)) saturate(var(--glass-inverted-saturate));
+  -webkit-backdrop-filter: blur(var(--glass-inverted-blur)) saturate(var(--glass-inverted-saturate));
+}
+@supports not (backdrop-filter: blur(1px)) { .hubly-glass-inverted { background-color: var(--glass-inverted-fallback); } }
+@media (prefers-reduced-transparency: reduce) {
+  .hubly-glass-inverted { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--glass-inverted-fallback); }
+}
+/* Riel minimalista de orbes flotantes, navegación editorial y dock píldora móvil (estilo Planealo). */
+.hubly-orb-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--orb-nav-size);
+  height: var(--orb-nav-size);
+  min-width: var(--orb-nav-size);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-subtle);
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  transition: border-radius var(--motion-morph) var(--motion-ease-nav-morph), background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound);
+}
+[data-nav-style="compacta"] .hubly-orb-btn {
+  width: var(--orb-nav-compact);
+  height: var(--orb-nav-compact);
+  min-width: var(--orb-nav-compact);
+}
+.hubly-orb-btn[aria-current="page"],
+.hubly-orb-btn[data-active="true"] {
+  border-radius: var(--radius-control);
+  background-color: var(--surface-active-orb);
+  color: var(--action-primary);
+}
+.hubly-orb-utility {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--orb-nav-compact);
+  height: var(--orb-nav-compact);
+  min-width: var(--orb-nav-compact);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--surface-subtle);
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: border-radius var(--motion-morph) var(--motion-ease-nav-morph), background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound);
+}
+@media (hover: hover) and (pointer: fine) {
+  .hubly-orb-btn:hover:not([aria-current="page"]):not([data-active="true"]) {
+    background-color: var(--surface-interactive);
+    color: var(--action-primary);
+    border-radius: var(--radius-input);
+    transform: scale(1.03);
+  }
+  .hubly-orb-utility:hover {
+    background-color: var(--surface-interactive);
+    color: var(--action-primary);
+    border-radius: var(--radius-control);
+  }
+}
+.hubly-orb-btn:active:not(:disabled),
+.hubly-orb-utility:active:not(:disabled) {
+  transition-duration: var(--motion-squash);
+  transform: scale(0.92);
+}
+.hubly-editorial-link {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--orb-nav-compact);
+  padding: var(--space-1) 0;
+  border: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-xl);
+  line-height: var(--leading-tight);
+  font-weight: var(--weight-medium);
+  letter-spacing: var(--tracking-tight);
+  text-decoration: none;
+  cursor: pointer;
+  opacity: 0.36;
+  transform: scale(0.92);
+  transform-origin: left center;
+  transition: transform var(--motion-fast) var(--motion-ease), opacity var(--motion-fast) var(--motion-ease);
+}
+.hubly-editorial-link[aria-current="page"] {
+  opacity: 1;
+  font-weight: var(--weight-semibold);
+  transform: scale(1.02);
+}
+@media (hover: hover) and (pointer: fine) {
+  .hubly-editorial-link:hover {
+    opacity: 1;
+    transform: scale(1.04) translateX(var(--space-1));
+  }
+}
+.hubly-options-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: var(--tap-target-min, 2.75rem);
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--glass-inverted-text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--motion-quick) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound);
+}
+.hubly-options-item:hover,
+.hubly-options-item:focus-visible {
+  background-color: color-mix(in srgb, var(--glass-inverted-text) 14%, transparent);
+}
+.hubly-options-item:focus-visible {
+  outline: var(--focus-ring-width) solid var(--glass-inverted-text);
+  outline-offset: var(--border-width-thin);
+}
+.hubly-mobile-pill-dock {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-pill);
+  border: var(--border-width-thin) solid var(--border-pane);
+  background-color: color-mix(in srgb, var(--surface-raised) 86%, transparent);
+  box-shadow: var(--shadow-pill);
+  backdrop-filter: blur(var(--glass-blur));
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+}
+.hubly-mobile-dock-link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--orb-nav-compact);
+  height: var(--orb-nav-compact);
+  padding-inline: var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) var(--motion-ease), color var(--motion-quick) var(--motion-ease), transform var(--motion-rebound) var(--motion-ease-rebound);
+}
+.hubly-mobile-dock-link[aria-current="page"] {
+  background-color: var(--surface-active-orb);
+  color: var(--action-primary);
+  padding-inline: var(--space-4);
+}
+.hubly-mobile-options-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--orb-nav-size);
+  height: var(--orb-nav-size);
+  min-width: var(--orb-nav-size);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--action-primary);
+  color: var(--on-action-primary);
+  box-shadow: var(--shadow-pill);
+  cursor: pointer;
+  transition: transform var(--motion-rebound) var(--motion-ease-rebound), background-color var(--motion-fast) var(--motion-ease);
+}
+.hubly-mobile-options-orb:active:not(:disabled) {
+  transform: scale(0.92);
+}
 /* Entrada rápida de la interfaz de producto (movimiento.md: nunca pasa de 300 ms, ni con escalonado). */
 @keyframes hubly-ui-enter { from { opacity: 0; transform: translateY(var(--motion-rise-ui)); } to { opacity: 1; transform: none; } }
 .hubly-ui-enter { animation: hubly-ui-enter var(--motion-fast) var(--motion-ease) both; }
@@ -505,10 +891,31 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting] { animation: hubly-fade-out var(--motion-quick) var(--motion-ease) both; }
 .hubly-modal.hubly-pop { animation: hubly-sheet-in var(--motion-space) var(--motion-ease) both; }
 .hubly-modal.hubly-pop[data-exiting] { animation: hubly-sheet-out var(--motion-exit) var(--motion-ease) both; }
+/* Morph desde el botón (estilo Stepbro Tasks): la superficie nace con el tamaño y la posición del botón que la abrió,
+   desenfocada, crece con muelle y al cerrar regresa a él. MorphOrigin escribe transform-origin y --morph-sx/--morph-sy;
+   sin esos datos (apertura por código) arranca casi a tamaño real. Entrada 280 ms, salida 160 ms (movimiento.md). */
+@keyframes hubly-morph-in {
+  0% { opacity: 0; filter: blur(var(--morph-blur)); transform: scale(var(--morph-sx, 0.94), var(--morph-sy, 0.94)); }
+  45% { opacity: 1; }
+  100% { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes hubly-morph-out {
+  0% { opacity: 1; filter: blur(0); transform: none; }
+  100% { opacity: 0; filter: blur(var(--morph-blur)); transform: scale(var(--morph-sx, 0.96), var(--morph-sy, 0.96)); }
+}
+/* El contenido de la superficie llega un instante después, revelándose del desenfoque. */
+@keyframes hubly-morph-content { from { opacity: 0; filter: blur(var(--morph-blur-content)); transform: translateY(calc(var(--motion-rise-ui) * 0.5)); } to { opacity: 1; filter: blur(0); transform: none; } }
+/* Escalón máximo 5 × 24 ms + 180 ms = 300 ms: nunca pasa del límite aunque la lista sea larga. */
+.hubly-morph-stagger > * { animation: hubly-morph-content var(--motion-fast) var(--motion-ease) backwards; animation-delay: var(--motion-stagger); }
+.hubly-morph-stagger > :nth-child(2) { animation-delay: calc(var(--motion-stagger) * 2); }
+.hubly-morph-stagger > :nth-child(3) { animation-delay: calc(var(--motion-stagger) * 3); }
+.hubly-morph-stagger > :nth-child(4) { animation-delay: calc(var(--motion-stagger) * 4); }
+.hubly-morph-stagger > :nth-child(n + 5) { animation-delay: calc(var(--motion-stagger) * 5); }
+.hubly-morph { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
 @media (min-width: 40rem) and (min-height: 36rem) {
   .hubly-modal-overlay { align-items: flex-start; padding-top: max(var(--modal-top), env(safe-area-inset-top)); }
-  .hubly-modal.hubly-pop { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
-  .hubly-modal.hubly-pop[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
+  .hubly-modal.hubly-pop, .hubly-modal.hubly-sheet-enter { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
+  .hubly-modal.hubly-pop[data-exiting], .hubly-modal.hubly-sheet-enter[data-exiting] { animation: hubly-morph-out var(--motion-exit) var(--motion-ease) both; }
 }
 /* Popovers, menús y selectores nacen desde su botón (transform-origin según data-placement) y cierran más rápido que abren. */
 .hubly-pop-surface[data-placement^="top"] { transform-origin: bottom center; }
@@ -519,8 +926,15 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 .hubly-pop-surface[data-placement="bottom start"], .hubly-pop-surface[data-placement="bottom left"] { transform-origin: top left; }
 .hubly-pop-surface[data-placement="top end"], .hubly-pop-surface[data-placement="top right"] { transform-origin: bottom right; }
 .hubly-pop-surface[data-placement="top start"], .hubly-pop-surface[data-placement="top left"] { transform-origin: bottom left; }
-.hubly-pop-surface[data-entering] { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
-.hubly-pop-surface[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
+.hubly-pop-surface[data-entering] { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
+.hubly-pop-surface[data-exiting] { animation: hubly-morph-out var(--motion-exit) var(--motion-ease) both; }
+/* Aviso flotante: píldora arriba al centro que se condensa desde el desenfoque con muelle. */
+@keyframes hubly-toast-in {
+  0% { opacity: 0; filter: blur(var(--morph-blur)); transform: translateY(calc(var(--motion-rise-ui) * -1)) scale(0.6, 0.5); }
+  50% { opacity: 1; }
+  100% { opacity: 1; filter: blur(0); transform: none; }
+}
+.hubly-toast-in { animation: hubly-toast-in var(--motion-rebound) var(--motion-ease-morph) both; transform-origin: top center; }
 /* Ventanas emergentes: si no caben, se desplazan en vez de cortarse. */
 .hubly-barra-movil { left: max(0.5rem, env(safe-area-inset-left)); right: max(0.5rem, env(safe-area-inset-right)); bottom: max(0.5rem, env(safe-area-inset-bottom)); }
 @media (max-width: 63.99rem) { .hubly-marco-arriba { padding-top: max(var(--modal-gap), env(safe-area-inset-top)); } }
@@ -579,8 +993,9 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
   .hubly-motion .hubly-reveal:not([data-visible="true"]), .hubly-motion .hubly-bars:not([data-visible="true"]) > span { opacity: 1; transform: none; }
   .hubly-enter, .hubly-ui-enter, .hubly-float, .hubly-pop, .hubly-chat-msg-enter, .hubly-palette, .hubly-palette-overlay, .hubly-palette-row { animation: none; transform: none; }
   /* En movimiento reducido, modales y popovers sustituyen el desplazamiento/escala por un fundido breve de 100 ms (movimiento.md). */
-  .hubly-modal-overlay:not(.hubly-palette-overlay), .hubly-modal.hubly-pop, .hubly-pop-surface[data-entering] { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; }
-  .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting], .hubly-modal.hubly-pop[data-exiting], .hubly-pop-surface[data-exiting] { animation: hubly-fade-out var(--motion-reduced) var(--motion-ease) both; transform: none; }
+  .hubly-modal-overlay:not(.hubly-palette-overlay), .hubly-modal.hubly-pop, .hubly-modal.hubly-sheet-enter, .hubly-pop-surface[data-entering], .hubly-morph, .hubly-toast-in { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; filter: none; }
+  .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting], .hubly-modal.hubly-pop[data-exiting], .hubly-modal.hubly-sheet-enter[data-exiting], .hubly-pop-surface[data-exiting] { animation: hubly-fade-out var(--motion-reduced) var(--motion-ease) both; transform: none; filter: none; }
+  .hubly-morph-stagger > * { animation: none; }
   .hubly-peek { transition: none; }
   .hubly-motion .hubly-reveal:not([data-visible="true"]) .hubly-peek { opacity: 1; transform: none; }
   .hubly-wiggle:hover { animation: none; }
@@ -612,10 +1027,15 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
   backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate));
 }
+/* Un popover en vidrio invertido (menú Opciones) conserva su fondo invertido aunque anime como .hubly-pop-surface:
+   si no, el texto claro queda sobre fondo claro. */
+.hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-bg); background-image: none; border-color: var(--glass-inverted-border); box-shadow: var(--shadow-modal); }
 @supports not (backdrop-filter: blur(1px)) { .hubly-glass, .hubly-pop-surface { background-color: var(--surface-raised); } }
 @media (prefers-reduced-transparency: reduce) {
   .hubly-glass, .hubly-pop-surface { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--surface-raised); background-image: none; }
+  .hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-fallback); }
 }
+@supports not (backdrop-filter: blur(1px)) { .hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-fallback); } }
 /* Lienzo infinito de Hoy (issues 136, 141 y 147): la capa se mueve y escala con variables que pone el componente. */
 .hubly-lienzo { touch-action: none; cursor: default; }
 /* En pantalla completa el mapa se queda encima de la barra del zoom, no en la esquina de la ventana. */
@@ -728,4 +1148,4 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 .hubly-aurora-1 { top: -25%; left: -15%; width: 60vmax; height: 60vmax; }
 .hubly-aurora-2 { top: 25%; right: -20%; width: 55vmax; height: 55vmax; animation-duration: 31s; animation-direction: reverse; } /* exento-movimiento: fondo elegido #250 */
 .hubly-aurora-3 { bottom: -33%; left: 25%; width: 50vmax; height: 50vmax; animation-duration: 38s; } /* exento-movimiento: fondo elegido #250 */
-@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } .hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; } .hubly-card-hover, .hubly-faq-icon-v { transition: none; } .hubly-faq-panel:not([hidden]), details[open] > .hubly-nav-menu { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .hubly-widget-avance { transition: none; } .hubly-carril { transition: none; } .hubly-carril-texto { animation: none; } .hubly-lienzo-item, .hubly-lienzo-item[data-estado] { animation: none; transition: none; transform: none; } .hubly-wallpaper, .hubly-wallpaper svg { transition: none; } .hubly-aurora { animation: none; } .hubly-press:active:not(:disabled), .hubly-card-hover:hover { transform: none; } .hubly-pressable:active:not(:disabled), .hubly-orb:hover, .hubly-orb:active:not(:disabled), .hubly-orb-btn:hover, .hubly-orb-btn:active:not(:disabled), .hubly-orb-utility:active:not(:disabled), .hubly-mobile-options-orb:active:not(:disabled), .hubly-tile-interactive:hover, .hubly-card-raised:hover, .hubly-pill-control:active:not(:disabled), .hubly-squircle-btn:active:not(:disabled) { transform: none; } .hubly-morph-pill, .hubly-pressable, .hubly-orb, .hubly-orb-btn, .hubly-orb-utility, .hubly-editorial-link, .hubly-options-item, .hubly-mobile-dock-link, .hubly-mobile-options-orb, .hubly-card-hover, .hubly-faq-icon-v, .hubly-tile-interactive, .hubly-card-raised, .hubly-pill-control, .hubly-squircle-btn { transition: none; } .hubly-flow-in, .hubly-card-enter, .hubly-sheet-enter { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; animation-delay: 0s; filter: none; transform: none; } .hubly-faq-panel:not([hidden]), details[open] > .hubly-nav-menu { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; } }

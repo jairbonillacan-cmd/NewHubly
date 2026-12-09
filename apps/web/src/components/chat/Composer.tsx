@@ -320,7 +320,7 @@ export function Composer({
       <span>{typingText}</span>
     </div>}
     {mentionOpen && <ul id="chat-mention-listbox" role="listbox" aria-label="Mencionar a un compañero"
-      className="hubly-pop-surface absolute bottom-full left-3 z-20 mb-2 max-h-52 w-72 overflow-y-auto rounded-2xl p-1.5">
+      className="hubly-pop-surface absolute bottom-full left-3 z-20 mb-2 max-h-52 w-72 overflow-y-auto rounded-(--radius-card) border border-(--border-pane) p-1.5 shadow-(--shadow-floating)">
       {candidates.map((person, idx) => {
         const selected = idx === safeMentionIndex;
         const name = personName(person.id, person);

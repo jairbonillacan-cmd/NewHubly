@@ -1,8 +1,8 @@
 "use client";
 import type { Brand } from "@hubly/application";
-import { ClientesPanel, type MarcaFormValores, type MarcaItem } from "@hubly/ui";
+import { ClientesPanel, type MarcaFormValores, type MarcaItem, type MarcaResumenMedio, type MarcaResumenPieza } from "@hubly/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { createBrandAction, loadBrandsOverviewAction, updateBrandAction } from "../../actions/content";
+import { createBrandAction, loadBrandMediaLibraryAction, loadBrandsOverviewAction, loadContentSnapshotAction, updateBrandAction } from "../../actions/content";
 import { createLatestWins } from "../latest-wins";
 
 export interface ClientesScreenProps {
@@ -31,13 +31,16 @@ export function ordenarMarcas(marcas: MarcaItem[]): MarcaItem[] {
 
 /** Enlace al calendario filtrado por la marca (el filtro `marca` vive en la URL del calendario, #196). */
 export const calendarioDeMarca = (id: string) => `/calendario?marca=${encodeURIComponent(id)}`;
+export const contenidoDePieza = (pieceId: string) => `/contenido?pieza=${encodeURIComponent(pieceId)}`;
 
 /**
- * Clientes (Fase 2): las marcas del espacio del piloto (ADR 0011). Si el espacio cambia, el componente se monta de
- * nuevo (key) y nunca muestra marcas del anterior.
+ * Clientes (Fase 2 + Diseño v2): las marcas del espacio del piloto (ADR 0011) con piezas y medios reales en el lobby.
+ * Si el espacio cambia, el componente se monta de nuevo (key) y nunca muestra marcas del anterior.
  */
 export function ClientesScreen({ workspaceId, currentUserId, workspaceKind, onMarcasCambio }: ClientesScreenProps) {
   const [marcas, setMarcas] = useState<MarcaItem[] | null>(null);
+  const [piezas, setPiezas] = useState<MarcaResumenPieza[] | undefined>(undefined);
+  const [medios, setMedios] = useState<MarcaResumenMedio[] | undefined>(undefined);
   const rawBrandsRef = useRef<Map<string, Brand>>(new Map());
   const [puedeGestionar, setPuedeGestionar] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,13 +53,47 @@ export function ClientesScreen({ workspaceId, currentUserId, workspaceKind, onMa
   useEffect(() => {
     setCargando(true);
     void latestWins.current(async (isCurrent) => {
-      const result = await loadBrandsOverviewAction(workspaceId).catch(() => null);
+      const snapshotPromise = typeof loadContentSnapshotAction === "function"
+        ? Promise.resolve(loadContentSnapshotAction(workspaceId, { limit: 200 })).catch(() => null)
+        : Promise.resolve(null);
+      const mediaPromise = typeof loadBrandMediaLibraryAction === "function"
+        ? Promise.resolve(loadBrandMediaLibraryAction(workspaceId, { usage: "all", includeArchived: false })).catch(() => null)
+        : Promise.resolve(null);
+      const [result, snapResult, mediaResult] = await Promise.all([
+        loadBrandsOverviewAction(workspaceId).catch(() => null),
+        snapshotPromise,
+        mediaPromise,
+      ]);
       if (!isCurrent()) return;
       if (result?.ok) {
         rawBrandsRef.current = new Map(result.data.brands.map((brand) => [brand.id, brand]));
         setMarcas(result.data.brands.map((brand) => toMarcaItem(brand, currentUserId)));
         setPuedeGestionar(result.data.canManage);
         setError(null);
+        if (snapResult?.ok) {
+          setPiezas(snapResult.data.pieces.map((p) => ({
+            id: p.id,
+            titulo: p.title,
+            marcaId: p.brandId,
+            canal: p.channel,
+            estado: p.status,
+            fecha: p.plannedDate,
+            hora: p.plannedTime,
+            campana: p.campaign,
+          })));
+        }
+        if (mediaResult?.ok) {
+          setMedios(mediaResult.data.assets.map((m) => ({
+            id: m.id,
+            brandId: m.brandId,
+            fileName: m.fileName,
+            mimeType: m.mimeType,
+            byteSize: m.byteSize,
+            usageCount: m.usageCount,
+            url: m.url,
+            archived: m.archivedAt !== null,
+          })));
+        }
       } else {
         setError(result && !result.ok ? result.message : "No se pudieron cargar las marcas.");
       }
@@ -115,6 +152,8 @@ export function ClientesScreen({ workspaceId, currentUserId, workspaceKind, onMa
   return (
     <ClientesPanel
       marcas={marcas}
+      piezas={piezas}
+      medios={medios}
       puedeGestionar={puedeGestionar}
       puedeCompartir={workspaceKind === "agency"}
       error={error}
@@ -124,6 +163,8 @@ export function ClientesScreen({ workspaceId, currentUserId, workspaceKind, onMa
       onEditar={onEditar}
       onArchivar={onArchivar}
       calendarioHref={calendarioDeMarca}
+      contenidoPiezaHref={contenidoDePieza}
+      contenidoHref="/contenido"
     />
   );
 }

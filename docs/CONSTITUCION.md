@@ -7,7 +7,7 @@ Si una decisión choca con este documento, se detiene y se escala. Solo el dueñ
 1. **La pregunta central.** Cada pantalla responde "¿qué sigue y quién lo tiene?".
 2. **La pieza es la columna vertebral.** Su ciclo es `idea → borrador → revisión interna → aprobación del cliente → programada → publicada → medida`. Cada transición queda auditada.
 3. **Nada se simula.** Una función existe de verdad o no aparece. No hay modo demo con datos falsos ni botones sin efecto.
-4. **Identidad propia.** Producto, textos, diseño y assets son originales. No se copia ni se imita a ningún competidor, y no se usa material obtenido por ingeniería inversa de otros productos.
+4. **Código y marca propios con referencias de UX/UI.** El código, la marca Hubly y los assets publicados en el repositorio son propios. El equipo puede basarse abiertamente en referencias externas, análisis propios y patrones de UX/UI o funcionalidad de otros productos, implementándolos siempre con código propio, accesibilidad WCAG 2.2 AA y las reglas de seguridad de Hubly *(enmendado por el dueño, 2026-12-08)*.
 5. **Los datos son del cliente.** Siempre se pueden exportar.
 
 ## Ingeniería

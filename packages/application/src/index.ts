@@ -16,6 +16,7 @@ import {
   type InviteMemberInput, type RemoveMemberInput, type RevokeInvitationInput, type UpdateNoteInput, type UpdateTodoInput,
   DEFAULT_USER_PREFERENCES, updateUserPreferencesSchema, userPreferencesSchema, type UpdateUserPreferencesInput, type UserPreferences,
 } from '@hubly/contracts';
+export { DEFAULT_USER_PREFERENCES };
 
 export interface Clock { now(): Date; todayString(): string; }
 export interface IdGenerator { generate(): string; }

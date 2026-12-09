@@ -100,6 +100,9 @@ describe("CommandPalette · búsqueda global unificada en Ctrl+K", () => {
     const groups = Array.from(document.querySelectorAll<HTMLElement>('[role="group"]')).map((el) => el.getAttribute("aria-label"));
     expect(groups).toEqual(["Acciones", "Marcas", "Piezas", "Notas", "Pendientes"]);
 
+    // La entrada delega el foco tras pintar para que react-aria no oculte la paleta 600 ms en pantallas táctiles.
+    expect(document.querySelector('input[role="combobox"]')?.hasAttribute("autofocus")).toBe(false);
+
     // Accesibilidad WCAG 2.1 A/AA sobre la paleta abierta con marcas y piezas.
     expect((await axe.run(document.body, AXE_OPTIONS)).violations).toEqual([]);
 

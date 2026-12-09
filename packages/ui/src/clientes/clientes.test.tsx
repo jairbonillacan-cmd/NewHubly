@@ -78,6 +78,6 @@ describe("Pantalla de Clientes (marcas del piloto)", () => {
     const todasArchivadas = render({ marcas: [{ ...AURORA, archivada: true }] });
     expect(todasArchivadas).toContain("Todas las marcas están archivadas");
     expect(todasArchivadas).toContain("hubly-hubi");
-    expect(render({ marcas: [AURORA] })).toContain("hubly-card-hover");
+    expect(render({ marcas: [AURORA] })).toContain("hubly-tile-interactive");
   });
 });

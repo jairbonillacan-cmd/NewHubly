@@ -28,6 +28,16 @@ Hubly debe sentirse inmediato. El movimiento sirve para confirmar una acción o 
 - Los escalonados (`--motion-step`) suman como máximo 300 ms en total, aunque la lista sea larga.
 - Se animan solo `transform` y `opacity`. Nunca `width`, `height`, `top` ni `left`, que provocan saltos y tirones.
 
+## Morph desde el botón
+
+Modales, popovers, menús y selectores nacen desde el botón que los abrió y regresan a él al cerrarse (referencia: Stepbro Tasks).
+
+- `MorphOrigin` (montado una vez en `app/layout.tsx`) recuerda el último botón pulsado y, cuando aparece una superficie `.hubly-modal`, `.hubly-pop-surface` o `.hubly-morph`, le pone `transform-origin` en el centro del botón y `--morph-sx`/`--morph-sy` con su tamaño relativo. Si la superficie se abre por código (sin clic), arranca casi a tamaño real.
+- Entrada: `hubly-morph-in`, 280 ms (`--motion-rebound`) con desenfoque que se aclara y el muelle suave `--motion-ease-morph` (rebasa ~2 %). Salida: `hubly-morph-out`, 160 ms (`--motion-exit`).
+- El contenido puede revelarse en cascada con `.hubly-morph-stagger` (máximo 5 escalones; total ≤ 300 ms).
+- Los avisos (`.hubly-aviso`) son píldoras arriba al centro que se condensan desde el desenfoque (`.hubly-toast-in`).
+- No se escribe el morph a mano en un componente: basta usar las clases anteriores.
+
 ## Movimiento reducido
 
 - Con `prefers-reduced-motion: reduce` no hay desplazamientos, escalas ni rebotes. Se permite como máximo un fundido de 100 ms, o un cambio instantáneo.

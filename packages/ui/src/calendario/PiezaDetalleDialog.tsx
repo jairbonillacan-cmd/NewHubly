@@ -95,27 +95,27 @@ export function PiezaDetalleDialog({
   return (
     <ModalOverlay isOpen={pieza !== null} onOpenChange={(open) => { if (!open && !ocupado) onCerrar(); }} isDismissable={!ocupado} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-lg">
-        <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
+        <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
           {pieza && (
             <>
-              <div className="flex shrink-0 items-start gap-2.5 border-b border-(--glass-line) px-4 py-3">
+              <div className="flex shrink-0 items-start gap-2.5 border-b border-(--border-subtle) px-5 py-4">
                 <div className="flex min-w-0 grow flex-col gap-1.5">
-                  <Heading slot="title" className="m-0 text-base font-semibold break-words">{pieza.titulo}</Heading>
+                  <Heading slot="title" className="m-0 text-base font-medium tracking-(--tracking-tight) break-words">{pieza.titulo}</Heading>
                   <div className="flex flex-wrap items-center gap-1.5 text-xs text-(--text-secondary)">
-                    <span className={`inline-flex items-center rounded-md px-2 py-0.5 font-semibold ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
+                    <span className={`inline-flex items-center rounded-(--radius-pill) px-2.5 py-0.5 font-medium ${ESTADO_BADGE_CLASS[pieza.estado]}`}>
                       {ESTADO_PIEZA_LABEL[pieza.estado]}
                     </span>
                     {atrasada && (
-                      <span className="rounded-md bg-(--status-danger-bg) px-2 py-0.5 font-semibold text-(--status-danger-text)">
+                      <span className="rounded-(--radius-pill) bg-(--status-danger-bg) px-2.5 py-0.5 font-medium text-(--status-danger-text)">
                         Atrasada
                       </span>
                     )}
                     {pieza.visibilidad === "private" && <span>Solo tú la ves</span>}
                   </div>
                 </div>
-                <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" isDisabled={ocupado} onPress={onCerrar}><Icon name="cerrar" /></Button>
+                <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" className="rounded-(--radius-pill)" isDisabled={ocupado} onPress={onCerrar}><Icon name="cerrar" /></Button>
               </div>
-              <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-4 py-5">
+              <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-5">
                 <dl className="m-0 grid grid-cols-1 gap-3 sm:grid-cols-2">
                   <Dato etiqueta="Fecha" valor={`${formatCalendarioDateLong(pieza.fecha)}${pieza.hora ? ` · ${pieza.hora.slice(0, 5)}` : ""}`} />
                   <Dato etiqueta="Canal" valor={CANAL_INFO[pieza.canal].label} />
@@ -123,7 +123,7 @@ export function PiezaDetalleDialog({
                     etiqueta="Marca"
                     valor={(
                       <span className="inline-flex items-center gap-1.5">
-                        {pieza.marcaColor && <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full border border-(--glass-line-strong) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />}
+                        {pieza.marcaColor && <span aria-hidden="true" className={`size-2.5 shrink-0 rounded-full border border-(--border-subtle) ${MARCA_COLOR_BG[pieza.marcaColor]}`} />}
                         <span>{pieza.marcaNombre?.trim() || "Sin marca"}</span>
                       </span>
                     )}
@@ -173,7 +173,7 @@ export function PiezaDetalleDialog({
                   <h3 id="pieza-historial" className="m-0 text-sm font-semibold">Historial</h3>
                   {historial === null ? (
                     <div aria-hidden="true" className="flex flex-col gap-2">
-                      {Array.from({ length: 2 }, (_, i) => <div key={i} className="min-h-5 rounded-md bg-(--glass-hover)" />)}
+                      {Array.from({ length: 2 }, (_, i) => <div key={i} className="min-h-5 rounded-(--radius-control) bg-(--surface-subtle)" />)}
                     </div>
                   ) : historial.length === 0 ? (
                     <p className="m-0 text-sm text-(--text-secondary)">Sin cambios registrados.</p>
@@ -191,18 +191,18 @@ export function PiezaDetalleDialog({
                 {error && <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{error}</p>}
               </div>
               {hayPie && (
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-(--glass-line) px-4 py-3">
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 border-t border-(--border-subtle) px-5 py-3.5">
                   {confirmando ? (
                     <>
                       <span className="mr-auto text-sm">¿Eliminar esta pieza? No se puede deshacer.</span>
-                      <Button variant="ghost" className="min-h-11" isDisabled={ocupado} onPress={() => setConfirmando(false)}>Cancelar</Button>
-                      <Button variant="danger" className="min-h-11" isPending={ocupado} onPress={onEliminar}>Eliminar</Button>
+                      <Button variant="ghost" className="hubly-pressable min-h-11 rounded-(--radius-pill)" isDisabled={ocupado} onPress={() => setConfirmando(false)}>Cancelar</Button>
+                      <Button variant="danger" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5" isPending={ocupado} onPress={onEliminar}>Eliminar</Button>
                     </>
                   ) : (
                     <>
-                      {puedeEliminar && <Button variant="danger-soft" className="mr-auto min-h-11" isDisabled={ocupado} onPress={() => setConfirmando(true)}>Eliminar</Button>}
-                      {onDuplicar && <Button variant="outline" className="min-h-11" isDisabled={ocupado} onPress={onDuplicar}>Duplicar</Button>}
-                      {puedeEditar && <Button variant="primary" className="min-h-11" isDisabled={ocupado} onPress={onEditar}>Editar</Button>}
+                      {puedeEliminar && <Button variant="danger-soft" className="hubly-pressable mr-auto min-h-11 rounded-(--radius-pill)" isDisabled={ocupado} onPress={() => setConfirmando(true)}>Eliminar</Button>}
+                      {onDuplicar && <Button variant="outline" className="hubly-pressable min-h-11 rounded-(--radius-pill)" isDisabled={ocupado} onPress={onDuplicar}>Duplicar</Button>}
+                      {puedeEditar && <Button variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5" isDisabled={ocupado} onPress={onEditar}>Editar</Button>}
                     </>
                   )}
                 </div>

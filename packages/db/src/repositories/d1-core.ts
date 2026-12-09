@@ -6,7 +6,10 @@ import {
   ConcurrencyError, DEFAULT_NOTES_PAGE_LIMIT, DEFAULT_TODOS_PAGE_LIMIT, MAX_NOTES_PAGE_LIMIT, MAX_TODOS_PAGE_LIMIT,
   NOTE_CONTENT_MAX, sortTodosForView,
 } from "@hubly/domain";
-import type { NoteFilter, NoteRepository, TodoFilter, TodoRepository, UserPreferencesRepository } from "@hubly/application";
+import {
+  DEFAULT_USER_PREFERENCES,
+  type NoteFilter, type NoteRepository, type TodoFilter, type TodoRepository, type UserPreferencesRepository,
+} from "@hubly/application";
 import { notes, todos, userPreferences, userPresence, workspaceInvitations, workspaceMembers, workspaces } from "../schema-d1";
 import { getTenantExecutor, TenantAccessError, TenantDb } from "../tenant-db";
 
@@ -944,14 +947,14 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
     return getTenantExecutor(this.tenant).forUser(async (db, session) => {
       if (userId !== session.userId) throw new TenantAccessError("No autorizado para modificar preferencias ajenas");
       const ts = nowIso();
-      const defaultPanels = JSON.stringify(["today", "open_note", "pinned_notes"]);
+      const defaultPanels = JSON.stringify(DEFAULT_USER_PREFERENCES.visiblePanels);
       await db.insert(userPreferences).values({
         userId: session.userId,
-        wallpaper: "contornos",
-        panelOpacity: 80,
-        layoutMode: "free",
+        wallpaper: DEFAULT_USER_PREFERENCES.wallpaper,
+        panelOpacity: DEFAULT_USER_PREFERENCES.panelOpacity,
+        layoutMode: DEFAULT_USER_PREFERENCES.layoutMode,
         visiblePanels: defaultPanels,
-        theme: "light",
+        theme: DEFAULT_USER_PREFERENCES.theme,
         onboardingCompletedAt: cleanAt,
         updatedAt: ts,
       }).onConflictDoUpdate({
@@ -964,8 +967,11 @@ export class D1UserPreferencesRepository implements UserPreferencesRepository {
       const [row] = await db.select().from(userPreferences).where(eq(userPreferences.userId, session.userId)).limit(1);
       if (!row) {
         return {
-          wallpaper: "contornos", panelOpacity: 80, layoutMode: "free",
-          visiblePanels: ["today", "open_note", "pinned_notes"], theme: "light",
+          wallpaper: DEFAULT_USER_PREFERENCES.wallpaper,
+          panelOpacity: DEFAULT_USER_PREFERENCES.panelOpacity,
+          layoutMode: DEFAULT_USER_PREFERENCES.layoutMode,
+          visiblePanels: [...DEFAULT_USER_PREFERENCES.visiblePanels],
+          theme: DEFAULT_USER_PREFERENCES.theme,
           onboardingCompletedAt: cleanAt,
         };
       }

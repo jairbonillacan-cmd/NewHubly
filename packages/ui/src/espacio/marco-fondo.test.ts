@@ -20,6 +20,15 @@ describe("Marco del espacio (issue 241)", () => {
     expect(selectorDeFondo("arriba", { escritorio: false, hayDock: true })).toBe("mobile");
   });
 
+  it("en el HUD minimalista «Cambiar fondo» apunta siempre al riel en escritorio y al botón móvil en teléfono", () => {
+    for (const hayDock of [true, false]) {
+      expect(selectorDeFondo("dock", { escritorio: true, hayDock, minimalista: true })).toBe("carril");
+      expect(selectorDeFondo("arriba", { escritorio: true, hayDock, minimalista: true })).toBe("carril");
+      expect(selectorDeFondo("dock", { escritorio: false, hayDock, minimalista: true })).toBe("mobile");
+      expect(selectorDeFondo("arriba", { escritorio: false, hayDock, minimalista: true })).toBe("mobile");
+    }
+  });
+
   it("el selector de la barra de arriba está montado fuera del bloque del Hub", () => {
     const hub = leer("./EspacioHoy.tsx");
     const arriba = hub.indexOf('isOpen={pickerOpen === "arriba"}');
@@ -28,14 +37,18 @@ describe("Marco del espacio (issue 241)", () => {
     expect(bloqueHub === -1 || arriba < bloqueHub).toBe(true);
   });
 
-  it("el asa del carril y el botón de reintento tienen una zona táctil de 44 px", () => {
+  it("los orbes del carril y el botón de reintento cumplen una zona táctil de al menos 44 px", () => {
     let zona = "";
-    postcss.parse(leer("../tokens.css")).walkRules(".hubly-zona-tactil::before", (rule) => {
+    const css = postcss.parse(leer("../tokens.css"));
+    css.walkRules(".hubly-zona-tactil::before", (rule) => {
       rule.walkDecls((decl) => { zona += `${decl.prop}:${decl.value};`; });
     });
     expect(zona).toMatch(/width:max\(100%, 2\.75rem\);/);
     expect(zona).toMatch(/height:max\(100%, 2\.75rem\);/);
-    expect(leer("./Carril.tsx")).toMatch(/hubly-carril-asa hubly-zona-tactil absolute/);
+    const tokens = leer("../tokens.css");
+    expect(Number(/--orb-nav-size:\s*([\d.]+)rem/.exec(tokens)![1]) * 16).toBeGreaterThanOrEqual(44);
+    expect(Number(/--orb-nav-compact:\s*([\d.]+)rem/.exec(tokens)![1]) * 16).toBeGreaterThanOrEqual(44);
+    expect(leer("./Carril.tsx")).toContain("hubly-orb-btn");
     expect(leer("./EspacioHoy.tsx")).toMatch(/className="hubly-zona-tactil relative[^"]*"[^>]*onPress=\{actionError\.onRetry\}/);
   });
 });
@@ -62,16 +75,14 @@ describe("Marco del espacio: revisión de Prisma (PR 247)", () => {
     expect(decls('.hubly-carril-item[aria-current="page"]')).not.toMatch(/accent/);
   });
 
-  it("el aviso de error ocupa el ancho disponible en móvil y no tapa la barra inferior", () => {
+  it("el aviso ocupa el ancho disponible en móvil y vive arriba, lejos de la barra inferior", () => {
     const aviso = /className="hubly-aviso [^"]*"/.exec(leer("./EspacioHoy.tsx"))![0];
     expect(aviso).toContain("inset-x-3");
     expect(aviso).toContain("w-fit");
     expect(aviso).not.toContain("left-1/2");
-    // En móvil no depende del dock (la barra inferior es más alta); en escritorio sí.
-    expect(decls(".hubly-aviso")).not.toContain("--frame-dock-h");
-    let escritorio = "";
-    css.walkAtRules("media", (regla) => { if (/min-width/.test(regla.params)) regla.walkRules(".hubly-aviso", (rule) => { rule.walkDecls((decl) => { escritorio += decl.value; }); }); });
-    expect(escritorio).toContain("--frame-dock-h");
+    // Anclado arriba con zona segura: nunca depende de la altura del dock ni de la barra móvil.
+    expect(decls(".hubly-aviso")).toMatch(/top:\s*max\(var\(--space-4\),\s*env\(safe-area-inset-top\)\)/);
+    expect(decls(".hubly-aviso")).not.toMatch(/bottom|--frame-dock-h/);
   });
 
   it("la bandeja concuerda en número: «1 vencido», «2 vencidos»", () => {

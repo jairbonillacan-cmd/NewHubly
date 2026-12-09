@@ -467,7 +467,7 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
   );
 
   return (
-    <section aria-labelledby="calendario-titulo" className="hubly-glass hubly-ui-enter flex min-h-96 grow flex-col gap-4 rounded-2xl p-4 lg:p-5">
+    <section aria-labelledby="calendario-titulo" className="hubly-flow-in flex min-h-96 grow flex-col gap-5">
       <h1 id="calendario-titulo" className="sr-only">Calendario editorial</h1>
       <CalendarioBarra
         titulo={tituloPeriodoCalendario(url.vista, ancla)}
@@ -491,19 +491,19 @@ export function CalendarioScreen({ workspaceId, todayDate, currentUserId, worksp
         onNuevaPieza={puedeCrear ? () => abrirCrear(url.fecha ?? todayDate) : undefined}
       />
       {error && (
-        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-xl bg-(--glass-hover) px-4 py-3 text-sm">
+        <div role="alert" className="flex flex-wrap items-center gap-3 rounded-(--radius-card) bg-(--status-danger-bg) px-4 py-3 text-sm text-(--status-danger-text)">
           <span className="grow">{error}</span>
-          <button type="button" className="min-h-11 rounded-xl px-3 font-semibold text-(--accent-primary) hover:bg-(--hover-acento)" onClick={recargar}>Reintentar</button>
+          <button type="button" className="hubly-pill-control min-h-11 px-3 text-sm" data-tone="subtle" onClick={recargar}>Reintentar</button>
         </div>
       )}
       {snapshot === null ? (
         error ? null : url.vista === "lista" ? (
           <div aria-hidden="true" className="flex min-h-80 grow flex-col gap-3">
-            {Array.from({ length: 3 }, (_, i) => <div key={i} className="min-h-24 rounded-xl bg-(--glass-hover)" />)}
+            {Array.from({ length: 3 }, (_, i) => <div key={i} className="hubly-surface-matte min-h-24" />)}
           </div>
         ) : (
           <div aria-hidden="true" className="grid min-h-80 grow grid-cols-7 gap-2">
-            {Array.from({ length: url.vista === "semana" ? 7 : 35 }, (_, i) => <div key={i} className="min-h-16 rounded-xl bg-(--glass-hover)" />)}
+            {Array.from({ length: url.vista === "semana" ? 7 : 35 }, (_, i) => <div key={i} className="hubly-surface-matte min-h-16" />)}
           </div>
         )
       ) : url.vista === "lista" ? (

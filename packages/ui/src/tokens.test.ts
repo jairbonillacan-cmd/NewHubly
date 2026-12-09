@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import postcss from "postcss";
 import { describe, expect, it } from "vitest";
-import { tokens } from "./index";
+import { contraste, HUBLY_ACCENTS, tokens } from "./index";
 
 const currentDir = fileURLToPath(new URL(".", import.meta.url));
 const tokensCssPath = resolve(currentDir, "tokens.css");
@@ -47,7 +47,53 @@ describe("tokens semánticos de @hubly/ui, paleta Grafito y azul tinta (#52) e i
     expect(tokens.focus.ringColor).toBe("var(--focus-ring-color)");
     expect(tokens.space[4]).toBe("var(--space-4)");
     expect(tokens.radius.md).toBe("var(--radius-md)");
+    expect(tokens.radius.pane).toBe("var(--radius-pane)");
+    expect(tokens.radius.card).toBe("var(--radius-card)");
+    expect(tokens.radius.control).toBe("var(--radius-control)");
+    expect(tokens.radius.pill).toBe("var(--radius-pill)");
+    expect(tokens.color.actionPrimary).toBe("var(--action-primary)");
+    expect(tokens.color.onActionPrimary).toBe("var(--on-action-primary)");
+    expect(tokens.shadow.soft).toBe("var(--shadow-soft)");
+    expect(tokens.shadow.modal).toBe("var(--shadow-modal)");
+    expect(tokens.glass.invertedBg).toBe("var(--glass-inverted-bg)");
+    expect(tokens.motion.morph).toBe("var(--motion-morph)");
     expect(tokens.layout.viewportHeight).toBe("var(--measure-viewport-height)");
+  });
+
+  it("todos los acentos curados cumplen WCAG 2.2 AA (>= 4,5:1) sobre superficies y texto en modo claro y oscuro OLED", () => {
+    const css = readFileSync(tokensCssPath, "utf8");
+    const root = postcss.parse(css);
+    const declsFor = (selector: string) => {
+      const map = new Map<string, string>();
+      root.walkRules((rule) => {
+        if (rule.selector.trim() === selector) rule.walkDecls((decl) => { map.set(decl.prop, decl.value.trim()); });
+      });
+      return map;
+    };
+    const lightBase = declsFor(":root");
+    const darkBase = new Map([...lightBase, ...declsFor(':root[data-theme="dark"]')]);
+    const curated = HUBLY_ACCENTS.map((a) => a.id).filter((id) => id !== "azul" && id !== "personalizado");
+    expect(curated).toEqual(expect.arrayContaining(["oled", "grafito", "coral"]));
+
+    for (const [mode, base, prefix] of [
+      ["claro", lightBase, ":root"],
+      ["oscuro", darkBase, ':root[data-theme="dark"]'],
+    ] as const) {
+      const surfaces = ["--surface-canvas", "--surface-raised", "--surface-subtle", "--surface-interactive"].map((k) => base.get(k)!);
+      const onAccent = base.get("--text-on-accent")!;
+      expect(contraste(base.get("--action-primary")!, base.get("--on-action-primary")!), `${mode} action-primary`).toBeGreaterThanOrEqual(7);
+      for (const accentId of curated) {
+        const decls = declsFor(`${prefix}[data-accent="${accentId}"]`);
+        const primary = decls.get("--accent-primary")!;
+        const subtle = decls.get("--accent-primary-subtle")!;
+        expect(primary, `${mode} ${accentId} debe definir --accent-primary`).toMatch(/^#[0-9a-f]{6}$/i);
+        expect(contraste(primary, onAccent), `${mode} ${accentId} vs text-on-accent`).toBeGreaterThanOrEqual(4.5);
+        expect(contraste(primary, subtle), `${mode} ${accentId} vs accent-primary-subtle`).toBeGreaterThanOrEqual(4.5);
+        for (const surface of surfaces) {
+          expect(contraste(primary, surface), `${mode} ${accentId} (${primary}) vs ${surface}`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+    }
   });
 
   it("mantiene versiones exactas en HeroUI y dependencias de producción, permite semver estable en devDependencies y prohíbe HeroUI Pro (ADR 0006, ADR 0016)", () => {

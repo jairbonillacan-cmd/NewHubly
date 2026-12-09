@@ -47,7 +47,11 @@ describe("Navegación del calendario editorial (issue 196)", () => {
     const conPiloto = renderToStaticMarkup(createElement(Carril, { ...props, habilitadas: new Set(["calendario"] as const) }));
     expect(conPiloto).toContain('aria-label="Calendario"');
     expect(conPiloto).not.toContain('aria-label="Calendario, próximamente"');
-    expect(conPiloto).toContain('aria-label="Contenido, próximamente"');
+    // Las herramientas aún no habilitadas se recogen en el desplegable «Próximamente» para no llenar el riel principal.
+    expect(conPiloto).not.toContain('aria-label="Contenido"');
+    expect(conPiloto).toContain('aria-label="Ver herramientas próximas"');
+    const proximaActiva = renderToStaticMarkup(createElement(Carril, { ...props, activa: "contenido", habilitadas: new Set(["calendario"] as const) }));
+    expect(proximaActiva).toContain('aria-label="Contenido, próximamente"');
   });
 
   it("la barra muestra vista activa, filtros con opciones y «Quitar filtros» solo si hay alguno", () => {

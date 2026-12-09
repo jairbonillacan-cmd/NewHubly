@@ -5,9 +5,11 @@ import { forwardRef, useEffect, useId, useState, type FormEvent, type ReactNode 
 import { ColorArea, ColorField, ColorPicker, ColorSlider, ColorSwatch, ColorSwatchPicker, ColorSwatchPickerItem, ColorThumb, FileTrigger, Input, Radio, RadioGroup, SliderTrack, parseColor, type Color } from "react-aria-components";
 import { MARCA_COLOR_BG } from "../calendario/types";
 import { HubiFace } from "../components/brand/HublyLogo";
-import { HUBLY_ACCENTS, HUBLY_ESTILOS, HUBLY_HUD, setAccentColor, useHublyAccent, useHublyAccentColor, useHublyEstilo, useHublyHud, useHublyTheme, type HublyAccent, type HublyEstilo, type HublyHud } from "../landing/ThemeToggle";
+import { HUBLY_ACCENTS, HUBLY_ESTILOS, HUBLY_HUD, HUBLY_NAV_STYLES, setAccentColor, useHublyAccent, useHublyAccentColor, useHublyEstilo, useHublyHud, useHublyNavStyle, useHublyTheme, type HublyEstilo, type HublyHud, type HublyNavStyle } from "../landing/ThemeToggle";
 import { Icon } from "./icons";
-import { FONDOS_ILUSTRADOS, WALLPAPERS, WALLPAPERS_ILUSTRADOS, type EspacioPreferencias, type PreferenciasPatch } from "./preferencias";
+import { PaletteOrbPicker } from "./PaletteOrbPicker";
+import { SegmentedPillTabs } from "./SegmentedPillTabs";
+import { FONDOS_ILUSTRADOS, WALLPAPERS, WALLPAPERS_ILUSTRADOS, type EspacioPreferencias, type LayoutId, type PreferenciasPatch } from "./preferencias";
 import type { CaptureFieldProps, DockConfig, DockSuggestion } from "./dockConfig";
 import { WallpaperSwatch } from "./Wallpaper";
 import { useFondoMovimiento } from "./fondoMovimiento";
@@ -89,8 +91,8 @@ export interface BackgroundPickerProps {
   onOpenChange: (open: boolean) => void;
   triggerClassName?: string;
   triggerLabel?: string;
-  /** Hacia dónde se abre: arriba desde el dock, abajo desde la barra superior. */
-  placement?: "top" | "bottom end";
+  /** Hacia dónde se abre: arriba desde el dock, abajo desde la barra superior o a la derecha del riel. */
+  placement?: "top" | "bottom end" | "right bottom";
 }
 
 function WallpaperTile({ wallpaper, label, selected, onSelect }: { wallpaper: (typeof WALLPAPERS)[number]; label: string; selected: boolean; onSelect: () => void }) {
@@ -171,7 +173,7 @@ function SelectorColor({ seleccionado, valor }: { seleccionado: boolean; valor: 
           ? <span className="hubly-acento-elegido size-7 rounded-full" />
           : <span className="flex size-7 items-center justify-center rounded-full border border-dashed border-(--border-control) text-(--text-secondary)"><Icon name="mas" /></span>}
       </Button>
-      <Popover.Content placement="left" className="hubly-pop-surface w-64 rounded-2xl p-3 text-(--text-primary)">
+      <Popover.Content placement="left" className="hubly-pop-surface w-64 rounded-(--radius-modal) border border-(--border-pane) p-3.5 text-(--text-primary) shadow-(--shadow-floating)">
         <Popover.Dialog aria-label="Color de acento personalizado" className="hubly-sin-anillo outline-none">
           {color && (
             <ColorPicker value={color} onChange={aplicar}>
@@ -212,12 +214,19 @@ function SelectorColor({ seleccionado, valor }: { seleccionado: boolean; valor: 
   );
 }
 
-/** Tema y acento de la apariencia: se guardan para esta persona (tema en su cuenta, acento en este navegador). */
-function TemaYAcento() {
+const HUB_LAYOUT_OPTIONS: readonly { id: LayoutId; label: string }[] = [
+  { id: "lado", label: "Estructurada" },
+  { id: "libre", label: "Lienzo libre" },
+  { id: "enfoque", label: "Enfoque" },
+];
+
+/** Tema, paletas táctiles, estilo de navegación y distribución del Hub (Diseño v2). */
+function TemaYAcento({ distribucion, onDistribucion }: { distribucion: LayoutId; onDistribucion: (next: LayoutId) => void }) {
   const [estilo, setEstiloValue] = useHublyEstilo();
   const [accent, setAccentValue] = useHublyAccent();
   const accentColor = useHublyAccentColor();
   const [hud, setHudValue] = useHublyHud();
+  const [navStyle, setNavStyleValue] = useHublyNavStyle();
   const accentName = HUBLY_ACCENTS.find((entry) => entry.id === accent)?.nombre ?? "";
   const estiloName = HUBLY_ESTILOS.find((entry) => entry.id === estilo)?.nombre ?? "";
   return (
@@ -228,7 +237,7 @@ function TemaYAcento() {
         <RadioGroup aria-label="Tema" orientation="horizontal" value={estilo} onChange={(value) => setEstiloValue(value as HublyEstilo)} className="grid grid-cols-4 gap-2">
           {HUBLY_ESTILOS.map((entry) => (
             <Radio key={entry.id} value={entry.id} aria-label={entry.nombre}
-              className={({ isSelected, isHovered, isFocusVisible }) => `flex min-h-11 cursor-pointer rounded-xl border-2 p-0.5 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary)" : isHovered ? "border-(--glass-line-strong)" : "border-transparent"}`}>
+              className={({ isSelected, isHovered, isFocusVisible }) => `flex min-h-11 cursor-pointer rounded-(--radius-control) border-2 p-0.5 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--accent-primary)" : isHovered ? "border-(--glass-line-strong)" : "border-transparent"}`}>
               <span data-estilo-muestra={entry.id} className="hubly-estilo-muestra flex min-h-9 w-full flex-col justify-between overflow-hidden rounded-lg border border-(--glass-line-strong) p-1.5">
                 <span className="hubly-estilo-muestra-barra h-1.5 w-full rounded-full" />
                 <span className="size-2 rounded-full bg-(--accent-primary)" />
@@ -239,27 +248,42 @@ function TemaYAcento() {
       </div>
       <div className="flex flex-col gap-2">
         <span className="flex justify-between"><span className={SECCION}>Acento</span><span className="text-xs text-(--text-muted)">{accentName}</span></span>
-        {/* El color libre abre un diálogo: va fuera del grupo de radio para no mezclar dos patrones en una sola parada de tabulador. */}
-        {/* 7 zonas de 44 px no caben en una fila: van en la misma rejilla de 4 columnas que el tema (subgrid), y el color libre
-            ocupa la tercera celda de la segunda fila, alineado con el resto en vez de caer suelto en otra línea. */}
-        <div className="grid grid-cols-4 grid-rows-2 justify-items-center gap-x-2 gap-y-1">
-          <RadioGroup aria-label="Color de acento" orientation="horizontal" value={accent === "personalizado" ? null : accent} onChange={(value) => setAccentValue(value as HublyAccent)} className="col-span-4 col-start-1 row-span-2 row-start-1 grid grid-cols-subgrid grid-rows-subgrid justify-items-center">
-            {HUBLY_ACCENTS.filter((entry) => entry.id !== "personalizado").map((entry) => (
-              <Radio key={entry.id} value={entry.id} aria-label={entry.nombre}
-                className={({ isSelected, isFocusVisible }) => `flex size-11 cursor-pointer items-center justify-center rounded-full border-2 outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "border-(--text-primary)" : "border-transparent"}`}>
-                <span data-acento={entry.id} className="hubly-acento-muestra size-7 rounded-full" />
-              </Radio>
-            ))}
-          </RadioGroup>
-          <div className="col-start-3 row-start-2"><SelectorColor seleccionado={accent === "personalizado"} valor={accentColor} /></div>
-        </div>
+        <PaletteOrbPicker
+          value={accent}
+          onChange={setAccentValue}
+          label="Color de acento"
+          size="sm"
+          trailing={<SelectorColor seleccionado={accent === "personalizado"} valor={accentColor} />}
+        />
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className={SECCION}>Navegación</span>
+        <SegmentedPillTabs<HublyNavStyle>
+          label="Estilo de navegación"
+          size="sm"
+          value={navStyle}
+          onChange={setNavStyleValue}
+          options={HUBLY_NAV_STYLES.map((entry) => ({ id: entry.id, label: entry.nombre }))}
+          className="w-full justify-between"
+        />
+      </div>
+      <div className="flex flex-col gap-2">
+        <span className={SECCION}>Vista del Hub</span>
+        <SegmentedPillTabs<LayoutId>
+          label="Distribución del Hub"
+          size="sm"
+          value={distribucion}
+          onChange={onDistribucion}
+          options={HUB_LAYOUT_OPTIONS}
+          className="w-full justify-between"
+        />
       </div>
       <div className="flex flex-col gap-2">
         <span className={SECCION}>Tamaño del HUD</span>
-        <RadioGroup aria-label="Tamaño del HUD" orientation="horizontal" value={hud} onChange={(value) => setHudValue(value as HublyHud)} className="grid grid-cols-3 gap-1 rounded-xl bg-(--glass-hover) p-1">
+        <RadioGroup aria-label="Tamaño del HUD" orientation="horizontal" value={hud} onChange={(value) => setHudValue(value as HublyHud)} className="grid grid-cols-3 gap-1 rounded-(--radius-pill) bg-(--surface-subtle) p-1">
           {HUBLY_HUD.map((entry) => (
             <Radio key={entry.id} value={entry.id}
-              className={({ isSelected, isHovered, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-lg text-xs font-semibold outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-sm" : isHovered ? "bg-(--hover-acento) text-(--text-primary)" : "text-(--text-secondary)"}`}>
+              className={({ isSelected, isHovered, isFocusVisible }) => `flex min-h-11 cursor-pointer items-center justify-center rounded-(--radius-pill) text-xs font-semibold outline-none ${isFocusVisible ? "ring-2 ring-(--accent-primary)" : ""} ${isSelected ? "bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-soft)" : isHovered ? "bg-(--hover-acento) text-(--text-primary)" : "text-(--text-secondary)"}`}>
               {entry.nombre}
             </Radio>
           ))}
@@ -280,65 +304,72 @@ export function BackgroundPicker({ imagen, prefs, onChange, isOpen, onOpenChange
         <Icon name="imagen" className={triggerLabel ? "size-4" : "size-5"} />
         {triggerLabel && <span className="text-xs">{triggerLabel}</span>}
       </Button>
-      <Popover.Content placement={placement} className="hubly-pop-surface hubly-popover-scroll w-88 max-w-full rounded-2xl p-4 text-(--text-primary)">
+      <Popover.Content placement={placement} className="hubly-pop-surface hubly-popover-scroll w-92 max-w-full rounded-(--radius-pane) p-4 text-(--text-primary) shadow-(--shadow-modal)">
         <Popover.Dialog aria-label="Apariencia" className="hubly-sin-anillo flex flex-col gap-4 outline-none">
           <div className="flex items-baseline justify-between">
             <Popover.Heading className="m-0 text-sm font-semibold">Apariencia</Popover.Heading>
             <span className="text-xs text-(--text-muted)">Solo lo ves tú</span>
           </div>
-          <TemaYAcento />
-          <span className="flex justify-between"><span className={SECCION}>Fondo</span><span className="text-xs text-(--text-muted)">{nombreFondo}</span></span>
-          <div className="hubly-scroll -mx-1 flex max-h-80 flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
-            {/* Una sola rejilla de ilustraciones; si se mueven o no lo decide el interruptor, apagado por defecto (#251, movimiento.md). */}
-            <span className="flex items-center justify-between gap-2">
-              <span className="text-xs text-(--text-muted)">Ilustraciones</span>
-              <Switch size="sm" isSelected={movimiento === "animado"} onChange={(on) => setMovimiento(on ? "animado" : "quieto")}>
-                <Switch.Content className="flex min-h-11 flex-row items-center gap-2 text-xs text-(--text-secondary)">
-                  Con movimiento
-                  <Switch.Control><Switch.Thumb /></Switch.Control>
-                </Switch.Content>
-              </Switch>
-            </span>
-            <div role="group" aria-label="Ilustraciones" className="grid grid-cols-4 gap-1.5">
-              {WALLPAPERS_ILUSTRADOS.map((wallpaper) => (
-                <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={wallpaper.claro}
-                  selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
-              ))}
+          <TemaYAcento distribucion={prefs.distribucion} onDistribucion={(distribucion) => onChange({ distribucion })} />
+          <details className="rounded-(--radius-input) border border-(--border-pane) bg-(--surface-subtle) px-3 py-2">
+            <summary className="flex cursor-pointer items-center justify-between gap-2 py-1 text-xs font-medium text-(--text-secondary)">
+              <span>Fondo y cristal (Lienzo)</span>
+              <span className="truncate text-(--text-muted)">{nombreFondo}</span>
+            </summary>
+            <div className="mt-2.5 flex flex-col gap-3">
+              <div className="hubly-scroll -mx-1 flex max-h-64 flex-col gap-3 overflow-x-hidden overflow-y-auto px-1">
+                {/* Una sola rejilla de ilustraciones; si se mueven o no lo decide el interruptor, apagado por defecto (#251, movimiento.md). */}
+                <span className="flex items-center justify-between gap-2">
+                  <span className="text-xs text-(--text-muted)">Ilustraciones</span>
+                  <Switch size="sm" isSelected={movimiento === "animado"} onChange={(on) => setMovimiento(on ? "animado" : "quieto")}>
+                    <Switch.Content className="flex min-h-11 flex-row items-center gap-2 text-xs text-(--text-secondary)">
+                      Con movimiento
+                      <Switch.Control><Switch.Thumb /></Switch.Control>
+                    </Switch.Content>
+                  </Switch>
+                </span>
+                <div role="group" aria-label="Ilustraciones" className="grid grid-cols-4 gap-1.5">
+                  {WALLPAPERS_ILUSTRADOS.map((wallpaper) => (
+                    <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={wallpaper.claro}
+                      selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
+                  ))}
+                </div>
+                <span className="text-xs text-(--text-muted)">Patrones</span>
+                <div role="group" aria-label="Patrones" className="grid grid-cols-4 gap-1.5">
+                  {WALLPAPERS.filter((wallpaper) => wallpaper.id !== "patron").map((wallpaper) => (
+                    <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={theme === "dark" ? wallpaper.oscuro : wallpaper.claro}
+                      selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
+                  ))}
+                </div>
+                {imagen ? (
+                  <TuImagenTile controls={imagen} selected={prefs.fondo === "imagen"} onSelect={() => onChange({ fondo: "imagen" })} />
+                ) : (
+                  <span className="flex items-center gap-2 rounded-xl border border-dashed border-(--glass-line-strong) p-2 text-xs text-(--text-muted)">
+                    <Icon name="imagen" /> Tu imagen · pronto
+                  </span>
+                )}
+              </div>
+              <Slider
+                aria-label="Opacidad de los paneles"
+                minValue={60}
+                maxValue={98}
+                step={2}
+                value={prefs.opacidad}
+                onChange={(value) => onChange({ opacidad: Array.isArray(value) ? (value[0] ?? prefs.opacidad) : value })}
+                className="flex flex-col gap-2"
+              >
+                <span className="flex items-baseline justify-between">
+                  <span className={SECCION}>Opacidad de los paneles</span>
+                  <Slider.Output className="text-xs font-semibold text-(--text-primary) tabular-nums">{() => `${prefs.opacidad} %`}</Slider.Output>
+                </span>
+                <Slider.Track className="hubly-opacidad-pista h-1 w-full rounded-full">
+                  <Slider.Fill className="rounded-full bg-(--accent-primary)" />
+                  <Slider.Thumb className="hubly-opacidad-pomo size-4 rounded-full border-0" />
+                </Slider.Track>
+                <span aria-hidden="true" className="flex justify-between text-xs text-(--text-muted)"><span>Más cristal</span><span>Más sólido</span></span>
+              </Slider>
             </div>
-            <span className="text-xs text-(--text-muted)">Patrones</span>
-            <div role="group" aria-label="Patrones" className="grid grid-cols-4 gap-1.5">
-              {WALLPAPERS.filter((wallpaper) => wallpaper.id !== "patron").map((wallpaper) => (
-                <WallpaperTile key={wallpaper.id} wallpaper={wallpaper} label={theme === "dark" ? wallpaper.oscuro : wallpaper.claro}
-                  selected={prefs.fondo === wallpaper.id} onSelect={() => onChange({ fondo: wallpaper.id })} />
-              ))}
-            </div>
-            {imagen ? (
-              <TuImagenTile controls={imagen} selected={prefs.fondo === "imagen"} onSelect={() => onChange({ fondo: "imagen" })} />
-            ) : (
-              <span className="flex items-center gap-2 rounded-xl border border-dashed border-(--glass-line-strong) p-2 text-xs text-(--text-muted)">
-                <Icon name="imagen" /> Tu imagen · pronto
-              </span>
-            )}
-          </div>
-          <Slider
-            aria-label="Opacidad de los paneles"
-            minValue={60}
-            maxValue={98}
-            step={2}
-            value={prefs.opacidad}
-            onChange={(value) => onChange({ opacidad: Array.isArray(value) ? (value[0] ?? prefs.opacidad) : value })}
-            className="flex flex-col gap-2"
-          >
-            <span className="flex items-baseline justify-between">
-              <span className={SECCION}>Opacidad de los paneles</span>
-              <Slider.Output className="text-xs font-semibold text-(--text-primary) tabular-nums">{() => `${prefs.opacidad} %`}</Slider.Output>
-            </span>
-            <Slider.Track className="hubly-opacidad-pista h-1 w-full rounded-full">
-              <Slider.Fill className="rounded-full bg-(--accent-primary)" />
-              <Slider.Thumb className="hubly-opacidad-pomo size-4 rounded-full border-0" />
-            </Slider.Track>
-            <span aria-hidden="true" className="flex justify-between text-xs text-(--text-muted)"><span>Más cristal</span><span>Más sólido</span></span>
-          </Slider>
+          </details>
         </Popover.Dialog>
       </Popover.Content>
     </Popover>

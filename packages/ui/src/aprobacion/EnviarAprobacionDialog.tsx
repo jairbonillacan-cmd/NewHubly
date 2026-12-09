@@ -124,16 +124,16 @@ export function EnviarAprobacionDialog({
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => { if (!open && !enviando) onCerrar(); }} isDismissable={!enviando} className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-lg">
-        <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
-          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--glass-line) px-4 py-3">
-            <Heading slot="title" className="m-0 grow text-base font-semibold">
+        <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--border-subtle) px-5 py-4">
+            <Heading slot="title" className="m-0 grow text-base font-medium tracking-(--tracking-tight)">
               {enlace ? "Enlace listo para tu cliente" : "Enviar a aprobación"}
             </Heading>
-            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" isDisabled={enviando} onPress={onCerrar}><Icon name="cerrar" /></Button>
+            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" className="rounded-(--radius-pill)" isDisabled={enviando} onPress={onCerrar}><Icon name="cerrar" /></Button>
           </div>
 
           {enlace ? (
-            <div className="flex flex-col gap-4 px-4 py-5">
+            <div className="flex flex-col gap-4 px-5 py-5">
               <p className="m-0 text-sm text-(--text-secondary)">
                 {enlace.totalPiezas === 1 ? "1 pieza quedó" : `${enlace.totalPiezas} piezas quedaron`} en aprobación del cliente.
                 El enlace funciona hasta el {formatCaducidadAprobacion(enlace.caducaEl)} y no pide cuenta.
@@ -165,13 +165,13 @@ export function EnviarAprobacionDialog({
                 {copiado === "no" && <span className="text-(--status-danger-text)">No se pudo copiar. Selecciónalo y cópialo a mano.</span>}
               </p>
               <div className="flex flex-col gap-2 sm:flex-row-reverse sm:justify-start">
-                <Button variant="primary" className="min-h-11 w-full sm:w-auto" onPress={() => void copiar()}>Copiar enlace</Button>
-                <Button variant="ghost" className="min-h-11 w-full sm:w-auto" onPress={onCerrar}>Listo</Button>
+                <Button variant="primary" className="hubly-pressable min-h-11 w-full rounded-(--radius-pill) px-5 sm:w-auto" onPress={() => void copiar()}>Copiar enlace</Button>
+                <Button variant="ghost" className="hubly-pressable min-h-11 w-full rounded-(--radius-pill) sm:w-auto" onPress={onCerrar}>Listo</Button>
               </div>
             </div>
           ) : (
             <form onSubmit={enviar} className="flex min-h-0 flex-col" noValidate>
-              <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-4 py-5">
+              <div className="flex min-h-0 flex-col gap-4 overflow-y-auto px-5 py-5">
                 <p className="m-0 text-sm text-(--text-secondary)">
                   Tu cliente verá el copy y los medios de cada pieza y podrá aprobarla o pedir cambios sin crear cuenta.
                 </p>
@@ -182,7 +182,7 @@ export function EnviarAprobacionDialog({
                     Un enlace reúne piezas de una sola marca que estén en revisión, compartidas con la agencia y con copy o algún medio.
                   </p>
                   {elegibles.length === 0 ? (
-                    <p className="m-0 rounded-xl border border-(--glass-line) bg-(--surface-raised) p-3 text-sm text-(--text-secondary)">
+                    <p className="m-0 rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) p-3.5 text-sm text-(--text-secondary)">
                       No hay piezas listas. Pasa una pieza a revisión para poder enviarla.
                     </p>
                   ) : (
@@ -205,7 +205,7 @@ export function EnviarAprobacionDialog({
                     </ul>
                   )}
                   {noElegibles.length > 0 && (
-                    <details className="rounded-xl border border-(--glass-line) px-3 py-2">
+                    <details className="rounded-(--radius-subcard) border border-(--border-subtle) bg-(--surface-subtle) px-3.5 py-2">
                       <summary className="cursor-pointer py-1 text-xs font-semibold text-(--text-secondary)">
                         No disponibles · {noElegibles.length}
                       </summary>
@@ -237,7 +237,7 @@ export function EnviarAprobacionDialog({
                 <Select selectedKey={String(dias)} onSelectionChange={(k) => { if (k !== null) setDias(Number(k)); }} className="w-full min-w-0">
                   <Label>Vigencia del enlace</Label>
                   <Select.Trigger className="min-h-11 w-full"><Select.Value /><Select.Indicator /></Select.Trigger>
-                  <Select.Popover className="hubly-pop-surface rounded-xl p-1 text-(--text-primary)">
+                  <Select.Popover className="hubly-pop-surface rounded-(--radius-card) p-1 text-(--text-primary) shadow-(--shadow-floating)">
                     <ListBox>
                       {opcionesVigencia(diasMax).map((d) => (
                         <ListBox.Item key={d} id={String(d)} textValue={`${d} días`}>{d} días<ListBox.ItemIndicator /></ListBox.Item>
@@ -250,11 +250,11 @@ export function EnviarAprobacionDialog({
                   <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{avisoSeleccion ?? error}</p>
                 )}
               </div>
-              <div className="flex shrink-0 flex-col gap-2 border-t border-(--glass-line) px-4 py-3 sm:flex-row-reverse sm:justify-start">
-                <Button type="submit" variant="primary" isPending={enviando} isDisabled={elegibles.length === 0} className="min-h-11 w-full sm:w-auto">
+              <div className="flex shrink-0 flex-col gap-2 border-t border-(--border-subtle) px-5 py-3.5 sm:flex-row-reverse sm:justify-start">
+                <Button type="submit" variant="primary" isPending={enviando} isDisabled={elegibles.length === 0} className="hubly-pressable min-h-11 w-full rounded-(--radius-pill) px-5 sm:w-auto">
                   {enviando ? "Creando enlace…" : "Crear enlace"}
                 </Button>
-                <Button variant="ghost" isDisabled={enviando} onPress={onCerrar} className="min-h-11 w-full sm:w-auto">Cancelar</Button>
+                <Button variant="ghost" isDisabled={enviando} onPress={onCerrar} className="hubly-pressable min-h-11 w-full rounded-(--radius-pill) sm:w-auto">Cancelar</Button>
               </div>
             </form>
           )}

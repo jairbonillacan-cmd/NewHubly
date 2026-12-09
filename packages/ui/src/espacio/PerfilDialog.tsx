@@ -82,25 +82,25 @@ export function PerfilDialog({ isOpen, onClose, profile, onNameSaved, onAvatarCh
   return (
     <ModalOverlay isOpen={isOpen} onOpenChange={(open) => { if (!open) onClose(); }} isDismissable className="hubly-modal-overlay fixed inset-0 z-50 bg-(--glass-hover) backdrop-blur-xs">
       <Modal className="hubly-pop hubly-modal max-w-md">
-        <Dialog className="hubly-pop-surface flex flex-col overflow-hidden rounded-2xl text-(--text-primary) outline-none">
-          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--glass-line) px-4 py-3">
-            <Icon name="lapiz" className="size-4 text-(--accent-primary)" />
-            <Heading slot="title" className="m-0 grow text-base font-semibold">Editar perfil</Heading>
-            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" onPress={onClose}><Icon name="cerrar" /></Button>
+        <Dialog className="flex flex-col overflow-hidden rounded-(--radius-modal) border border-(--border-pane) bg-(--surface-raised) text-(--text-primary) shadow-(--shadow-modal) outline-none">
+          <div className="flex shrink-0 items-center gap-2.5 border-b border-(--border-subtle) px-5 py-4">
+            <Icon name="lapiz" className="size-4 text-(--text-secondary)" />
+            <Heading slot="title" className="m-0 grow text-base font-medium tracking-(--tracking-tight)">Editar perfil</Heading>
+            <Button isIconOnly size="sm" variant="ghost" aria-label="Cerrar" className="rounded-(--radius-pill)" onPress={onClose}><Icon name="cerrar" /></Button>
           </div>
           <form onSubmit={(event) => void submit(event)} className="flex min-h-0 flex-col">
-            <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-4 py-5">
+            <div className="flex min-h-0 flex-col gap-5 overflow-y-auto px-5 py-5">
             <div className="flex items-center gap-4">
               <Avatar url={profile.avatarUrl} initial={profile.initial} className="size-20 text-3xl" iconClassName="size-8" />
               <div className="flex flex-col gap-2">
                 <div className="flex flex-wrap gap-2">
                   <FileTrigger acceptedFileTypes={AVATAR_TYPES} onSelect={upload}>
-                    <Button size="sm" variant="secondary" isDisabled={busy !== null || avatarBusy} className="min-h-11">
+                    <Button size="sm" variant="secondary" isDisabled={busy !== null || avatarBusy} className="hubly-pressable min-h-11 rounded-(--radius-pill) px-4">
                       <Icon name="camara" /> {avatarBusy ? "Subiendo…" : profile.avatarUrl ? "Cambiar foto" : "Subir foto"}
                     </Button>
                   </FileTrigger>
                   {profile.avatarUrl && (
-                    <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => void remove()} className="min-h-11">Quitar</Button>
+                    <Button size="sm" variant="ghost" isDisabled={busy !== null} onPress={() => void remove()} className="hubly-pressable min-h-11 rounded-(--radius-pill)">Quitar</Button>
                   )}
                 </div>
                 <p className="m-0 text-xs text-(--text-muted)">JPEG, PNG o WebP · hasta 5 MB · sin datos de ubicación</p>
@@ -110,12 +110,12 @@ export function PerfilDialog({ isOpen, onClose, profile, onNameSaved, onAvatarCh
               <Label>Tu nombre</Label>
               <Input placeholder="Cómo quieres que te vea tu equipo" />
             </TextField>
-            {profile.email && <p className="m-0 text-sm text-(--text-secondary)">Entras con <span className="font-semibold text-(--text-primary)">{profile.email}</span></p>}
+            {profile.email && <p className="m-0 text-sm text-(--text-secondary)">Entras con <span className="font-medium text-(--text-primary)">{profile.email}</span></p>}
             {error && <p role="alert" className="hubly-pop m-0 text-sm text-(--status-danger-text)">{error}</p>}
             </div>
-            <div className="flex shrink-0 justify-end gap-2 border-t border-(--glass-line) px-4 py-3">
-              <Button variant="ghost" onPress={onClose}>Cancelar</Button>
-              <Button type="submit" variant="primary" isDisabled={busy !== null}>{busy === "nombre" ? "Guardando…" : "Guardar"}</Button>
+            <div className="flex shrink-0 justify-end gap-2 border-t border-(--border-subtle) px-5 py-3.5">
+              <Button variant="ghost" className="hubly-pressable min-h-11 rounded-(--radius-pill)" onPress={onClose}>Cancelar</Button>
+              <Button type="submit" variant="primary" className="hubly-pressable min-h-11 rounded-(--radius-pill) px-5" isDisabled={busy !== null}>{busy === "nombre" ? "Guardando…" : "Guardar"}</Button>
             </div>
           </form>
         </Dialog>
