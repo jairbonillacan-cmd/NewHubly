@@ -62,8 +62,8 @@ export function CalendarioAviso({ tono, mensaje, accion, pausado = false, onCerr
       onFocus={() => setPausadoLocal(true)}
       onBlur={() => setPausadoLocal(false)}
       className={error
-        ? "hubly-aviso hubly-pop fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)"
-        : "hubly-aviso hubly-pop hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"}
+        ? "hubly-aviso hubly-toast-in fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)"
+        : "hubly-aviso hubly-toast-in hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"}
     >
       {error && <span className="size-1.5 shrink-0 rounded-full bg-(--status-danger-text)" aria-hidden="true" />}
       <span className="min-w-0 py-0.5 break-words">{mensaje}</span>

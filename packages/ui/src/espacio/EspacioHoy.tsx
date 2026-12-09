@@ -863,7 +863,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       >
       <div key={activeWorkspace.id} className={`hubly-espacio-escena flex min-h-0 grow flex-col gap-3 ${switched ? "hubly-espacio-entra" : ""}`} {...hide}>
       {actionError && (
-        <div role="alert" className="hubly-aviso hubly-pop fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)">
+        <div role="alert" className="hubly-aviso hubly-toast-in fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) border border-(--border-pane) bg-(--surface-raised) py-1.5 pr-2 pl-3.5 text-xs text-(--status-danger-text) shadow-(--shadow-floating)">
           <span className="size-1.5 shrink-0 rounded-full bg-(--status-danger-text)" aria-hidden="true" />
           <span className="min-w-0 py-1 break-words">{actionError.message}</span>
           <Button size="sm" variant="danger-soft" className="hubly-zona-tactil relative h-7 shrink-0 rounded-(--radius-pill) px-2.5 text-xs" onPress={actionError.onRetry}>Reintentar</Button>
@@ -1041,7 +1041,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
           onMouseLeave={() => setToastPaused(false)}
           onFocus={() => setToastPaused(true)}
           onBlur={() => setToastPaused(false)}
-          className="hubly-aviso hubly-pop hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"
+          className="hubly-aviso hubly-toast-in hubly-glass-inverted fixed inset-x-3 z-40 mx-auto flex w-fit max-w-lg items-center gap-2 rounded-(--radius-pill) py-1.5 pr-2 pl-4 text-xs"
         >
           <span className="min-w-0 py-0.5 break-words">{toast.message}</span>
           {toast.undo && (

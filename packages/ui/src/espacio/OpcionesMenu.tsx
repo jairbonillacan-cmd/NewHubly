@@ -83,7 +83,7 @@ export function OpcionesMenu({
       {trigger}
       <Popover.Content
         placement={placement}
-        className="hubly-glass-inverted hubly-popover-scroll w-72 max-w-full rounded-(--radius-modal) p-4"
+        className="hubly-pop-surface hubly-glass-inverted hubly-popover-scroll w-72 max-w-full rounded-(--radius-modal) p-4"
       >
         <Popover.Dialog aria-label="Opciones" className="hubly-sin-anillo flex flex-col gap-1.5 outline-none">
           <header className="flex flex-col gap-0.5 px-3 pt-1 pb-2.5">
@@ -102,7 +102,7 @@ export function OpcionesMenu({
             )}
           </header>
 
-          <div className="flex flex-col gap-0.5">
+          <div className="hubly-morph-stagger flex flex-col gap-0.5">
             <button
               type="button"
               aria-expanded={verEspacios}
