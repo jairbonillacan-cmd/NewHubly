@@ -75,16 +75,14 @@ describe("Marco del espacio: revisión de Prisma (PR 247)", () => {
     expect(decls('.hubly-carril-item[aria-current="page"]')).not.toMatch(/accent/);
   });
 
-  it("el aviso de error ocupa el ancho disponible en móvil y no tapa la barra inferior", () => {
+  it("el aviso ocupa el ancho disponible en móvil y vive arriba, lejos de la barra inferior", () => {
     const aviso = /className="hubly-aviso [^"]*"/.exec(leer("./EspacioHoy.tsx"))![0];
     expect(aviso).toContain("inset-x-3");
     expect(aviso).toContain("w-fit");
     expect(aviso).not.toContain("left-1/2");
-    // En móvil no depende del dock (la barra inferior es más alta); en escritorio sí.
-    expect(decls(".hubly-aviso")).not.toContain("--frame-dock-h");
-    let escritorio = "";
-    css.walkAtRules("media", (regla) => { if (/min-width/.test(regla.params)) regla.walkRules(".hubly-aviso", (rule) => { rule.walkDecls((decl) => { escritorio += decl.value; }); }); });
-    expect(escritorio).toContain("--frame-dock-h");
+    // Anclado arriba con zona segura: nunca depende de la altura del dock ni de la barra móvil.
+    expect(decls(".hubly-aviso")).toMatch(/top:\s*max\(var\(--space-4\),\s*env\(safe-area-inset-top\)\)/);
+    expect(decls(".hubly-aviso")).not.toMatch(/bottom|--frame-dock-h/);
   });
 
   it("la bandeja concuerda en número: «1 vencido», «2 vencidos»", () => {

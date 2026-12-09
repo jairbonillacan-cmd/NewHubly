@@ -1,4 +1,5 @@
 import "@hubly/ui/tokens.css";
+import { MorphOrigin } from "@hubly/ui";
 import type { Metadata, Viewport } from "next";
 import { headers } from "next/headers";
 import Script from "next/script";
@@ -22,6 +23,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
         <Script id="hubly-theme" strategy="beforeInteractive" nonce={nonce}>
           {THEME_BOOTSTRAP}
         </Script>
+        <MorphOrigin />
         {children}
       </body>
     </html>

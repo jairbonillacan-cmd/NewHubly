@@ -186,10 +186,9 @@
 .hubly-widget-avance[data-avance="90"] { --avance: 0.9; }
 .hubly-widget-avance[data-avance="95"] { --avance: 0.95; }
 .hubly-widget-avance[data-avance="100"] { --avance: 1; }
-/* Avisos de error compactos, abajo al centro y por encima del dock; no empujan el contenido. */
-/* En mÃ³vil, la barra inferior es mÃ¡s alta que el dock: el aviso sube a la altura de los demÃ¡s avisos (bottom-36) para no taparla (revisiÃ³n de Prisma, #247). */
-.hubly-aviso { bottom: 9rem; }
-@media (min-width: 64rem) { .hubly-aviso { bottom: calc(var(--frame-dock-h) + 2.25rem); } }
+/* Avisos compactos arriba al centro (estilo Stepbro Tasks): no empujan el contenido ni tapan la barra inferior móvil (#247)
+   y respetan la zona segura superior. */
+.hubly-aviso { top: max(var(--space-4), env(safe-area-inset-top)); }
 /* Hover con el color de acento, leve; en oscuro un poco más presente para que se note. */
 :root { --hover-acento: color-mix(in srgb, var(--accent-primary) 10%, transparent); }
 html[data-theme="dark"] { --hover-acento: color-mix(in srgb, var(--accent-primary) 16%, transparent); }
@@ -530,7 +529,12 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
   --motion-ease-nav-morph: cubic-bezier(0.38, 0.49, 0, 2);
   --motion-ease-nav-transform: cubic-bezier(0.38, 0.49, 0, 1.2);
   --motion-ease-rebound: cubic-bezier(0.37, 1.42, 0.37, 1);
-  --motion-ease-orb: cubic-bezier(0.38, 0.49, 0, 1.5); }
+  --motion-ease-orb: cubic-bezier(0.38, 0.49, 0, 1.5);
+  /* Muelle suave del morph desde el botón: rebasa ~3 % y se asienta (como Stepbro Tasks). */
+  --motion-ease-morph: cubic-bezier(0.32, 0.72, 0, 1.12);
+  /* Desenfoque de las superficies que nacen desde su botón y de su contenido. */
+  --morph-blur: 10px;
+  --morph-blur-content: 6px; }
 /* Primitivas táctiles v2 (morph círculo ↔ squircle, squash elástico, blur-reveal, superficies mate y vidrio invertido). */
 .hubly-morph-pill {
   border-radius: var(--radius-pill);
@@ -887,10 +891,31 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting] { animation: hubly-fade-out var(--motion-quick) var(--motion-ease) both; }
 .hubly-modal.hubly-pop { animation: hubly-sheet-in var(--motion-space) var(--motion-ease) both; }
 .hubly-modal.hubly-pop[data-exiting] { animation: hubly-sheet-out var(--motion-exit) var(--motion-ease) both; }
+/* Morph desde el botón (estilo Stepbro Tasks): la superficie nace con el tamaño y la posición del botón que la abrió,
+   desenfocada, crece con muelle y al cerrar regresa a él. MorphOrigin escribe transform-origin y --morph-sx/--morph-sy;
+   sin esos datos (apertura por código) arranca casi a tamaño real. Entrada 280 ms, salida 160 ms (movimiento.md). */
+@keyframes hubly-morph-in {
+  0% { opacity: 0; filter: blur(var(--morph-blur)); transform: scale(var(--morph-sx, 0.94), var(--morph-sy, 0.94)); }
+  45% { opacity: 1; }
+  100% { opacity: 1; filter: blur(0); transform: none; }
+}
+@keyframes hubly-morph-out {
+  0% { opacity: 1; filter: blur(0); transform: none; }
+  100% { opacity: 0; filter: blur(var(--morph-blur)); transform: scale(var(--morph-sx, 0.96), var(--morph-sy, 0.96)); }
+}
+/* El contenido de la superficie llega un instante después, revelándose del desenfoque. */
+@keyframes hubly-morph-content { from { opacity: 0; filter: blur(var(--morph-blur-content)); transform: translateY(calc(var(--motion-rise-ui) * 0.5)); } to { opacity: 1; filter: blur(0); transform: none; } }
+/* Escalón máximo 5 × 24 ms + 180 ms = 300 ms: nunca pasa del límite aunque la lista sea larga. */
+.hubly-morph-stagger > * { animation: hubly-morph-content var(--motion-fast) var(--motion-ease) backwards; animation-delay: var(--motion-stagger); }
+.hubly-morph-stagger > :nth-child(2) { animation-delay: calc(var(--motion-stagger) * 2); }
+.hubly-morph-stagger > :nth-child(3) { animation-delay: calc(var(--motion-stagger) * 3); }
+.hubly-morph-stagger > :nth-child(4) { animation-delay: calc(var(--motion-stagger) * 4); }
+.hubly-morph-stagger > :nth-child(n + 5) { animation-delay: calc(var(--motion-stagger) * 5); }
+.hubly-morph { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
 @media (min-width: 40rem) and (min-height: 36rem) {
   .hubly-modal-overlay { align-items: flex-start; padding-top: max(var(--modal-top), env(safe-area-inset-top)); }
-  .hubly-modal.hubly-pop { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
-  .hubly-modal.hubly-pop[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
+  .hubly-modal.hubly-pop, .hubly-modal.hubly-sheet-enter { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
+  .hubly-modal.hubly-pop[data-exiting], .hubly-modal.hubly-sheet-enter[data-exiting] { animation: hubly-morph-out var(--motion-exit) var(--motion-ease) both; }
 }
 /* Popovers, menús y selectores nacen desde su botón (transform-origin según data-placement) y cierran más rápido que abren. */
 .hubly-pop-surface[data-placement^="top"] { transform-origin: bottom center; }
@@ -901,8 +926,15 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
 .hubly-pop-surface[data-placement="bottom start"], .hubly-pop-surface[data-placement="bottom left"] { transform-origin: top left; }
 .hubly-pop-surface[data-placement="top end"], .hubly-pop-surface[data-placement="top right"] { transform-origin: bottom right; }
 .hubly-pop-surface[data-placement="top start"], .hubly-pop-surface[data-placement="top left"] { transform-origin: bottom left; }
-.hubly-pop-surface[data-entering] { animation: hubly-pop var(--motion-fast) var(--motion-ease) both; }
-.hubly-pop-surface[data-exiting] { animation: hubly-pop-out var(--motion-quick) var(--motion-ease) both; }
+.hubly-pop-surface[data-entering] { animation: hubly-morph-in var(--motion-rebound) var(--motion-ease-morph) both; }
+.hubly-pop-surface[data-exiting] { animation: hubly-morph-out var(--motion-exit) var(--motion-ease) both; }
+/* Aviso flotante: píldora arriba al centro que se condensa desde el desenfoque con muelle. */
+@keyframes hubly-toast-in {
+  0% { opacity: 0; filter: blur(var(--morph-blur)); transform: translateY(calc(var(--motion-rise-ui) * -1)) scale(0.6, 0.5); }
+  50% { opacity: 1; }
+  100% { opacity: 1; filter: blur(0); transform: none; }
+}
+.hubly-toast-in { animation: hubly-toast-in var(--motion-rebound) var(--motion-ease-morph) both; transform-origin: top center; }
 /* Ventanas emergentes: si no caben, se desplazan en vez de cortarse. */
 .hubly-barra-movil { left: max(0.5rem, env(safe-area-inset-left)); right: max(0.5rem, env(safe-area-inset-right)); bottom: max(0.5rem, env(safe-area-inset-bottom)); }
 @media (max-width: 63.99rem) { .hubly-marco-arriba { padding-top: max(var(--modal-gap), env(safe-area-inset-top)); } }
@@ -961,8 +993,9 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
   .hubly-motion .hubly-reveal:not([data-visible="true"]), .hubly-motion .hubly-bars:not([data-visible="true"]) > span { opacity: 1; transform: none; }
   .hubly-enter, .hubly-ui-enter, .hubly-float, .hubly-pop, .hubly-chat-msg-enter, .hubly-palette, .hubly-palette-overlay, .hubly-palette-row { animation: none; transform: none; }
   /* En movimiento reducido, modales y popovers sustituyen el desplazamiento/escala por un fundido breve de 100 ms (movimiento.md). */
-  .hubly-modal-overlay:not(.hubly-palette-overlay), .hubly-modal.hubly-pop, .hubly-pop-surface[data-entering] { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; }
-  .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting], .hubly-modal.hubly-pop[data-exiting], .hubly-pop-surface[data-exiting] { animation: hubly-fade-out var(--motion-reduced) var(--motion-ease) both; transform: none; }
+  .hubly-modal-overlay:not(.hubly-palette-overlay), .hubly-modal.hubly-pop, .hubly-modal.hubly-sheet-enter, .hubly-pop-surface[data-entering], .hubly-morph, .hubly-toast-in { animation: hubly-fade-in var(--motion-reduced) var(--motion-ease) both; transform: none; filter: none; }
+  .hubly-modal-overlay:not(.hubly-palette-overlay)[data-exiting], .hubly-modal.hubly-pop[data-exiting], .hubly-modal.hubly-sheet-enter[data-exiting], .hubly-pop-surface[data-exiting] { animation: hubly-fade-out var(--motion-reduced) var(--motion-ease) both; transform: none; filter: none; }
+  .hubly-morph-stagger > * { animation: none; }
   .hubly-peek { transition: none; }
   .hubly-motion .hubly-reveal:not([data-visible="true"]) .hubly-peek { opacity: 1; transform: none; }
   .hubly-wiggle:hover { animation: none; }
@@ -994,10 +1027,15 @@ details[open] > .hubly-nav-menu { transform-origin: top right; animation: hubly-
   backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate));
   -webkit-backdrop-filter: blur(var(--glass-blur-panel)) saturate(var(--glass-saturate));
 }
+/* Un popover en vidrio invertido (menú Opciones) conserva su fondo invertido aunque anime como .hubly-pop-surface:
+   si no, el texto claro queda sobre fondo claro. */
+.hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-bg); background-image: none; border-color: var(--glass-inverted-border); box-shadow: var(--shadow-modal); }
 @supports not (backdrop-filter: blur(1px)) { .hubly-glass, .hubly-pop-surface { background-color: var(--surface-raised); } }
 @media (prefers-reduced-transparency: reduce) {
   .hubly-glass, .hubly-pop-surface { backdrop-filter: none; -webkit-backdrop-filter: none; background-color: var(--surface-raised); background-image: none; }
+  .hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-fallback); }
 }
+@supports not (backdrop-filter: blur(1px)) { .hubly-pop-surface.hubly-glass-inverted { background-color: var(--glass-inverted-fallback); } }
 /* Lienzo infinito de Hoy (issues 136, 141 y 147): la capa se mueve y escala con variables que pone el componente. */
 .hubly-lienzo { touch-action: none; cursor: default; }
 /* En pantalla completa el mapa se queda encima de la barra del zoom, no en la esquina de la ventana. */
