@@ -1,4 +1,4 @@
-import { HERRAMIENTAS, herramientaDeRuta, herramientaHref } from "@hubly/ui";
+import { HERRAMIENTAS, herramientaDeRuta, herramientaHref, hubVistaDeRuta, hubVistaHref } from "@hubly/ui";
 import { NextRequest } from "next/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -6,7 +6,7 @@ vi.mock("server-only", () => ({}));
 
 import { middleware } from "../src/middleware";
 import { setSessionResolverForTests } from "../src/server/composition";
-import { TOOL_PATHS, cleanLegacyUrl } from "../src/server/composition/clean-urls";
+import { HUB_SUBPATHS, TOOL_PATHS, cleanLegacyUrl } from "../src/server/composition/clean-urls";
 
 const workspace = "10AA8F3D-11E9-46B3-8E1E-99F5B269BB78";
 const signedIn = () =>
@@ -19,6 +19,20 @@ describe("URL limpias, sin datos internos", () => {
     expect([...TOOL_PATHS].sort()).toEqual(HERRAMIENTAS.map((h) => herramientaHref(h.id)).sort());
     expect(herramientaDeRuta("/calendario")).toBe("calendario");
     expect(herramientaDeRuta("/chat")).toBe("hoy");
+  });
+
+  it("las notas viven dentro del Hub en /hub/notas y el middleware también las protege", async () => {
+    expect([...HUB_SUBPATHS]).toEqual([hubVistaHref("notas")]);
+    expect(hubVistaHref("tablero")).toBe("/hub");
+    expect(herramientaDeRuta("/hub/notas")).toBe("hoy");
+    expect(hubVistaDeRuta("/hub/notas")).toBe("notas");
+    expect(hubVistaDeRuta("/hub")).toBe("tablero");
+    expect(hubVistaDeRuta("/calendario")).toBe("tablero");
+    setSessionResolverForTests(() => null);
+    const sinSesion = await middleware(new NextRequest("http://localhost:3100/hub/notas"));
+    expect(sinSesion.headers.get("location")).toBe("http://localhost:3100/login");
+    signedIn();
+    expect((await middleware(new NextRequest("http://localhost:3100/hub/notas"))).status).toBe(200);
   });
 
   it("en /calendario conserva «vista» (mes, semana o lista) y sigue limpiando los parámetros heredados", () => {

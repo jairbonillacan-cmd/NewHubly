@@ -58,6 +58,8 @@ export interface NotaPanelProps {
   onCreateNote: () => void;
   onChangeVisibility?: ((id: string, visibility: EspacioVisibility) => void) | undefined;
   onClose?: (() => void) | undefined;
+  /** Dentro de la vista Notas del Hub: la lista y «Nueva nota» ya están fuera, así que el editor no los repite. */
+  dentroDeNotas?: boolean | undefined;
   variante?: "glass" | "matte" | "planealo" | undefined;
   className?: string | undefined;
 }
@@ -81,6 +83,7 @@ export function NotaPanel({
   onCreateNote,
   onChangeVisibility,
   onClose,
+  dentroDeNotas = false,
   variante = "glass",
   className,
 }: NotaPanelProps) {
@@ -183,20 +186,22 @@ export function NotaPanel({
                   </Popover.Dialog>
                 </Popover.Content>
               </Popover>
-            ) : (
+            ) : dentroDeNotas ? null : (
               <span className="px-1 text-sm font-medium text-(--text-secondary)">Notas</span>
             )}
 
-            <Button
-              isIconOnly
-              size="sm"
-              variant="ghost"
-              aria-label="Nueva nota"
-              onPress={onCreateNote}
-              className="hubly-pressable size-9 min-w-9 rounded-(--radius-pill) text-(--text-secondary) hover:bg-(--surface-subtle) hover:text-(--text-primary)"
-            >
-              <Icon name="mas" className="size-4" />
-            </Button>
+            {!dentroDeNotas && (
+              <Button
+                isIconOnly
+                size="sm"
+                variant="ghost"
+                aria-label="Nueva nota"
+                onPress={onCreateNote}
+                className="hubly-pressable size-9 min-w-9 rounded-(--radius-pill) text-(--text-secondary) hover:bg-(--surface-subtle) hover:text-(--text-primary)"
+              >
+                <Icon name="mas" className="size-4" />
+              </Button>
+            )}
           </div>
 
           {note && (

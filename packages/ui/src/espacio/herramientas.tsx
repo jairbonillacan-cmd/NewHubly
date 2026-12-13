@@ -41,6 +41,17 @@ export const herramientaDeRuta = (pathname: string): HerramientaId => {
   return isHerramientaId(id) ? id : "hoy";
 };
 
+/** Vistas que viven dentro del Hub: el tablero (/hub) y las notas (/hub/notas). */
+export type HubVista = "tablero" | "notas";
+
+export const hubVistaHref = (vista: HubVista): string => (vista === "notas" ? "/hub/notas" : "/hub");
+
+/** «/hub/notas» (o «/hub/notas/…») abre las notas; cualquier otra ruta del Hub es el tablero. */
+export const hubVistaDeRuta = (pathname: string): HubVista => {
+  const [primero, segundo] = pathname.split("/").filter(Boolean);
+  return primero === "hub" && segundo === "notas" ? "notas" : "tablero";
+};
+
 const HERRAMIENTA_PATHS: Record<HerramientaId, string> = {
   hoy: "M12 4v2M5.64 6.64l1.41 1.41M18.36 6.64l-1.41 1.41M7 15a5 5 0 0 1 10 0M3 15h18M7 19h10",
   calendario: "M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 10h16M8 2v4M16 2v4",

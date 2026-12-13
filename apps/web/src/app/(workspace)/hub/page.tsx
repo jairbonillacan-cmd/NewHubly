@@ -1,4 +1,4 @@
-import { type BienvenidaVariante, type HerramientaId } from "@hubly/ui";
+import { type BienvenidaVariante, type HerramientaId, type HubVista } from "@hubly/ui";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { loadWorkspaceDashboardAction } from "../../../actions";
 import { WorkspaceScreen } from "../../../components/WorkspaceScreen";
@@ -6,8 +6,8 @@ import { WorkspaceScreen } from "../../../components/WorkspaceScreen";
 export const dynamic = "force-dynamic";
 
 // El espacio activo sale de la cookie httpOnly «hubly_ws», no de la URL (#212): las rutas quedan limpias.
-export async function HoyPage({ todayDate, showWelcome = false, welcomeVariant, herramienta, chatMode = false, initiallyUnread = false }: {
-  todayDate?: string; showWelcome?: boolean; welcomeVariant?: BienvenidaVariante | undefined; herramienta?: HerramientaId; chatMode?: boolean; initiallyUnread?: boolean;
+export async function HoyPage({ todayDate, showWelcome = false, welcomeVariant, herramienta, hubVista, chatMode = false, initiallyUnread = false }: {
+  todayDate?: string; showWelcome?: boolean; welcomeVariant?: BienvenidaVariante | undefined; herramienta?: HerramientaId; hubVista?: HubVista; chatMode?: boolean; initiallyUnread?: boolean;
 } = {}) {
   try {
     const data = await loadWorkspaceDashboardAction();
@@ -37,7 +37,7 @@ export async function HoyPage({ todayDate, showWelcome = false, welcomeVariant, 
         initialStatus="ready" todayDate={todayDate ?? data.todayDate} initialTimezone={data.timezone}
         initialNotes={data.notes} initialHasMoreNotes={data.hasMoreNotes} initialTodos={data.todos} currentUserId={data.currentUserId}
         initialActiveWorkspace={data.activeWorkspace} initialWorkspaces={data.workspaces}
-        initialMembers={data.members} initialPendingInvitations={data.pendingInvitations} initialPreferences={data.preferences} initialWallpaperImageUrl={data.wallpaperImageUrl} showWelcome={shouldShowWelcome} welcomeVariant={effectiveVariant} currentUserEmail={data.currentUserEmail} currentUserName={data.currentUserName} initialAvatarUrl={data.avatarUrl} initialPresence={data.presence} {...(herramienta ? { initialHerramienta: herramienta } : {})}
+        initialMembers={data.members} initialPendingInvitations={data.pendingInvitations} initialPreferences={data.preferences} initialWallpaperImageUrl={data.wallpaperImageUrl} showWelcome={shouldShowWelcome} welcomeVariant={effectiveVariant} currentUserEmail={data.currentUserEmail} currentUserName={data.currentUserName} initialAvatarUrl={data.avatarUrl} initialPresence={data.presence} {...(herramienta ? { initialHerramienta: herramienta } : {})} {...(hubVista ? { initialHubVista: hubVista } : {})}
       />
     );
   } catch (err) {

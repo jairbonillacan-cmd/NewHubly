@@ -105,17 +105,26 @@ describe("Marco de Tu espacio: HUD minimalista por defecto y marco clásico en L
     using palette = vi.spyOn(commandPalette, "CommandPalette");
     const sinPiloto = render({ calendarioResumen: { piezasSemana: 3 } });
     expect(sinPiloto).not.toContain("data-hoy-calendario-semana");
+    expect(sinPiloto).toContain("Calendario sin activar");
     expect(palette.mock.lastCall?.[0]?.actions.some((a) => a.id === "calendario")).toBe(false);
 
     const conPiloto = render({
       herramientas: { calendario: createElement("div", null, "Cal"), clientes: createElement("div", null, "Cli") },
       calendarioResumen: { piezasSemana: 3 },
     });
-    expect(conPiloto).toContain('data-hoy-calendario-semana="3"');
-    expect(conPiloto).toContain("3 piezas esta semana");
-    // Vive dentro de la cabecera del panel Hoy para no encimarse nunca con el lienzo libre en escritorio.
-    expect(conPiloto.indexOf('id="panel-hoy"')).toBeLessThan(conPiloto.indexOf('data-hoy-calendario-semana="3"'));
+    // En el tablero del Hub el conteo vive en el indicador «Piezas» del resumen del día, no en la cabecera de pendientes.
+    expect(conPiloto).toContain("piezas esta semana");
+    expect(conPiloto).not.toContain("data-hoy-calendario-semana");
+    expect(conPiloto.indexOf('aria-label="Resumen del día"')).toBeLessThan(conPiloto.indexOf("piezas esta semana"));
     const ids = palette.mock.lastCall?.[0]?.actions.map((a) => a.id) ?? [];
+    // En modo enfoque solo queda el panel de pendientes: el chip vuelve a su cabecera.
+    const enfoque = render({
+      herramientas: { calendario: createElement("div", null, "Cal") },
+      calendarioResumen: { piezasSemana: 3 },
+      initialPreferences: { ...DEFAULT_PREFERENCIAS, distribucion: "enfoque" },
+    });
+    expect(enfoque).toContain("3 piezas esta semana");
+    expect(enfoque.indexOf('id="panel-hoy"')).toBeLessThan(enfoque.indexOf('data-hoy-calendario-semana="3"'));
     expect(ids).toContain("calendario");
     expect(ids).toContain("clientes");
 
@@ -146,7 +155,7 @@ describe("Marco de Tu espacio: HUD minimalista por defecto y marco clásico en L
     expect(palette.mock.lastCall?.[0]?.pieces).toBeUndefined();
 
     const una = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 1 } });
-    expect(una).toContain("1 pieza esta semana");
+    expect(una).toContain(">pieza esta semana<");
     const cero = render({ herramientas: { calendario: createElement("div") }, calendarioResumen: { piezasSemana: 0 } });
     expect(cero).toContain("Sin piezas esta semana");
   });
@@ -210,7 +219,7 @@ describe("Carril de herramientas", () => {
   it("abre Calendario desde el estado inicial y muestra Próximamente en lugar de los paneles", () => {
     // El contenido va dentro de la escena del espacio y de la envoltura que anima el cambio de sección.
     const content = (html: string) => html.match(/<main\b[^>]*>(?:<div class="hubly-espacio-escena[^>]*>)?(?:<div class="[^"]*hubly-seccion-[^"]*">)?(.*?)(?:<\/div>)?(?:<\/div>)?<\/main>/s)?.[1];
-    expect(content(render())).toContain("Hoy");
+    expect(content(render())).toContain('data-hub-vista="tablero"');
     expect(content(render({ initialHerramienta: "calendario" }))).toMatch(/^<section[^>]*aria-labelledby="proximamente-titulo"[\s\S]*>Calendario<\/h2>[\s\S]*<\/section>$/);
   });
 

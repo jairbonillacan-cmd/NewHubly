@@ -1,7 +1,7 @@
 "use client";
 import { canEditItem, parseQuickCapture, suggestOverdueTodos, type ApprovalHubSummary, type Brand, type ContentPiece, type HubContentSummary } from "@hubly/application";
 import { createTodoSchema, type PresenceStatus, type UserPreferences } from "@hubly/contracts";
-import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type BienvenidaVariante, type CalendarioCanal, type CalendarioColorMarca, type HerramientaId, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState, type PalettePieceItem } from "@hubly/ui";
+import { BienvenidaDialog, EspacioEstado, EspacioHoy, calendarioRango, esPiezaAtrasada, type BienvenidaVariante, type CalendarioCanal, type CalendarioColorMarca, type HerramientaId, type HubVista, type CaptureInput, type EspacioContenidoResumen, type EspacioMarcaBadge, type EspacioNote, type EspacioTodo, type EspacioVisibility, type EspacioWorkspace, type NoteSaveState, type PalettePieceItem } from "@hubly/ui";
 import dynamic from "next/dynamic";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -64,6 +64,8 @@ export interface WorkspaceScreenProps {
   initialPresence?: PresenceStatus;
   /** Herramienta abierta al cargar (?herramienta=). */
   initialHerramienta?: HerramientaId;
+  /** Vista del Hub al cargar: tablero (/hub) o notas (/hub/notas). */
+  initialHubVista?: HubVista;
   initialChat?: { unread: number | null; unreadMentions?: number | null | undefined } | null;
   /** Piloto del calendario editorial activo en el espacio inicial (ADR 0011). */
   initialContentEnabled?: boolean;
@@ -227,7 +229,7 @@ export function toPalettePieces(pieces: readonly ContentPiece[], brands: readonl
 export function WorkspaceScreen({
   initialStatus = "ready", errorMessage = "No se pudo cargar tu espacio de trabajo.",
   todayDate = "2026-11-04", initialTimezone, initialTodos = [], initialNotes = [], initialHasMoreNotes = false, initialActionError = null,
-  currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, welcomeVariant, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, onSavePreferences,
+  currentUserId = "", initialActiveWorkspace, initialWorkspaces, initialMembers = [], initialPendingInvitations = [], initialPreferences, initialWallpaperImageUrl = null, showWelcome = false, welcomeVariant, currentUserEmail = null, currentUserName = null, initialAvatarUrl = null, initialPresence = "online", initialHerramienta, initialHubVista, onSavePreferences,
   initialChat = null, initialContentEnabled = false, initialContentWeekCount = null, initialContentHubSummary = null, initialContentBrands = [], chatMode = false, initiallyUnread = false,
   onRetry, onLoginRedirect, onTimezoneRefresh, onSignOut, onSaveNote, onCreateTodo, onToggleTodo, onExport,
 }: WorkspaceScreenProps) {
@@ -864,6 +866,7 @@ export function WorkspaceScreen({
         onSaveName: async (name) => { try { return await saveDisplayNameAction(name); } catch { return { ok: false as const, message: "No se pudo guardar tu nombre." }; } },
       }}
       initialHerramienta={initialHerramienta}
+      initialHubVista={initialHubVista}
       onUploadWallpaper={async (file) => {
         const form = new FormData();
         form.set("imagen", file);

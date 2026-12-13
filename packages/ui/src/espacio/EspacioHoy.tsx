@@ -8,11 +8,13 @@ import { hydrateThemePreference, onThemePreferenceChosen, useHublyNavStyle, useH
 import { CommandPalette, type PaletteAction, type PalettePieceItem } from "./CommandPalette";
 import { useFondoMovimiento } from "./fondoMovimiento";
 import { Bandeja, WIDGETS, WIDGET_INICIAL, WidgetPanel, WidgetsCajon, toggleWidget, useWidgets, type WidgetDatos } from "./widgets";
+import { HubTablero } from "./HubTablero";
+import { NotasVista } from "./NotasVista";
 import { EquipoDialog, type EquipoDialogMode } from "./EquipoDialog";
 import { BackgroundPicker, CaptureField, Dock, DockMore, DockStatus, type WallpaperImageControls } from "./Dock";
 import { captureChips, createShortcutRegistry, createTodayDock, findNoteByQuery, type DockSuggestion } from "./dockConfig";
 import { Carril, Proximamente, resumenSemana } from "./Carril";
-import { HerramientaIcono, herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, isHerramientaId, type HerramientaId } from "./herramientas";
+import { HerramientaIcono, herramientaDeRuta, herramientaHref, herramientaPorId, herramientasDisponibles, hubVistaDeRuta, hubVistaHref, isHerramientaId, type HerramientaId, type HubVista } from "./herramientas";
 import { Icon } from "./icons";
 import { HoyPanel } from "./HoyPanel";
 import { Lienzo, LienzoBarra, type LienzoBarraProps, type LienzoItem } from "./Lienzo";
@@ -114,6 +116,8 @@ export interface EspacioHoyProps {
   profile?: EspacioProfile | undefined;
   /** Herramienta abierta al cargar (su ruta, p. ej. /calendario); por defecto, Hoy. */
   initialHerramienta?: HerramientaId | undefined;
+  /** Vista del Hub al cargar: el tablero (/hub) o las notas (/hub/notas). */
+  initialHubVista?: HubVista | undefined;
   /**
    * Contenido real de las herramientas en piloto habilitadas en el espacio activo (p. ej. `calendario`, ADR 0011).
    * Una herramienta con contenido aparece disponible en el carril; sin él, muestra su página «Próximamente».
@@ -257,6 +261,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   const [toast, setToast] = useState<ToastState | null>(null);
   const [toastPaused, setToastPaused] = useState(false);
   const [herramienta, setHerramienta] = useState<HerramientaId>(props.initialHerramienta ?? "hoy");
+  const [hubVista, setHubVista] = useState<HubVista>(props.initialHubVista ?? "tablero");
   const contenidoHerramientas = props.herramientas;
   const habilitadas = useMemo(
     () => new Set(Object.keys(contenidoHerramientas ?? {}).filter(isHerramientaId)) as ReadonlySet<HerramientaId>,
@@ -273,7 +278,10 @@ export function EspacioHoy(props: EspacioHoyProps) {
 
   useEffect(() => {
     try { setCarrilExpandido(localStorage.getItem(CARRIL_STORAGE_KEY) === "completo"); } catch { /* sin almacenamiento: compacto */ }
-    const onPopState = () => setHerramienta(herramientaDeRuta(window.location.pathname));
+    const onPopState = () => {
+      setHerramienta(herramientaDeRuta(window.location.pathname));
+      setHubVista(hubVistaDeRuta(window.location.pathname));
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -290,9 +298,23 @@ export function EspacioHoy(props: EspacioHoyProps) {
       window.location.assign(herramientaHref(id));
       return;
     }
-    if (id === herramienta) return;
+    // Pulsar «Hub» desde las notas vuelve al tablero: las notas viven dentro del Hub.
+    if (id === herramienta && (id !== "hoy" || hubVista === "tablero")) return;
     setHerramienta(id);
+    if (id === "hoy") setHubVista("tablero");
     window.history.pushState(window.history.state, "", herramientaHref(id));
+    document.getElementById("contenido")?.focus();
+  };
+  /** Abre una vista del Hub (tablero o notas) sin recargar; desde el chat navega a su URL. */
+  const abrirHubVista = (vista: HubVista) => {
+    if (chat?.active) {
+      window.location.assign(hubVistaHref(vista));
+      return;
+    }
+    if (herramienta === "hoy" && hubVista === vista) return;
+    setHerramienta("hoy");
+    setHubVista(vista);
+    window.history.pushState(window.history.state, "", hubVistaHref(vista));
     document.getElementById("contenido")?.focus();
   };
   const desktop = useIsDesktop();
@@ -421,7 +443,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   };
 
   const createNote = async () => {
-    selectHerramienta("hoy");
+    abrirHubVista("notas");
     const id = await onCreateNote();
     if (id) {
       setOpenNoteId(id);
@@ -430,7 +452,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
   };
 
   const openNote = (id: string) => {
-    selectHerramienta("hoy");
+    abrirHubVista("notas");
     setOpenNoteId(id);
     setPrefs({ paneles: { nota: true } });
     if (!isDesktop()) document.getElementById("panel-nota")?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -482,6 +504,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
     ...(!chat?.active && habilitadas.has("clientes") && herramienta !== "clientes" ? [{ id: "clientes", label: "Abrir clientes", hint: "Marcas del espacio", icon: "equipo" as const, run: () => selectHerramienta("clientes") }] : []),
     { id: "pendiente", label: "Nuevo pendiente", hint: "Escríbelo en la captura de Hoy", icon: "mas", run: () => { selectHerramienta("hoy"); setTimeout(focusCapture, 0); } },
     { id: "nota", label: "Nueva nota", hint: "Se abre lista para escribir", icon: "nota", run: () => void createNote() },
+    ...(hubVista !== "notas" || herramienta !== "hoy" ? [{ id: "notas", label: "Ver notas", hint: "Todas tus notas, con búsqueda", icon: "nota" as const, run: () => abrirHubVista("notas") }] : []),
     { id: "fondo", label: "Cambiar fondo", hint: "Elige el fondo de tu espacio", icon: "imagen", run: () => setTimeout(openBackground, 0) },
     prefs.distribucion === "enfoque"
       ? { id: "lado", label: "Salir del modo enfoque", hint: "Vuelve tu espacio estructurado", icon: "lado", run: () => setPrefs({ distribucion: "lado" }) }
@@ -698,15 +721,16 @@ export function EspacioHoy(props: EspacioHoyProps) {
     />
   );
 
-  const hoyPanel = (className: string) => (
+  const hoyPanel = (className: string, { enTablero = false }: { enTablero?: boolean } = {}) => (
     <HoyPanel
+      enTablero={enTablero}
       todos={todos}
       notes={notes}
       todayDate={todayDate}
       filter={filter}
       recentlyDone={recentlyDone}
       freshIds={freshIds}
-      calendarioChip={calendarioChip}
+      calendarioChip={enTablero ? undefined : calendarioChip}
       contenidoResumen={habilitadas.has("contenido") ? props.contenidoResumen : undefined}
       avisosAprobacion={habilitadas.has("contenido") ? props.avisosAprobacion : undefined}
       onAbrirPieza={habilitadas.has("contenido") ? abrirContenidoPieza : undefined}
@@ -714,7 +738,7 @@ export function EspacioHoy(props: EspacioHoyProps) {
       onToggle={(id) => void toggleTodo(id)}
       onChangeVisibility={props.onChangeTodoVisibility}
       onClearFilter={() => setFilter(null)}
-      workspaceBadge={!modoLienzo && activeWorkspace.kind === "agency" ? activeWorkspace.name : undefined}
+      workspaceBadge={!enTablero && !modoLienzo && activeWorkspace.kind === "agency" ? activeWorkspace.name : undefined}
       focusMode={layout === "enfoque"}
       onToggleFocus={!modoLienzo ? () => setPrefs({ distribucion: layout === "enfoque" ? "lado" : "enfoque" }) : undefined}
       onQuickAdd={!modoLienzo ? () => { setCaptureOpen((open) => !open); setTimeout(() => inlineCapture.current?.focus(), 0); } : undefined}
@@ -723,11 +747,12 @@ export function EspacioHoy(props: EspacioHoyProps) {
       className={className}
     />
   );
-  const notaPanel = (className: string) => (
+  const notaPanel = (className: string, { selector = !modoLienzo, dentroDeNotas = false }: { selector?: boolean; dentroDeNotas?: boolean } = {}) => (
     <NotaPanel
+      dentroDeNotas={dentroDeNotas}
       note={openedNote}
-      allNotes={!modoLienzo ? notes : undefined}
-      onSelectNote={!modoLienzo ? openNote : undefined}
+      allNotes={selector ? notes : undefined}
+      onSelectNote={selector ? openNote : undefined}
       hasMoreNotes={props.hasMoreNotes}
       loadingMoreNotes={props.loadingMoreNotes}
       onLoadMoreNotes={props.onLoadMoreNotes}
@@ -891,17 +916,46 @@ export function EspacioHoy(props: EspacioHoyProps) {
           widgets: WIDGETS.map((widget) => ({ id: widget.id, nombre: widget.nombre, puesto: widgets.puestos.includes(widget.id) })),
           onWidget: (id) => { const widget = WIDGETS.find((entry) => entry.id === id); if (widget) toggleWidget(widget.id); },
         }} />
+      ) : !modoLienzo && layout !== "enfoque" ? (
+        hubVista === "notas" ? (
+          <NotasVista
+            notes={notes}
+            openNoteId={openNoteId}
+            onOpen={openNote}
+            onCreateNote={() => void createNote()}
+            onVolver={() => abrirHubVista("tablero")}
+            hasMoreNotes={props.hasMoreNotes}
+            loadingMoreNotes={props.loadingMoreNotes}
+            onLoadMoreNotes={props.onLoadMoreNotes}
+            editor={notaPanel("min-h-0 grow", { selector: !desktop, dentroDeNotas: true })}
+          />
+        ) : (
+          <HubTablero
+            nombre={profileName}
+            todayDate={todayDate}
+            conteos={{
+              hoy: todayCount,
+              vencidos: overdueCount,
+              piezasSemana: calendarioChip?.cantidad ?? null,
+              notas: notes.filter((note) => !note.isArchived).length,
+              hayMasNotas: props.hasMoreNotes,
+            }}
+            filtro={filter}
+            onFiltro={setFilter}
+            onAbrirCalendario={calendarioChip?.onAbrir}
+            onAbrirNotas={() => abrirHubVista("notas")}
+            onAbrirNota={openNote}
+            onNuevaNota={() => void createNote()}
+            notas={notes}
+            widgetDatos={widgetDatos}
+            workspaceBadge={activeWorkspace.kind === "agency" ? activeWorkspace.name : undefined}
+            pendientes={hoyPanel("", { enTablero: true })}
+          />
+        )
       ) : !modoLienzo ? (
-        <div
-          data-hub-vista="estructurada"
-          className="flex min-h-0 grow flex-col gap-5 p-4 lg:h-full lg:flex-row lg:items-stretch lg:gap-6 lg:overflow-hidden lg:p-5 lg:pl-2"
-        >
-          {layout !== "enfoque" && (
-            <div className="order-2 flex min-h-0 flex-col lg:order-1 lg:h-full lg:min-w-0 lg:flex-[1.15]">
-              {notaPanel("min-h-72 grow lg:h-full")}
-            </div>
-          )}
-          <div className={`order-1 flex min-h-0 flex-col lg:order-2 lg:h-full lg:min-w-0 ${layout === "enfoque" ? "mx-auto w-full max-w-2xl" : "lg:max-w-xl lg:flex-1"}`}>
+        // Modo enfoque: solo los pendientes, centrados.
+        <div data-hub-vista="enfoque" className="flex min-h-0 grow flex-col p-4 lg:h-full lg:overflow-hidden lg:p-5 lg:pl-2">
+          <div className="mx-auto flex min-h-0 w-full max-w-2xl flex-col lg:h-full">
             {hoyPanel("grow lg:h-full")}
           </div>
         </div>

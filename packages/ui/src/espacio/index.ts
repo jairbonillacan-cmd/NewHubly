@@ -7,6 +7,8 @@ export * from "./GlassPanel";
 export * from "./HoyPanel";
 export * from "./NotaPanel";
 export * from "./NotasPanel";
+export * from "./NotasVista";
+export * from "./HubTablero";
 export * from "./TopBar";
 export * from "./Dock";
 export * from "./dockConfig";

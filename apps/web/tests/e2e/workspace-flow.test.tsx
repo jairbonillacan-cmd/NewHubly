@@ -89,11 +89,16 @@ describe("Flujo E2E Completo Fase 1A contra Cloudflare D1 local (#28, #46, ADR 0
     const derivedTodo = await createTodoFromNoteAction(savedNote.id, { title: "Enviar minuta por correo", detail: "Adjuntar métricas", dueDate: today, priority: "medium" });
     expect(derivedTodo.noteId).toBe(savedNote.id);
     const reloadedHtml = renderToStaticMarkup(await HoyPage());
-    expect(reloadedHtml).toContain("Guardado");
+    // El tablero del Hub asoma la nota fijada y el pendiente con su nota de origen.
+    expect(reloadedHtml).toContain('data-hub-vista="tablero"');
     expect(reloadedHtml).toContain("Minuta cliente Q4");
     expect(reloadedHtml).toContain("Borrador validado y guardado");
     expect(reloadedHtml).toContain("Nota de origen: Minuta cliente Q4");
-    expect(reloadedHtml).toContain("Enviar minuta por correo · Pendiente");
+    // La nota completa, su estado de guardado y sus pendientes ligados se ven en /hub/notas.
+    const notasHtml = renderToStaticMarkup(await HoyPage({ hubVista: "notas" }));
+    expect(notasHtml).toContain("Guardado");
+    expect(notasHtml).toContain("Minuta cliente Q4");
+    expect(notasHtml).toContain("Enviar minuta por correo · Pendiente");
 
     // 6. Aislamiento multi-inquilino tras recarga con Usuario B: HoyPage de B está vacío y no ve ni altera nada de Usuario A
     actAs(userB);
