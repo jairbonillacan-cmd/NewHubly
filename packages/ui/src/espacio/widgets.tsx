@@ -242,7 +242,8 @@ function Semana({ hechos, total }: { hechos: number; total: number }) {
     <div className="flex h-full items-center gap-4 px-4 py-3">
       <svg viewBox="0 0 36 36" className="size-20 shrink-0 -rotate-90" aria-hidden="true">
         <circle cx="18" cy="18" r="15.5" fill="none" strokeWidth="3.5" className="stroke-(--glass-line-strong)" />
-        <circle cx="18" cy="18" r="15.5" fill="none" strokeWidth="3.5" pathLength="100" strokeDasharray={`${pct} 100`} strokeLinecap="round" className="stroke-(--accent-primary)" />
+        {/* Con 0 % no se dibuja el arco: el remate redondo dejaría un punto suelto. */}
+        {pct > 0 && <circle cx="18" cy="18" r="15.5" fill="none" strokeWidth="3.5" pathLength="100" strokeDasharray={`${pct} 100`} strokeLinecap="round" className="stroke-(--accent-primary)" />}
       </svg>
       <div className="flex flex-col gap-0.5">
         <span className="text-2xl font-semibold tabular-nums">{pct} %</span>
@@ -275,6 +276,14 @@ function Vencidos({ todos, todayDate, onToggleTodo }: { todos: readonly EspacioT
   );
 }
 
+/** Solo el cuerpo del widget, sin el panel del lienzo: el tablero del Hub lo monta dentro de sus tarjetas. */
+export function WidgetCuerpo({ id, timezone, todos, todayDate, semana, onToggleTodo }: { id: WidgetId } & WidgetDatos) {
+  if (id === "reloj") return <Reloj timezone={timezone} />;
+  if (id === "enfoque") return <Enfoque />;
+  if (id === "semana") return <Semana {...semana} />;
+  return <Vencidos todos={todos} todayDate={todayDate} onToggleTodo={onToggleTodo} />;
+}
+
 export interface WidgetDatos { timezone: string; todos: readonly EspacioTodo[]; todayDate: string; semana: { hechos: number; total: number }; onToggleTodo: (id: string) => void }
 
 /** Un widget dentro del lienzo: se mueve desde su cabecera, se ancla a la bandeja o se quita. */
@@ -283,10 +292,7 @@ export function WidgetPanel({ id, timezone, todos, todayDate, semana, onToggleTo
   return (
     <GlassPanel id={`widget-${id}`} title={widget.nombre} icon={widget.icon} onClose={() => toggleWidget(id)} className="h-full"
       actions={<IconButton icon="pin" label={`Anclar ${widget.nombre} a la bandeja`} onPress={() => moverWidget(id, "bandeja")} />}>
-      {id === "reloj" && <Reloj timezone={timezone} />}
-      {id === "enfoque" && <Enfoque />}
-      {id === "semana" && <Semana {...semana} />}
-      {id === "vencidos" && <Vencidos todos={todos} todayDate={todayDate} onToggleTodo={onToggleTodo} />}
+      <WidgetCuerpo id={id} timezone={timezone} todos={todos} todayDate={todayDate} semana={semana} onToggleTodo={onToggleTodo} />
     </GlassPanel>
   );
 }

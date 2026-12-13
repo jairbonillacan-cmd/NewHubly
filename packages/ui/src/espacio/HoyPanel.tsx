@@ -49,6 +49,8 @@ export interface HoyPanelProps {
   onQuickAdd?: (() => void) | undefined;
   captureSlot?: ReactNode | undefined;
   variante?: "glass" | "matte" | "planealo" | undefined;
+  /** Dentro del tablero del Hub: título «Pendientes» como h2, sin fecha (la muestra el tablero) y sin scroll propio. */
+  enTablero?: boolean | undefined;
   className?: string | undefined;
 }
 
@@ -167,7 +169,7 @@ export function HoyPanel({
   todos, notes, todayDate, filter, recentlyDone, freshIds, calendarioChip, contenidoResumen, avisosAprobacion,
   onAbrirPieza, marcasPorId, onToggle, onChangeVisibility, onClearFilter, onClose,
   workspaceBadge, focusMode, onToggleFocus, onQuickAdd, captureSlot,
-  variante = "glass", className,
+  variante = "glass", enTablero = false, className,
 }: HoyPanelProps) {
   const notesById = new Map(notes.map((note) => [note.id, note]));
   const hayPiezasEditorial = Boolean(
@@ -330,12 +332,20 @@ export function HoyPanel({
       >
         <header className="flex min-h-11 flex-wrap items-center gap-2 px-0.5">
           <div className="flex min-w-0 grow items-baseline gap-2.5">
-            <h1 id="panel-hoy-titulo" className="m-0 text-xl font-medium tracking-(--tracking-tight) text-(--text-primary)">
-              {filter === "vencidos" ? "Hoy · vencidos" : filter === "hoy" ? "Hoy · para hoy" : "Hoy"}
-            </h1>
-            <span className="truncate text-xs text-(--text-muted)">
-              {longDateLabel(todayDate)}
-            </span>
+            {enTablero ? (
+              <h2 id="panel-hoy-titulo" className="m-0 text-sm font-medium text-(--text-primary)">
+                {filter === "vencidos" ? "Pendientes · vencidos" : filter === "hoy" ? "Pendientes · para hoy" : "Pendientes"}
+              </h2>
+            ) : (
+              <>
+                <h1 id="panel-hoy-titulo" className="m-0 text-xl font-medium tracking-(--tracking-tight) text-(--text-primary)">
+                  {filter === "vencidos" ? "Hoy · vencidos" : filter === "hoy" ? "Hoy · para hoy" : "Hoy"}
+                </h1>
+                <span className="truncate text-xs text-(--text-muted)">
+                  {longDateLabel(todayDate)}
+                </span>
+              </>
+            )}
             {workspaceBadge && (
               <span className="truncate rounded-(--radius-pill) bg-(--surface-subtle) px-2.5 py-0.5 text-xs font-medium text-(--text-secondary)">
                 {workspaceBadge}
@@ -388,7 +398,7 @@ export function HoyPanel({
 
         {captureSlot}
 
-        <div className="min-h-0 grow overflow-y-auto pr-0.5 pb-6">
+        <div className={enTablero ? "min-h-0 grow" : "min-h-0 grow overflow-y-auto pr-0.5 pb-6"}>
           {body}
         </div>
       </section>

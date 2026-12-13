@@ -5,8 +5,11 @@ const LEGACY_PARAMS = ["modo", "herramienta", "vista", "workspaceId"] as const;
 const legacyParamsFor = (path: string): readonly string[] => (path === "/calendario" ? LEGACY_PARAMS.filter((key) => key !== "vista") : LEGACY_PARAMS);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** Vistas que viven dentro del Hub con ruta propia; también piden sesión. Debe coincidir con hubVistaHref de @hubly/ui. */
+export const HUB_SUBPATHS = ["/hub/notas"] as const;
+
 export const isWorkspacePath = (path: string): boolean =>
-  (TOOL_PATHS as readonly string[]).includes(path) || path === "/chat" || path === "/chat/sin-leer";
+  (TOOL_PATHS as readonly string[]).includes(path) || (HUB_SUBPATHS as readonly string[]).includes(path) || path === "/chat" || path === "/chat/sin-leer";
 export const isAuthPath = (path: string): boolean => path === "/login" || path === "/registro";
 
 /**

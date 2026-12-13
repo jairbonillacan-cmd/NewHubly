@@ -101,7 +101,10 @@ describe("Pantalla Hoy conectada a Server Actions, zona horaria local, errores r
     expect(html).toContain("Hoy · 1");
     expect(html).not.toContain("Vencidos ·");
     expect(html).toContain("Nota de origen: Estrategia Q4");
-    expect(html).toContain("Revisar presupuesto · Pendiente");
+    // El editor de notas vive en /hub/notas, dentro del Hub: ahí se ven los pendientes ligados a la nota abierta.
+    const notasHtml = renderToStaticMarkup(await HoyPage({ hubVista: "notas" }));
+    expect(notasHtml).toContain('data-hub-vista="notas"');
+    expect(notasHtml).toContain("Revisar presupuesto · Pendiente");
 
     const store = new Map<string, string>();
     const storage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } };

@@ -42,7 +42,9 @@ describe("Shell minimalista estilo Planealo y /hub estructurado por defecto", ()
     expect(DEFAULT_PREFERENCIAS.distribucion).toBe("lado");
     const html = renderToStaticMarkup(createElement(EspacioHoy, base));
     expect(html).toContain('data-shell-modo="minimalista"');
-    expect(html).toContain('data-hub-vista="estructurada"');
+    // /hub es un tablero: resumen del día, pendientes y tarjetas; las notas viven en su propia vista (/hub/notas).
+    expect(html).toContain('data-hub-vista="tablero"');
+    expect(html).not.toContain('data-hub-vista="notas"');
     expect(html).toContain('data-panel-variante="planealo"');
     expect(html).toContain('aria-label="Opciones"');
     expect(html).toContain("hubly-mobile-pill-dock");
@@ -55,7 +57,7 @@ describe("Shell minimalista estilo Planealo y /hub estructurado por defecto", ()
       initialPreferences: { ...DEFAULT_PREFERENCIAS, distribucion: "libre" },
     }));
     expect(libre).toContain('data-shell-modo="lienzo"');
-    expect(libre).not.toContain('data-hub-vista="estructurada"');
+    expect(libre).not.toContain('data-hub-vista="tablero"');
   });
 
   it("el carril usa orbes flotantes .hubly-orb-btn sin caja, recoge herramientas futuras en «Próximamente» y expone Opciones", () => {
@@ -81,8 +83,8 @@ describe("Shell minimalista estilo Planealo y /hub estructurado por defecto", ()
     expect(html).toContain('aria-label="Opciones y apariencia"');
   });
 
-  it("en /hub prioriza Respuestas de clientes y Piezas para hoy por encima de los pendientes y muestra punto discreto de guardado en la nota", () => {
-    const html = renderToStaticMarkup(createElement(EspacioHoy, {
+  it("en /hub prioriza Respuestas de clientes y Piezas para hoy por encima de los pendientes; en /hub/notas muestra punto discreto de guardado", () => {
+    const props: EspacioHoyProps = {
       ...base,
       herramientas: { contenido: createElement("div", null, "Contenido") },
       todos: [{ id: "t1", title: "Llamar a estudio", detail: "", dueDate: "2026-12-08", priority: "medium", isDone: false, noteId: null }],
@@ -92,14 +94,21 @@ describe("Shell minimalista estilo Planealo y /hub estructurado por defecto", ()
         paraHoyOAtrasadas: [{ id: "p2", titulo: "Reel producto", marcaId: null, canal: "instagram", estado: "borrador", fecha: "2026-12-08", atrasada: false, marcaColor: "azul" }],
         enRevision: [],
       },
-    }));
+    };
+    const html = renderToStaticMarkup(createElement(EspacioHoy, props));
     const idxAvisos = html.indexOf("Respuestas de clientes");
     const idxPiezas = html.indexOf("Piezas para hoy y en revisión");
     const idxPendiente = html.indexOf("Llamar a estudio");
     expect(idxAvisos).toBeGreaterThan(-1);
     expect(idxPiezas).toBeGreaterThan(idxAvisos);
     expect(idxPendiente).toBeGreaterThan(idxPiezas);
-    expect(html).toContain('data-nota-guardado="saved"');
+    // La nota fijada se asoma en la tarjeta del tablero; el editor queda en /hub/notas.
+    expect(html).toContain("Minuta");
+    expect(html).not.toContain('data-nota-guardado="saved"');
+    const notas = renderToStaticMarkup(createElement(EspacioHoy, { ...props, initialHubVista: "notas" }));
+    expect(notas).toContain('data-hub-vista="notas"');
+    expect(notas).toContain('data-nota-guardado="saved"');
+    expect(notas).not.toContain("Llamar a estudio");
   });
 
   it("el carril y el shell minimalista cumplen WCAG 2.1 A/AA sin infracciones en axe-core", async () => {
