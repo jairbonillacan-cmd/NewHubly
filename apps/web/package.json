@@ -20,14 +20,14 @@
     "@hubly/db": "workspace:*",
     "@hubly/integrations": "workspace:*",
     "@hubly/ui": "workspace:*",
-    "@vinext/cloudflare": "1.5.0",
-    "better-auth": "1.7.29",
-    "next": "16.5.0",
+    "@vinext/cloudflare": "1.5.1",
+    "better-auth": "1.7.31",
+    "next": "16.5.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "react-server-dom-webpack": "19.3.1",
     "server-only": "0.0.1",
-    "vinext": "1.4.7"
+    "vinext": "1.4.9"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.72.1",

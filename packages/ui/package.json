@@ -18,14 +18,14 @@
     "build-storybook": "storybook build -o storybook-static"
   },
   "dependencies": {
-    "@heroui/react": "3.2.8",
-    "@heroui/styles": "3.2.8",
+    "@heroui/react": "3.2.9",
+    "@heroui/styles": "3.2.9",
     "@internationalized/date": "3.12.4",
     "@react-aria/ssr": "3.10.1",
     "@react-aria/utils": "3.34.1",
     "react-aria": "3.54.0",
     "react-aria-components": "1.23.0",
-    "tailwind-variants": "4.0.2",
+    "tailwind-variants": "4.1.0",
     "tailwindcss": "4.3.5"
   },
   "devDependencies": {
